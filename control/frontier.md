@@ -148,3 +148,23 @@ C-8 744.10 → 784.03/792.17 TPS (+5.4/+6.5 %, was +3.07 % in T013), three-tier 
 `disposition=RESTORE requested=10304 granted=10304 reason=full` on both arms with identical greedy
 text. Peak VRAM +24 MiB (C-8) / +18 MiB (three-tier) versus Triton, inside the unchanged budget.
 Report `control/gemma4-t015-fa2-subbatch/runs/T015-FA2-SUBBATCH.md`.
+
+## E4B-STAGE-ARCHIVE — 2026-11-28 (tag `gemma4-e4b-3090-optimized-v1.0`)
+
+The Gemma4 E4B / 3090 stage is frozen at commit `483fa08483` (annotated tag object
+`2415f3c9`): L1-only 788.10 TPS (mean of 784.03 and 792.17), three-tier 657.38 TPS,
+long-context 138.40 TPS, Full KV 1,443,628 + SWA 65,536, components Humming W4A16 +
+FA2 sub-batch. Deployment needs three exports — `SGLANG_CTWNA16_HUMMING=1`,
+`SGLANG_FA2_RAGGED_EXTEND=1`, `SGLANG_T011_BF16_PREFIX_BUDGET_MB=128` (the default
+32 MB would cap sub-batches at 8,192 tokens). Authoritative configuration:
+`control/gemma4-e4b-3090-archive/DEPLOYMENT.md`. The main line moves to the 12B QAT
+Q4_0 GGUF below.
+
+## T016-12B-QAT-Q4-GGUF — 2026-11-28 (from `483fa08483`)
+
+Second checkpoint on the same fork: `google/gemma-4-12B-it-qat-q4_0-gguf`, text core
+only, one 3090. Targets and the measured configuration, correctness chain (FP32
+dequantisation oracle, byte-level tensor identity, shared first token 236778 with the
+reference forward, chat answers), pool sizing to Full 1,146,880 / SWA 40,960 with
+FP8 E5M2 KV, decode CUDA graph b32, the HiCache tier status and the Q4_0↔Humming
+W4A16 equivalence are in `control/gemma4-12b-qat-gguf-compact/runs/T016-12B-QAT-Q4-GGUF.md`.

@@ -19,7 +19,7 @@ DIR=$HERE/../runs/cells/$WORKLOAD-c$CLIENTS-$TAG
 rm -rf "$DIR"; mkdir -p "$DIR"
 printf 'workload=%s clients=%s tag=%s argv=%s\n' "$WORKLOAD" "$CLIENTS" "$TAG" "$ARGV" > "$DIR/intent.txt"
 
-ENVV=(T007_OUT="$DIR" T007_WINDOW_SECONDS=0 T007_CHUNK=4096
+ENVV=(T007_OUT="$DIR" T007_WINDOW_SECONDS=0 T007_CHUNK=2048
       T007_BENCH_TAG="T016-$WORKLOAD-c$CLIENTS-$TAG"
       T007_BASELINE_ARGV="$ARGV"
       T007_DATA=/data/sglang-hicache/gemma4-12b
@@ -37,9 +37,9 @@ case "$WORKLOAD" in
 esac
 
 set +e
-env "${ENVV[@]}" bash "$WRAP" > "$DIR/harness.log" 2>&1
+env "${ENVV[@]}" bash "$WRAP" > "$DIR.log" 2>&1
 rc=$?
 set -e
-printf 'cell=%s rc=%s summary=%s\n' "$DIR" "$rc" "$(cat "$DIR/official-summary.txt" 2>/dev/null | tr '\n' ' ' || echo MISSING)" >> "$HERE/../runs/cell-status.txt"
+printf 'cell=%s rc=%s summary=%s\n' "$DIR" "$rc" "$(cat "$DIR/official-summary.txt" 2>/dev/null | tr '\n' ' ' || echo MISSING)" >> "$HERE/cell-status.txt"
 rm -rf "$DIR/l3-extent"
 exit $rc

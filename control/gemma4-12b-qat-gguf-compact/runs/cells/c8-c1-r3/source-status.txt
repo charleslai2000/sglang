@@ -1,0 +1,8 @@
+ M control/gemma4-12b-qat-gguf-compact/runs/run_perf_cell.sh
+?? control/gemma4-12b-qat-gguf-compact/runs/T016-12B-QAT-Q4-GGUF.md
+?? control/gemma4-12b-qat-gguf-compact/runs/cell-status.txt
+?? control/gemma4-12b-qat-gguf-compact/runs/cells/
+?? control/gemma4-12b-qat-gguf-compact/runs/matrix-r3.txt
+?? control/gemma4-12b-qat-gguf-compact/runs/q4_0_humming_equiv.py
+?? control/gemma4-12b-qat-gguf-compact/runs/run_matrix.sh
+?? control/gemma4-12b-qat-gguf-compact/runs/summarize_matrix.py

@@ -1,0 +1,24 @@
+cell=/home/ubuntu/workspaces/3rdparty/sglang-hicache/control/gemma4-12b-qat-gguf-compact/runs/../runs/cells/c8-c1-r1 rc=2 summary=MISSING
+cell=/home/ubuntu/workspaces/3rdparty/sglang-hicache/control/gemma4-12b-qat-gguf-compact/runs/../runs/cells/c8-c8-r1 rc=2 summary=MISSING
+cell=/home/ubuntu/workspaces/3rdparty/sglang-hicache/control/gemma4-12b-qat-gguf-compact/runs/../runs/cells/c8-c16-r1 rc=2 summary=MISSING
+cell=/home/ubuntu/workspaces/3rdparty/sglang-hicache/control/gemma4-12b-qat-gguf-compact/runs/../runs/cells/c8-c32-r1 rc=2 summary=MISSING
+cell=/home/ubuntu/workspaces/3rdparty/sglang-hicache/control/gemma4-12b-qat-gguf-compact/runs/../runs/cells/tiers-c8-r1 rc=2 summary=MISSING
+cell=/home/ubuntu/workspaces/3rdparty/sglang-hicache/control/gemma4-12b-qat-gguf-compact/runs/../runs/cells/long-c8-r1 rc=2 summary=MISSING
+cell=/home/ubuntu/workspaces/3rdparty/sglang-hicache/control/gemma4-12b-qat-gguf-compact/runs/../runs/cells/c8-c1-r1 rc=90 summary=MISSING
+cell=/home/ubuntu/workspaces/3rdparty/sglang-hicache/control/gemma4-12b-qat-gguf-compact/runs/../runs/cells/c8-c8-r1 rc=90 summary=MISSING
+cell=/home/ubuntu/workspaces/3rdparty/sglang-hicache/control/gemma4-12b-qat-gguf-compact/runs/../runs/cells/c8-c16-r1 rc=90 summary=MISSING
+cell=/home/ubuntu/workspaces/3rdparty/sglang-hicache/control/gemma4-12b-qat-gguf-compact/runs/../runs/cells/c8-c32-r1 rc=90 summary=MISSING
+cell=/home/ubuntu/workspaces/3rdparty/sglang-hicache/control/gemma4-12b-qat-gguf-compact/runs/../runs/cells/tiers-c8-r1 rc=90 summary=MISSING
+cell=/home/ubuntu/workspaces/3rdparty/sglang-hicache/control/gemma4-12b-qat-gguf-compact/runs/../runs/cells/long-c8-r1 rc=90 summary=MISSING
+cell=/home/ubuntu/workspaces/3rdparty/sglang-hicache/control/gemma4-12b-qat-gguf-compact/runs/../runs/cells/c8-c1-r1 rc=0 summary=official_tps=36.63 duty_pct=97.82 duty_clientwall_pct=70.84 bench_s=139.77 client_wall_s=193 completed=20/20 failed=0 profiled=False head=1abfceb57d 
+cell=/home/ubuntu/workspaces/3rdparty/sglang-hicache/control/gemma4-12b-qat-gguf-compact/runs/../runs/cells/c8-c8-r1 rc=3 summary=official_tps=0.0 duty_pct=None duty_clientwall_pct=None bench_s=7.94 client_wall_s=45 completed=8/0 failed=8 profiled=False head=1abfceb57d 
+cell=/home/ubuntu/workspaces/3rdparty/sglang-hicache/control/gemma4-12b-qat-gguf-compact/runs/../runs/cells/c8-c16-r1 rc=3 summary=official_tps=0.0 duty_pct=None duty_clientwall_pct=None bench_s=7.95 client_wall_s=48 completed=16/0 failed=16 profiled=False head=1abfceb57d 
+cell=/home/ubuntu/workspaces/3rdparty/sglang-hicache/control/gemma4-12b-qat-gguf-compact/runs/../runs/cells/c8-c32-r1 rc=3 summary=official_tps=0.0 duty_pct=None duty_clientwall_pct=None bench_s=7.93 client_wall_s=46 completed=32/0 failed=32 profiled=False head=1abfceb57d 
+cell=/home/ubuntu/workspaces/3rdparty/sglang-hicache/control/gemma4-12b-qat-gguf-compact/runs/../runs/cells/tiers-c8-r1 rc=3 summary=official_tps=0.0 duty_pct=None duty_clientwall_pct=None bench_s=7.95 client_wall_s=50 completed=8/0 failed=8 profiled=False head=1abfceb57d 
+cell=/home/ubuntu/workspaces/3rdparty/sglang-hicache/control/gemma4-12b-qat-gguf-compact/runs/../runs/cells/c8-c1-r2 rc=90 summary=MISSING
+cell=/home/ubuntu/workspaces/3rdparty/sglang-hicache/control/gemma4-12b-qat-gguf-compact/runs/../runs/cells/c8-c8-r2 rc=90 summary=MISSING
+cell=/home/ubuntu/workspaces/3rdparty/sglang-hicache/control/gemma4-12b-qat-gguf-compact/runs/../runs/cells/c8-c16-r2 rc=90 summary=MISSING
+cell=/home/ubuntu/workspaces/3rdparty/sglang-hicache/control/gemma4-12b-qat-gguf-compact/runs/../runs/cells/c8-c32-r2 rc=90 summary=MISSING
+cell=/home/ubuntu/workspaces/3rdparty/sglang-hicache/control/gemma4-12b-qat-gguf-compact/runs/../runs/cells/tiers-c8-r2 rc=90 summary=MISSING
+cell=/home/ubuntu/workspaces/3rdparty/sglang-hicache/control/gemma4-12b-qat-gguf-compact/runs/../runs/cells/long-c8-r2 rc=90 summary=MISSING
+cell=/home/ubuntu/workspaces/3rdparty/sglang-hicache/control/gemma4-12b-qat-gguf-compact/runs/../runs/cells/long-c8-r1 rc=1 summary=MISSING
