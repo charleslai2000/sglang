@@ -1,0 +1,5 @@
+sglang:forward_execution_seconds_total{category="extend",engine_type="unified",model_name="/data/sglang-hicache/gemma4-12b/model/gemma-4-12b-it-qat-q4_0.gguf",moe_ep_rank="0",pp_rank="0",tp_rank="0"} 0.11325449371337891
+sglang:forward_execution_seconds_total{category="decode",engine_type="unified",model_name="/data/sglang-hicache/gemma4-12b/model/gemma-4-12b-it-qat-q4_0.gguf",moe_ep_rank="0",pp_rank="0",tp_rank="0"} 0.014909279823303223
+# HELP sglang:fwd_occupancy Forward pass GPU occupancy percentage.
+# TYPE sglang:fwd_occupancy gauge
+sglang:fwd_occupancy{engine_type="unified",model_name="/data/sglang-hicache/gemma4-12b/model/gemma-4-12b-it-qat-q4_0.gguf",moe_ep_rank="0",pp_rank="0",tp_rank="0"} NaN

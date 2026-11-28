@@ -1,0 +1,15 @@
+
+chunked_prefill_size_override=2048
+hicache_mode=off
+write_policy_override=from-baseline
+prefetch_policy_override=from-baseline
+window_delay_s=150
+window_seconds=0
+task_started=2026-11-28T19:51:58Z
+wrapper_pid=45923
+wrapper_command=/home/ubuntu/workspaces/3rdparty/sglang-hicache/control/gemma4-rtx3090-throughput-scheduling/runs/t007_c8_profile.sh
+extent_dir=/home/ubuntu/workspaces/3rdparty/sglang-hicache/control/gemma4-12b-qat-gguf-compact/runs/../runs/cells/c8-c8-r3/l3-extent
+SGLANG_ENABLE_METRICS_DEVICE_TIMER=1
+SGLANG_ENABLE_NVTX_SCHEDULER=1
+git_head=b9c65adccc967d7da6c5728e5045e1243cb20c31
+bench_clients=8 rounds=20 req_len=1024 out_len=256 rate=8 max_parallel=64 tag=T016-c8-c8-r3

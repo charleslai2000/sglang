@@ -70,11 +70,59 @@ completes (long-context path, §4).
 
 ## 4. Performance matrix
 
-(filled from `runs/matrix-*.md` once the acceptance run completes)
+Frozen harness `bench_multiturn.py` (ShareGPT, poisson, 1024 in / 256 out, seed 42),
+L1-only unless stated, `SGLANG_GEMMA4_SWA_POOL_TOKENS=40960`, chunked prefill 2048.
+
+| cell | rounds | requests | TPS | TTFT s | TPOT ms | failures |
+|---|---|---|---|---|---|---|
+| c1 | 20 | 20/20 | 36.63 | | | 0 |
+| c8 | 20 | 160/160 | 58.45 | | | 0 |
+| c16 | 20 | 320/320 | 60.37 | | | 0 |
+| c32 | 4 | pending | | | | |
+| three-tier c8 | 6 | pending | | | | |
+| long-context c8 (5000 in) | 6 | pending | | | | |
+
+Reading: throughput saturates at batch 8 — the decode step streams the whole 6.5 GB
+of Q4_0 weights once per token regardless of batch, so `b ≥ 8` adds almost nothing
+(60.37 TPS at c16 vs 58.45 at c8). The 262,144-entry tied LM head makes each prefill
+chunk logits-dominated, so prefill is charged per chunk (`#new-token: 2048`,
+~5.5 s/request at 2048 tokens).
+
+Method note: the c32 cell cannot use the frozen 20 rounds inside a bounded window
+(640 requests × (1024 prefill + 256 decode) at ~60 TPS ≈ 2.5 h); an earlier
+20-round attempt was cut by the harness's outer timeout with the service still
+healthy at 10 % of the rounds (`#running-req 24`, no errors). The c32, three-tier and
+long-context cells therefore run with reduced rounds, and the reported number is the
+steady-state official TPS.
 
 ## 5. HiCache
 
-(filled: L1/L2 behaviour in cells, L3 write evidence, L3 cold-restore status)
+Namespace: the 12B keeps its own extent directory (`runs/l3-extent`, a
+`-gemma4-12b-model-gemma-4-12b-it-qat-q4_0.gguf-kv-owner-v1` file family), never the
+E4B one.
+
+* **L1 + L2 work.** A repeated 20 k-token request is served with
+  `second_pass_cached=10305/10306` in the priming process, and the three-tier cells
+  report a non-zero cache hit rate from the host tier.
+* **L3 writes work.** With `--hicache-write-policy write_through` the extent backend
+  records `evt=extent_write component=kv keys_n=… bytes=…` (46 batches, 592 MB on
+  disk) with the expected per-key geometry (8,192 B key for the 8 full layers,
+  163,840 B for the 40 SWA layers).
+* **L3 cold restore does not reproduce for this checkpoint yet.** In the second
+  process (empty device and host tiers, same extent directory, identical 10,306-token
+  prompt) the request is neither prefetched nor restored: `disposition=RECOMPUTE`,
+  and the terminal log line is `restore_recompute cause=no_material
+  final_storage_survivability=host`. An earlier variant *did* issue
+  `evt=prefetch_issued` and then read nothing (`extent_read=0`).
+* **The mechanism is healthy on this build**: the identical procedure re-run against
+  the E4B checkpoint in the same session restores 10,304 tokens with
+  `disposition=RESTORE requested=10304 granted=10304 reason=full` and `extent_read=11`
+  on both attention arms. So this is 12B-specific, not a broken tier.
+* Working hypothesis (to test next): the E4B procedure exports
+  `SGLANG_GEMMA4_SWA_POOL_TOKENS=65536`, which this checkpoint's 40-layer SWA working
+  set needs before the backup chain of a node can complete; the 12B restores so far
+  ran with the derived floor (~41 k device / ~5.7 k host tokens). Each failed attempt
+  is preserved under `runs/restore-*` with its own `extent` and server log.
 
 ## 6. Humming W4A16 for Q4_0
 

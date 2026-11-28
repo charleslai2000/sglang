@@ -12,3 +12,4 @@ extent_dir=/home/ubuntu/workspaces/3rdparty/sglang-hicache/control/gemma4-12b-qa
 SGLANG_ENABLE_METRICS_DEVICE_TIMER=1
 SGLANG_ENABLE_NVTX_SCHEDULER=1
 git_head=1abfceb57d1cdd194354e947b033dc99992d61f5
+bench_clients=1 rounds=20 req_len=1024 out_len=256 rate=8 max_parallel=64 tag=T016-c8-c1-r3
