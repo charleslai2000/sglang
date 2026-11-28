@@ -6,8 +6,10 @@
 set -Eeuo pipefail
 ROOT=/home/ubuntu/workspaces/3rdparty/sglang-hicache
 VENV=/home/ubuntu/venvs/sglang-3090
-DATA=/data/sglang-hicache/gemma4
-MODEL=$DATA/model
+DATA=${T007_DATA:-/data/sglang-hicache/gemma4}
+MODEL=${T007_MODEL:-$DATA/model}
+WEIGHT_FILE=${T007_WEIGHT_FILE:-$MODEL/model.safetensors}
+EXPECT_WEIGHT_SHA=${T007_WEIGHT_SHA:-19d89d2a4b3e401a3eae75ec08ab112810421a036c91d8c8226b686be7fe0c5d}
 AOT=/data/sglang-hicache/g2-quasar-runs/20261110T-g2-postrope-e5m2-quality/aot-sm86-package
 OVERLAY=$ROOT/control/gemma4-w4a16-3090-performance-capacity/runs/overlay
 RUNS=$ROOT/control/gemma4-w4a16-3090-performance-capacity/runs
@@ -37,7 +39,7 @@ mapfile -t OUT_CONTENTS < <(find "$OUT" -mindepth 1 -maxdepth 1 -printf '%f\n')
 }
 exec 9>"$LOCK"
 flock -n 9 || { echo GPU_LOCK_BUSY | tee "$OUT/preflight.txt"; exit 90; }
-[[ $(sha256sum "$MODEL/model.safetensors"|awk '{print $1}') == 19d89d2a4b3e401a3eae75ec08ab112810421a036c91d8c8226b686be7fe0c5d ]]
+[[ $(sha256sum "$WEIGHT_FILE"|awk '{print $1}') == "$EXPECT_WEIGHT_SHA" ]]
 ss -ltn|grep -q ":$PORT\\b" && { echo PORT_BUSY | tee "$OUT/preflight.txt"; exit 91; } || true
 nvidia-smi --query-compute-apps=pid --format=csv,noheader | grep -q '[0-9]' && { echo GPU_PROCESS_BUSY | tee "$OUT/preflight.txt"; exit 92; } || true
 printf 'lock=acquired port=%s gpu_free checked=%s\n' "$PORT" "$(date -Is)" > "$OUT/preflight.txt"
