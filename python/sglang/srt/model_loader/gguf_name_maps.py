@@ -178,10 +178,106 @@ def validate_qwen35_gguf_coverage(
         )
 
 
+_GEMMA4_GLOBAL_TENSORS = {
+    "token_embd.weight": "model.embed_tokens.weight",
+    "output_norm.weight": "model.norm.weight",
+    # only present when the checkpoint does not tie the head
+    "output.weight": "lm_head.weight",
+}
+
+# Gemma4 layer roles. ``layer_output_scale`` is a registered buffer in the model
+# (``layer_scalar``), applied to the layer output, and is not a ``.weight`` tensor
+# on the HF side.
+_GEMMA4_LAYER_TENSORS = {
+    "attn_norm.weight": "input_layernorm.weight",
+    "post_attention_norm.weight": "post_attention_layernorm.weight",
+    "ffn_norm.weight": "pre_feedforward_layernorm.weight",
+    "post_ffw_norm.weight": "post_feedforward_layernorm.weight",
+    "attn_q.weight": "self_attn.q_proj.weight",
+    "attn_k.weight": "self_attn.k_proj.weight",
+    "attn_v.weight": "self_attn.v_proj.weight",
+    "attn_output.weight": "self_attn.o_proj.weight",
+    "attn_q_norm.weight": "self_attn.q_norm.weight",
+    "attn_k_norm.weight": "self_attn.k_norm.weight",
+    "ffn_gate.weight": "mlp.gate_proj.weight",
+    "ffn_up.weight": "mlp.up_proj.weight",
+    "ffn_down.weight": "mlp.down_proj.weight",
+    "layer_output_scale.weight": "layer_scalar",
+}
+
+# Tensors that carry no model state: ``rope_freqs`` is a precomputed RoPE table
+# that the runtime derives from ``rope_parameters``.
+_GEMMA4_SKIPPED_TENSORS = {"rope_freqs.weight"}
+
+
+def build_gemma4_name_map(config: PretrainedConfig) -> Dict[str, str]:
+    """``gemma4`` GGUF -> HF name map for the Gemma4 text backbone.
+
+    Full-attention layers in a QAT Gemma4 checkpoint carry no ``attn_v`` tensor:
+    K and V share the projection (``attention_k_eq_v``) and the model duplicates
+    ``k_proj`` into the V shard while loading. Sliding-window layers carry it.
+    The per-layer inventory therefore follows ``config.layer_types`` instead of a
+    single fixed table.
+    """
+    name_map = dict(_GEMMA4_GLOBAL_TENSORS)
+    layer_types = list(getattr(config, "layer_types", ()) or ())
+    num_layers = int(config.num_hidden_layers)
+    if len(layer_types) != num_layers:
+        raise ValueError(
+            f"gemma4 GGUF mapping needs layer_types of length {num_layers}, "
+            f"got {len(layer_types)}"
+        )
+    for layer in range(num_layers):
+        is_full = layer_types[layer] == "full_attention"
+        for gguf_suffix, hf_suffix in _GEMMA4_LAYER_TENSORS.items():
+            if gguf_suffix == "attn_v.weight" and is_full:
+                continue
+            name_map[f"blk.{layer}.{gguf_suffix}"] = (
+                f"model.layers.{layer}.{hf_suffix}"
+            )
+    return name_map
+
+
+def validate_gemma4_gguf_coverage(
+    gguf_path: str, name_map: Dict[str, str], config: PretrainedConfig
+) -> None:
+    """Reject a gemma4 GGUF whose base-model tensors are only partly mapped.
+
+    Every tensor of the text backbone must have a consumer; an unmapped one would
+    be dropped silently by ``gguf_quant_weights_iterator``. A multimodal
+    companion file (``mmproj-*.gguf``) is not passed here, so vision/audio
+    prefixes are an error rather than a skip.
+    """
+    import gguf
+
+    reader = gguf.GGUFReader(gguf_path)
+    unmapped = []
+    for tensor in reader.tensors:
+        name = tensor.name
+        if name in name_map or name in _GEMMA4_SKIPPED_TENSORS:
+            continue
+        unmapped.append(name)
+    if unmapped:
+        preview = ", ".join(repr(name) for name in unmapped[:8])
+        raise RuntimeError(
+            f"gemma4 GGUF has {len(unmapped)} tensor(s) with no text-model "
+            f"consumer: {preview}"
+        )
+    missing = [name for name in name_map if name not in {t.name for t in reader.tensors}]
+    # A tied checkpoint legitimately has no output.weight.
+    missing = [name for name in missing if name != "output.weight"]
+    if missing:
+        preview = ", ".join(repr(name) for name in missing[:8])
+        raise RuntimeError(
+            f"gemma4 GGUF is missing {len(missing)} tensor(s) the model needs: {preview}"
+        )
+
+
 # Keyed by HF ``config.model_type`` (loader.py looks it up with that), which is
 # not the GGUF ``general.architecture`` that GGUF_NATIVE_CONFIG_BUILDERS uses:
 # llama.cpp spells the arch "muse-glimmer" while the HF config says "muse_glimmer".
 GGUF_HF_NAME_MAP_BUILDERS: Dict[str, Callable[[PretrainedConfig], Dict[str, str]]] = {
+    "gemma4_text": build_gemma4_name_map,
     "muse_glimmer": build_muse_glimmer_name_map,
     "qwen3_5_text": build_qwen35_name_map,
 }
@@ -189,5 +285,6 @@ GGUF_HF_NAME_MAP_BUILDERS: Dict[str, Callable[[PretrainedConfig], Dict[str, str]
 GGUF_HF_NAME_MAP_VALIDATORS: Dict[
     str, Callable[[str, Dict[str, str], PretrainedConfig], None]
 ] = {
+    "gemma4_text": validate_gemma4_gguf_coverage,
     "qwen3_5_text": validate_qwen35_gguf_coverage,
 }

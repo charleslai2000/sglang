@@ -48,7 +48,10 @@ from sglang.srt.layers.quantization.base_config import QuantizationConfig
 from sglang.srt.layers.radix_attention import RadixAttention
 from sglang.srt.layers.rotary_embedding import get_rope
 from sglang.srt.layers.utils import PPMissingLayer, get_layer_id
-from sglang.srt.layers.vocab_parallel_embedding import ParallelLMHead
+from sglang.srt.layers.vocab_parallel_embedding import (
+    ParallelLMHead,
+    VocabParallelEmbedding,
+)
 from sglang.srt.model_executor.forward_batch_info import ForwardBatch, PPProxyTensors
 from sglang.srt.model_loader.weight_utils import (
     default_weight_loader,
@@ -72,6 +75,43 @@ def get_attention_sliding_window_size(config):
 
 Gemma4MLP = Gemma3MLP
 Gemma4TextScaledWordEmbedding = Gemma3TextScaledWordEmbedding
+
+
+def _is_gguf_quant(quant_config) -> bool:
+    return quant_config is not None and quant_config.get_name() == "gguf"
+
+
+class Gemma4GGUFTextEmbedding(VocabParallelEmbedding):
+    """Quantised Gemma4 token embedding.
+
+    ``Gemma4TextScaledWordEmbedding`` is a plain ``nn.Embedding``, which no GGUF
+    quantisation method can own, so a GGUF checkpoint would leave it randomly
+    initialised (and expanding a 262k x 3840 Q6_K table to bf16 costs 2 GB).
+    This variant is a ``VocabParallelEmbedding`` -- the module type
+    ``GGUFEmbeddingMethod`` supports -- and keeps the same output scaling. With
+    tied weights the module doubles as the LM head, which the logits processor
+    already routes through ``quant_method.apply`` for GGUF.
+    """
+
+    def __init__(
+        self,
+        num_embeddings: int,
+        embedding_dim: int,
+        embed_scale: float,
+        quant_config=None,
+        prefix: str = "",
+    ) -> None:
+        super().__init__(
+            num_embeddings,
+            embedding_dim,
+            quant_config=quant_config,
+            prefix=prefix,
+        )
+        self.embed_scale = embed_scale
+
+    def forward(self, input_ids: torch.Tensor) -> torch.Tensor:
+        return super().forward(input_ids) * self.embed_scale
+
 
 
 def load_tied_lm_head(
@@ -818,7 +858,17 @@ class Gemma4TextModel(PreTrainedModel):
                     "(b) use tensor parallelism (--tp-size) instead of PP."
                 )
 
-        if self.pp_group.is_first_rank:
+        if self.pp_group.is_first_rank and _is_gguf_quant(quant_config):
+            # GGUF keeps the embedding quantised in place; expanding the table to
+            # bf16 would cost 2 GB of the card's budget.
+            self.embed_tokens = Gemma4GGUFTextEmbedding(
+                config.vocab_size,
+                config.hidden_size,
+                embed_scale=self.config.hidden_size**0.5,
+                quant_config=quant_config,
+                prefix=add_prefix("embed_tokens", prefix),
+            )
+        elif self.pp_group.is_first_rank:
             self.embed_tokens = Gemma4TextScaledWordEmbedding(
                 config.vocab_size,
                 config.hidden_size,
@@ -1127,6 +1177,11 @@ class Gemma4ForCausalLM(PreTrainedModel):
         # checkpoint embedding into lm_head explicitly, so the tie is a no-op
         # here when PP is active.
         if self.pp_group.world_size > 1:
+            return
+        if _is_gguf_quant(self.quant_config):
+            # The GGUF table is stored quantised (``qweight``), so there is no
+            # ``.weight`` for torch to alias. ``lm_head`` already *is* the
+            # embedding module in that case, which is the tie.
             return
         super().tie_weights(*args, **kwargs)
 
