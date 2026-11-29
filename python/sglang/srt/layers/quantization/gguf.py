@@ -26,7 +26,16 @@ from sglang.srt.layers.quantization.base_config import (
     QuantizeMethodBase,
 )
 from sglang.srt.layers.quantization.unquant import UnquantizedLinearMethod
-from sglang.srt.utils import is_cuda, is_hip, is_musa, is_npu, is_xpu, set_weight_attrs
+from sglang.srt.utils import (
+    get_bool_env_var,
+    get_int_env_var,
+    is_cuda,
+    is_hip,
+    is_musa,
+    is_npu,
+    is_xpu,
+    set_weight_attrs,
+)
 
 if TYPE_CHECKING:
     from sglang.srt.layers.moe.token_dispatcher import (
@@ -180,6 +189,69 @@ MMVQ_QUANT_TYPES = STANDARD_QUANT_TYPES | KQUANT_TYPES | IMATRIX_QUANT_TYPES
 MMQ_QUANT_TYPES = STANDARD_QUANT_TYPES | KQUANT_TYPES
 
 
+# T018.2: the tied LM head is the only GGUF linear with a vocab-scale output row
+# count. At decode batch sizes the MMQ kernel is latency bound (64 GB/s effective on
+# 825 MB of Q6_K at b32), while streaming the same bytes through the dequantiser and
+# a bf16 tensor-core GEMM runs at DRAM speed. Rows are processed in chunks so the
+# batch shares one sequential ~60 MiB temporary weight buffer; the checkpoint stays
+# the only resident copy of the weights.
+_CHUNKED_LMHEAD_MIN_ROWS = 131072  # head only: the next largest linear has 17408
+_CHUNKED_LMHEAD_DEFAULT_CHUNK = 8192  # 8192 x 3840 bf16 = 60 MiB
+
+
+def chunked_lm_head_enabled() -> bool:
+    return get_bool_env_var("SGLANG_GGUF_CHUNKED_LMHEAD", "true")
+
+
+def chunked_lm_head_eligible(
+    x: torch.Tensor, qweight: torch.Tensor, qweight_type: int
+) -> bool:
+    if not chunked_lm_head_enabled():
+        return False
+    if not (x.is_cuda and qweight.is_cuda):
+        return False
+    if x.dtype != torch.bfloat16 or qweight.dtype != torch.uint8:
+        return False
+    if x.dim() != 2 or qweight.shape[0] < _CHUNKED_LMHEAD_MIN_ROWS:
+        return False
+    if qweight_type not in MMQ_QUANT_TYPES and qweight_type not in DEQUANT_TYPES:
+        return False
+    # Small batches keep the MMQ/MMVQ path: below the threshold the chunked pipeline
+    # only adds chunk launches, and an extend batch is compute bound where the int8
+    # MMQ kernel wins.
+    min_m = get_int_env_var("SGLANG_GGUF_CHUNKED_LMHEAD_MIN_M", 16)
+    max_m = get_int_env_var("SGLANG_GGUF_CHUNKED_LMHEAD_MAX_M", 64)
+    return min_m <= x.shape[0] <= max_m
+
+
+def chunked_dequant_mul_mat(
+    x: torch.Tensor,
+    qweight: torch.Tensor,
+    qweight_type: int,
+    chunk_rows: Optional[int] = None,
+) -> torch.Tensor:
+    """Dequantise `chunk_rows` head rows into one reused buffer, bf16 GEMM, repeat."""
+    rows = qweight.shape[0]
+    block_size, type_size = gguf.GGML_QUANT_SIZES[qweight_type]
+    cols = qweight.shape[1] // type_size * block_size
+    if chunk_rows is None:
+        chunk_rows = get_int_env_var(
+            "SGLANG_GGUF_CHUNKED_LMHEAD_CHUNK", _CHUNKED_LMHEAD_DEFAULT_CHUNK
+        )
+    chunk_rows = max(1, min(int(chunk_rows), rows))
+    out = torch.empty((x.shape[0], rows), dtype=x.dtype, device=x.device)
+    for start in range(0, rows, chunk_rows):
+        stop = min(chunk_rows, rows - start)
+        # The dequantiser's output *is* the shared scratch: it is allocated per
+        # chunk, consumed immediately by the GEMM and released, so the batch walks
+        # the head with one ~60 MiB buffer at a time instead of 2 GB resident.
+        weight = ggml_dequantize(
+            qweight[start : start + stop], qweight_type, stop, cols, x.dtype
+        )
+        torch.mm(x, weight.T, out=out[:, start : start + stop])
+    return out
+
+
 def dequantize_gguf_weight(
     qweight: torch.Tensor, qweight_type: int, dtype: torch.dtype
 ) -> torch.Tensor:
@@ -203,6 +275,8 @@ def fused_mul_mat_gguf(
     # there is no need to call any kernel for fp16/bf16
     if qweight_type in UNQUANTIZED_TYPES:
         return x @ qweight.T
+    if chunked_lm_head_eligible(x, qweight, qweight_type):
+        return chunked_dequant_mul_mat(x, qweight, qweight_type)
     # enable MMVQ in contiguous batching with batch_size=1
     if x.shape[0] <= mmvq_safe and qweight_type in MMVQ_QUANT_TYPES:
         y = ggml_mul_mat_vec_a8(qweight, x, qweight_type, qweight.shape[0])

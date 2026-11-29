@@ -378,6 +378,13 @@ def main():
     parser.add_argument("--profile-region", action="store_true")
     parser.add_argument("--save-logits", default=None)
     parser.add_argument("--timing-repeats", type=int, default=0)
+    # Pin the token the decode step consumes so two arms computed their logits from
+    # identical hidden states (the tied head also runs on the 1-token Extend that
+    # selects `next_ids`, so an unpinned arm feeds different tokens into the step).
+    parser.add_argument("--fixed-next-ids", type=int, default=None)
+    # Dump the hidden states the tied LM head consumes, so the head arithmetic can be
+    # compared against an FP32 oracle on the real activations.
+    parser.add_argument("--dump-head-input", default=None)
     parser.add_argument("--out", required=True)
     args = parser.parse_args()
     # CUDA graphs are only needed for the decode stage; prefill/prefix keep the
@@ -408,6 +415,25 @@ def main():
 
     torch.cuda.set_device(0)
     runner, server_args, cfg = build_runner(0, graph_bs)
+    if args.dump_head_input:
+        from sglang.srt.layers.quantization import gguf as _gguf
+
+        _orig_apply = _gguf.GGUFEmbeddingMethod.apply
+
+        def _dump_apply(self, layer, x, bias=None):
+            qw = getattr(layer, "qweight", None)
+            if (
+                x.dim() == 2
+                and x.shape[0] == args.batch
+                and qw is not None
+                and qw.shape[0] >= 131072
+            ):
+                import numpy as np
+
+                np.save(args.dump_head_input, x.detach().float().cpu().numpy())
+            return _orig_apply(self, layer, x, bias)
+
+        _gguf.GGUFEmbeddingMethod.apply = _dump_apply
     backend = runner.attn_backend
     capability = torch.cuda.get_device_capability()
 
@@ -586,6 +612,10 @@ def main():
             warm = forward_batch(batch, runner)
             torch.cuda.synchronize()
             next_ids = warm.next_token_logits.argmax(dim=-1)
+            if args.fixed_next_ids is not None:
+                next_ids = torch.full(
+                    (args.batch,), args.fixed_next_ids, dtype=torch.int64, device="cuda"
+                )
             # Warm one graph replay so capture-side allocations are already done.
             decode_batch(batch, runner, next_ids)
             torch.cuda.synchronize()
@@ -593,11 +623,31 @@ def main():
             graph_runner = runner.decode_cuda_graph_runner
             logs = region(lambda: decode_batch(batch, runner, next_ids))
             torch.cuda.synchronize()
+            if args.timing_repeats > 0:
+                import time as _time
+
+                reps = []
+                for _ in range(args.timing_repeats):
+                    torch.cuda.synchronize()
+                    began = _time.perf_counter()
+                    decode_batch(batch, runner, next_ids)
+                    torch.cuda.synchronize()
+                    reps.append((_time.perf_counter() - began) * 1e3)
+                result["decode_repeats_ms"] = [round(v, 3) for v in reps]
+                ordered = sorted(reps)
+                result["decode_step_median_ms"] = round(ordered[len(ordered) // 2], 3)
             result["swa_decode_split"] = t018_swa_split(runner)
             key = getattr(graph_runner, "_replay_graph_key", None)
             result["output_argmax"] = (
                 logs.next_token_logits.argmax(dim=-1).cpu().tolist()
             )
+            if args.save_logits:
+                import numpy as np
+
+                np.save(
+                    args.save_logits,
+                    logs.next_token_logits.detach().float().cpu().numpy(),
+                )
             result["tokens"] = args.batch
             result["graph_identity"] = repr(key)
             result["actual_batch"] = int(getattr(key, "size", 0) or 0)

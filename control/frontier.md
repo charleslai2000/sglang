@@ -222,3 +222,23 @@ DRAM-resident FP8 KV, not one hot kernel, and the kernel-level win does not surv
 the surrounding step. Two real defects were found and fixed on the way (SWA vs Full
 KV head geometry, and bucket-sized vs live-batch planning on replay). Evidence:
 `control/gemma4-12b-qat-gguf-compact/runs/T018.1-SWA-DECODE.md`.
+
+## T018.2-CHUNKED-LM-HEAD — 2026-11-29 (from `af56f6bc70`)
+
+The tied head is the checkpoint's `token_embd.weight`: Q6_K (not Q4_0), 262,144 ×
+3,840, 825,753,600 B, tied to `lm_head` and served through `ggml_mul_mat_a8` with
+int8-quantised activations. That kernel streams 825 MB in 13.06 ms at b32 — 63 GB/s,
+i.e. latency bound, not bandwidth bound. Streaming the same bytes through
+`ggml_dequantize` and a bf16 tensor-core GEMM instead reaches 6.13 ms (target was
+< 8 ms), with 8,192-row chunks so the batch shares one sequentially reused ~60 MiB
+temporary buffer; the checkpoint stays the only resident copy and no KV capacity was
+traded (pool byte-identical in the graph). Under the production decode graph the b32
+step drops 34.90 → 28.32 ms (−18.9 %), service c32 goes 222.28 → 243.63 TPS (+9.6 %),
+and on the real head input the new arithmetic is 2.2× closer to an FP32 oracle than
+the int8 MMQ kernel (max |Δ| 0.44 vs 0.98 on a 30.0 peak). At b16 the incumbent is
+already bandwidth saturated (1.04×; step 22.13 → 21.97 ms), and the c16 service cell's
+larger swing is the documented c16 cache variance — TTFT and hit rate move with it
+while the head is ineligible during prefill. Default on for decode batches 16–64
+(`SGLANG_GGUF_CHUNKED_LMHEAD`, `…_MIN_M`, `…_MAX_M`, `…_CHUNK`); small batches, other
+linears, prefill, attention, Humming and the tier cache are untouched. Evidence:
+`control/gemma4-12b-qat-gguf-compact/runs/T018.2-CHUNKED-LM-HEAD.md`.

@@ -1,0 +1,8 @@
+ M control/gemma4-12b-qat-gguf-compact/runs/cell-status.txt
+ M control/gemma4-12b-qat-gguf-compact/runs/t018_forward_driver.py
+ M python/sglang/srt/layers/quantization/gguf.py
+?? control/gemma4-12b-qat-gguf-compact/runs/T018.2-CHUNKED-LM-HEAD.md
+?? control/gemma4-12b-qat-gguf-compact/runs/cells/c8-c16-t0182-c16/
+?? control/gemma4-12b-qat-gguf-compact/runs/cells/c8-c32-t0182-c32/
+?? control/gemma4-12b-qat-gguf-compact/runs/t0182_integration_check.py
+?? control/gemma4-12b-qat-gguf-compact/runs/t0182_lm_head_bench.py
