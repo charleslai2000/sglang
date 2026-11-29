@@ -168,3 +168,22 @@ dequantisation oracle, byte-level tensor identity, shared first token 236778 wit
 reference forward, chat answers), pool sizing to Full 1,146,880 / SWA 40,960 with
 FP8 E5M2 KV, decode CUDA graph b32, the HiCache tier status and the Q4_0↔Humming
 W4A16 equivalence are in `control/gemma4-12b-qat-gguf-compact/runs/T016-12B-QAT-Q4-GGUF.md`.
+
+## T017-HUMMING-ACCELERATION — 2026-11-29 (from `b4150f8ce4`)
+
+The Q4_0 GEMM that took 87.0 % of GPU time now runs on Humming W4A16 for all 192
+Q4_0 linears of the 12B GGUF, converted after the GGUF shard materialisation and
+behind `SGLANG_GGUF_HUMMING` (default on; `=0` restores the native kernel). The
+conversion is weight-exact — 10.9e9 values bit-identical, 340.6e6 group scales
+unchanged — and per operator it is closer to an fp32 oracle (3.7e-3 vs 1.6e-2);
+the residual end-to-end difference is the native kernel's fp16 per-block
+accumulation, measured and reported rather than smoothed over. At the target pools
+c1 36.28 → 64.52, c8 58.14 → 237.81, c16 60.37 → 171.58, c32 51.30 → 222.28,
+three-tier 61.94 → 246.49, long 17.04 → 88.81 TPS, zero failures. Cost: +0.46 GB
+resident, so Full resolves to 1,088,671 with SWA 40,993 — reported, no pool was
+shrunk silently. The same work instrumented the HiCache host-backup path (opt-in
+`SGLANG_HICACHE_LEDGER`) and located the L3 restore failure: `_execute_kv_backup`
+drops the backup for lack of host slots while device pools still hold thousands of
+evictable tokens, and separately the extent manifest is never written on the
+harness's SIGTERM shutdown, so a cold start has no key index. Details, numbers and
+the two fix directions: `control/gemma4-12b-qat-gguf-compact/runs/T017-HUMMING-ACCELERATION.md`.

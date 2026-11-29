@@ -4561,7 +4561,7 @@ class UnifiedRadixCache(BasePrefixCache):
                 **hicache_ledger.pool_snapshot(self, "backup"),
             )
         if needed > 0:
-            self.evict_host(needed)
+            host_evicted = self.evict_host(needed)
             # Recompute from the allocator after reclaim: an eviction may have
             # freed more than requested, and the ACK drain can release further
             # slots. Reusing the original shortfall both over-reclaims and can
@@ -4575,7 +4575,7 @@ class UnifiedRadixCache(BasePrefixCache):
                 host_avail = self.cache_controller.mem_pool_host.available_size()
                 needed = _backup_shortfall(host_avail, floor, kv_tokens)
                 if needed > 0:
-                    self.evict_host(needed)
+                    host_evicted += self.evict_host(needed)
                     host_avail = self.cache_controller.mem_pool_host.available_size()
                     remaining = _backup_shortfall(host_avail, floor, kv_tokens)
                     if remaining > 0:
@@ -4586,6 +4586,7 @@ class UnifiedRadixCache(BasePrefixCache):
                                 reason="host_capacity_after_reclaim",
                                 kv_tokens=kv_tokens,
                                 host_avail=host_avail,
+                                host_evicted_tokens=host_evicted,
                                 floor=floor,
                                 still_needed=remaining,
                                 **hicache_ledger.pool_snapshot(self, "backup"),

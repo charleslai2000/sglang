@@ -56,11 +56,27 @@ probe() {  # $1 = dir, $2 = phase
     cat "$dir/ledger.jsonl" >> "$LEDGER" 2>/dev/null || true
     return 1
   fi
-  T013_SERVER_LOG=$dir/cell/server.log PYTHONNOUSERSITE=1 \
-    timeout 600 /home/ubuntu/venvs/sglang-3090/bin/python \
-    "$ROOT/control/gemma4-t013-opt-merge/runs/t013_restore_roundtrip.py" \
-    "$PORT" q4_0 "$phase" "$dir" > "$dir/$phase.log" 2>&1 || echo "${phase}_PROBE_FAILED" >&2
-  sleep 15
+  if [[ ${CLIENT:-t013} == t016 ]]; then
+    # The T016 client: three identical passes over a T013_TARGET_TOKENS prefix,
+    # first pass after a restarted server is the restore test.
+    T013_SERVER_LOG=$dir/cell/server.log T013_TARGET_TOKENS=${TARGET_TOKENS:-4130} \
+      PYTHONNOUSERSITE=1 timeout 600 \
+      /home/ubuntu/venvs/sglang-3090/bin/python \
+      "$RUNS/t016_l3_probe.py" "$PORT" "$dir/$phase.json" \
+      > "$dir/$phase.log" 2>&1 || echo "${phase}_PROBE_FAILED" >&2
+  else
+    T013_SERVER_LOG=$dir/cell/server.log \
+      T013_TARGET_TOKENS=${TARGET_TOKENS:-20000} PYTHONNOUSERSITE=1 \
+      timeout 600 /home/ubuntu/venvs/sglang-3090/bin/python \
+      "$ROOT/control/gemma4-t013-opt-merge/runs/t013_restore_roundtrip.py" \
+      "$PORT" q4_0 "$phase" "$dir" > "$dir/$phase.log" 2>&1 || echo "${phase}_PROBE_FAILED" >&2
+  fi
+  # Give the extent WAL a chance to checkpoint before the process goes away
+  # (T016's accepted procedure used 20 s; shorter waits lose the tail).
+  sleep "${SETTLE_S:-20}"
+  ls -l "$EXTENT" | sed 's/  */ /g' > "$dir/extent-files.txt" 2>/dev/null || true
+  grep -hE 'ExtentFileBackend|wal|l3wal|recover|extent_index' "$dir/cell/server.log" \
+    > "$dir/extent-init.txt" 2>/dev/null || true
   touch "$dir/hold"
   wait "$WRAP" || true
   cat "$dir/ledger.jsonl" >> "$LEDGER" 2>/dev/null || true
@@ -81,11 +97,23 @@ for phase in ("prime", "restore"):
     path = os.path.join(root, phase, f"{phase}.json")
     if os.path.exists(path):
         data = json.load(open(path))
-        summary[phase] = {
-            "prompt_tokens": data["main"].get("prompt_tokens"),
-            "cached_tokens": data["main"].get("cached_tokens"),
-            "log": data.get("log"),
-        }
+        if "main" in data:
+            summary[phase] = {
+                "prompt_tokens": data["main"].get("prompt_tokens"),
+                "cached_tokens": data["main"].get("cached_tokens"),
+                "log": data.get("log"),
+            }
+        else:  # t016 client: passes list
+            passes = data.get("passes") or []
+            summary[phase] = {
+                "passes": [
+                    {"prompt": p.get("prompt_tokens"), "cached": p.get("cached_tokens")}
+                    for p in passes
+                ],
+                "prompt_tokens": passes[-1].get("prompt_tokens") if passes else None,
+                "cached_tokens": passes[0].get("cached_tokens") if passes else None,
+                "log": data.get("log"),
+            }
 prev = summary.get("restore", {})
 summary["verdict"] = (
     "PASS"

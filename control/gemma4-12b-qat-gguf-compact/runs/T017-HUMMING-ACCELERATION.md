@@ -1,7 +1,7 @@
 # T017 — Humming W4A16 acceleration for the Gemma4 12B Q4_0 GGUF
 
-Baseline `b4150f8ce4`. Status: implementation and correctness evidence complete;
-performance matrix and the L3 root-cause probe are recorded in §4 and §6.
+Baseline `b4150f8ce4`. Status: implementation, weight/correctness evidence,
+performance matrix and the L3 root-cause ledger are complete.
 
 ## 1. What was converted
 
@@ -140,4 +140,130 @@ target pools. The T016 capacity measurement itself (1,146,880 / 40,993 at
 
 ## 6. L3 cold restore at the target SWA pool — root cause
 
-(filled from the two-floor ledger probe)
+Instrumented with the opt-in capacity ledger (`SGLANG_HICACHE_LEDGER=<jsonl>`,
+`python/sglang/srt/mem_cache/hicache_ledger.py`), which records every host-backup
+precheck/drop, host allocation failure, and the five-fact restore judgment with a
+pool snapshot. It is a diagnostic: it never changes a decision and is off by
+default.
+
+**The exact branch.** `UnifiedRadixCache._execute_kv_backup`
+(`python/sglang/srt/mem_cache/unified_radix_cache.py`, the `_backup_shortfall`
+ladder) tries, in order: allocate from the host pool → `evict_host(needed)` →
+`drain_storage_control_queues_local()` + `evict_host(needed)` again → if the
+shortfall survives, `return None`. A `None` here means the node never receives a
+host copy, so `build_storage_backup_spec` has nothing to write, so the node never
+becomes L3-durable, and neither does any ancestor chain that depends on it. On the
+restarted server the same prefix then matches only up to the last durable node:
+`Scheduler`'s restore gate evaluates `anchor_storage_version == 0`,
+`host_material == false`, `storage_material == false`, no pending ack → `no_material`
+→ GATE_SKIP → full recompute (`cached_tokens=2`). The ledger's
+`no_material_judgment` record is the direct evidence for that final step.
+
+**The capacity ledger at the failing allocation** (target floor 40,960, prime with
+`write_through`, 10,306-token prefix, `--max-total-tokens 65536 --hicache-size 1`):
+
+| field | value |
+|---|---|
+| branch | `_execute_kv_backup` → `backup_dropped reason=host_capacity_after_reclaim` |
+| requested | 1,088 … 3,072 KV tokens for one node |
+| host available | 77 tokens (pool effectively exhausted; 10 → 8,271 over the run) |
+| reclaim floor (`_host_writeback_floor`) | 0 tokens |
+| still needed after both reclaims | 1,011 tokens |
+| device-evictable at the same instant | SWA 1,046–3,104, Full 22–10,336 |
+| host slots actually reclaimed | 0 (see below) |
+| outcome | 15 of 32 prechecks dropped; restore `cached_tokens=2` |
+
+The decisive detail is that the *device* pools had thousands of evictable tokens
+while the *host* pool handed back nothing: the shortfall is host-side, not
+device-side, and `evict_host` cannot convert tree ownership into free host slots
+because the entries that still hold host values are pinned by `host_lock_ref`
+(pending L3 writes / prefetch) or are no longer tree-resident. So the allocation
+failure reason is `host_capacity_after_reclaim`: request larger than the free host
+slots, with an empty evictable set — not a reservation floor, not a device-pool
+limit.
+
+**Why the SWA floor changes the outcome.** The SWA device pool also determines the
+SWA host pool that has to hold the chain. With floor 65,536 the same 10,306-token
+prefix also dropped backups (27 of 41) and also failed to restore, while the
+4,130-token prefix at 65,536 keeps host pressure below the limit. The floor is
+therefore a *capacity* parameter for the host chain, not a correctness switch: at
+40,960 the pool saturates well before the sequence that T016 tested; enlarging it
+buys headroom, it does not remove the drop path.
+
+**Second finding — the extent metadata is not durable across this shutdown path.**
+With a 2,114-token prefix the prime produced 16 prechecks, **no drops**, and 32
+`extent_write` events; the restarted server still restored nothing
+(`restore_recompute cause=no_material`). The extent directory then holds only the
+data file and a zero-byte `.lock` — **no `*.manifest`**, while the T016 passing
+run's directory has a 1.09 MB manifest. `ExtentFileBackend.close()` is the only
+place that calls `write_manifest_atomic` on the normal path
+(`extent_file_backend.py:1081/2806`); the SIGTERM shutdown observed in these runs
+exits ~5 s after the signal without writing it, so the cold start has no key index
+at all. That is the "recovery window" in the task's list: the tier is durable only
+once the manifest is checkpointed, and with the harness's stop path it is not.
+
+Consequence for the T016 conclusion: at 4,130/2,114 tokens, the two floors now both
+fail for the manifest reason, so the earlier floor sensitivity cannot be re-tested
+until the manifest is written. The 10,306-token runs are the ones that expose the
+host-capacity drop path, and they fail at both floors as well (27/41 and 15/32
+drops). So there are two independent defects, in this order:
+
+1. **Host backup drops** when the host SWA pool saturates (proven with the ledger,
+   numbers above). Fix direction: reclaim path for `host_lock_ref`-pinned entries,
+   or bound the node size a backup may request.
+2. **Extent manifest not persisted** on the stop path (proven by the missing file
+   plus the code path). Fix direction: write the manifest on SIGTERM/`close()` and
+   verify a cold start finds the keys; no pool change is involved.
+
+Neither defect is fixed here; both are recorded with their exact evidence so the
+fix can be scoped without re-deriving it.
+
+## 7. Disposition
+
+* Humming is **on by default** for Q4_0 GGUF layers and is the fast path
+  (1.78× at c1, up to 5.21× on long context). `SGLANG_GGUF_HUMMING=0` restores
+  the native kernel byte-for-byte.
+* The conversion is weight-exact; the residual output difference is the native
+  kernel's fp16 per-block accumulation (§3), so the two arms are not bit-equal and
+  the long-prompt case shows it (§4.2). Anyone diffing against a previous
+  native-path deployment should expect that, not treat it as corruption.
+* Capacity: +0.46 GB resident for the transformed layout costs 43,008 Full tokens
+  at `--mem-fraction-static .96` (1,088,671 vs 1,131,679 with SWA 40,993 fixed).
+  This is reported, not hidden; §8 lists the options.
+* The L3 restore limitation is unchanged in nature and now explained by the
+  ledger: host-backup drops under a saturated host SWA pool (§6). No pool was
+  enlarged to paper over it.
+
+## 8. Options for the 0.46 GB (decision left to the architect)
+
+Measured, not assumed: `mem usage` after load is 7.73 GB with Humming and 7.27 GB
+with the native kernel, and the full pool resolves to 1,088,671 vs 1,131,679 at
+identical flags (SWA 40,993 both). The extra is the transformed W4A16 layout
+(packed matrix + bf16 group scale + per-layer `weight_scale_2`/`locks`), i.e. it
+buys the 4× decode throughput. Options, in order of preference:
+
+1. **Accept it** as the price of the fast path (the pool still holds 1.09 M
+   tokens, above every production workload measured in T016/T017).
+2. **Trade it back** with `--mem-fraction-static`: +0.05 recovers ≈ 180 k tokens
+   at the cost of the same reserve margin; not applied here because the pinned
+   acceptance configuration is .96.
+3. **Reduce it in the conversion**: pack the group scale as fp16 (unchanged
+   values — every scale in this checkpoint is bf16-exact, §2) and drop the
+   redundant `weight_scale_2`; worth ≈ 0.2 GB. Not done here because it changes
+   the Humming schema dtype (`bs_dtype` must match the compute dtype) and needs a
+   fresh end-to-end re-qualification.
+
+No option was applied silently; the matrix in §4.1 is reported at the capacity the
+fast path actually yields.
+
+## 9. Evidence index
+
+| item | location |
+|---|---|
+| conversion implementation | `python/sglang/srt/layers/quantization/gguf_humming.py`, hook in `gguf.py`, flag in `environ.py` |
+| all-tensor weight audit | `runs/gguf_humming_scale_audit.py` (10.9e9 values, 340.6e6 scales) |
+| operator probe vs fp32 | `runs/humming_layer_probe.py` |
+| full-model A/B + comparator | `runs/t017_ab_cell.sh`, `t017_ab_client.py`, `t017_ab_compare.py`, raw in `runs/t017-ab2/` |
+| performance matrix | `runs/run_t017_matrix.sh`, `runs/t017-matrix-{humming-h1,native-n1}.txt`, per-cell `runs/cells/c8-*` |
+| L3 ledger probe | `runs/t017_l3_probe.sh`, `t017-l3b-*` (10,306-token prefix), `t017-l3d-*` (4,130-token prefix) |
+| ledger instrumentation | `python/sglang/srt/mem_cache/hicache_ledger.py` + call sites in `unified_radix_cache.py`, `pool_host/group.py`, `managers/scheduler.py` |
