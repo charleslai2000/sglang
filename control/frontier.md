@@ -242,3 +242,26 @@ while the head is ineligible during prefill. Default on for decode batches 16–
 (`SGLANG_GGUF_CHUNKED_LMHEAD`, `…_MIN_M`, `…_MAX_M`, `…_CHUNK`); small batches, other
 linears, prefill, attention, Humming and the tier cache are untouched. Evidence:
 `control/gemma4-12b-qat-gguf-compact/runs/T018.2-CHUNKED-LM-HEAD.md`.
+
+## T018.3-PREFILL-FA2 — 2026-11-29 (from `9736f8cef3`)
+
+Accounting first, from the existing cell records plus the DeviceTimer counters: at c32
+the 134.53 s bench window is 102.06 s of extend (75.9 %) and 31.62 s of decode
+(23.5 %) with 0.63 % GPU idle, so 243.63 TPS is a prefill-throughput number — 3 692
+prompt tokens/s, of which only 0.178 of the tokens came from cache. Decode runs at
+29.4 of 32 requests on the measured 28.32 ms b32 step, i.e. batching is not the loss.
+FA2 (`SGLANG_FA2_RAGGED_EXTEND`) is off by default, so coverage was 0. Reusing the
+T015 bounded sub-batch unchanged and raising the transient budget from 32 to 128 MiB
+puts this geometry — 1 KV head x 512 dim x 2 tensors x 2 B = 2 048 B per prefix token
+— at exactly 65 536 prefix tokens per group; every eligible forward then plans
+(`skip_over_budget = 0` on both c8 and c32) and extend drops 11.1 % at c8, 4.5 % at
+c16, 4.3 % at c32, giving +5.6 % / +3.0 % / +3.3 % TPS with decode seconds unchanged
+in every pair. The grouping path itself is verified bitwise at 16/1/512 (4 x 36 864
+tokens -> 4 groups, identical output) and is not needed by these loads, whose largest
+forward prefix is 23 302 tokens. One real constraint: at the frozen .96 pools the
+128 MiB transient is a fatal CUDA OOM unless
+`PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True`; a 64 MiB free-memory floor now
+turns that into the documented Triton fallback (verified in service: no OOM, control
+TPS). Deployment exports: `SGLANG_FA2_RAGGED_EXTEND=1`,
+`SGLANG_T011_BF16_PREFIX_BUDGET_MB=128`, `PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True`.
+Evidence: `control/gemma4-12b-qat-gguf-compact/runs/T018.3-PREFILL-FA2.md`.

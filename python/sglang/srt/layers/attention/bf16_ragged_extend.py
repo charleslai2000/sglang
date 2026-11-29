@@ -58,9 +58,16 @@ TEMPORARY_PREFIX_LIMIT_BYTES = 128 * 1024 * 1024
 
 #: Effective per-forward prefix budget. The frozen --mem-fraction-static leaves
 #: only a few hundred MiB of activation headroom at extend peak, so the transient
-#: prefix pair must stay well below the hard ceiling unless the operator raises it.
+#: prefix pair stays below the hard ceiling; ``SGLANG_T011_BF16_PREFIX_BUDGET_MB``
+#: lowers or raises it per deployment.
+#:
+#: T018.3: the default was 32 MiB, which the 12B Full geometry turns into only
+#: 16 384 prefix tokens per group (1 KV head x 512 dim x 2 tensors x 2 B = 2 048 B
+#: per token) and therefore rejected the 2 048-token extends with long prefixes this
+#: deployment actually serves. 128 MiB -- the hard ceiling -- is 65 536 prefix
+#: tokens per group for that geometry, and the transient peak is still one group.
 PREFIX_BUDGET_MB_ENV = "SGLANG_T011_BF16_PREFIX_BUDGET_MB"
-DEFAULT_PREFIX_BUDGET_MB = 32
+DEFAULT_PREFIX_BUDGET_MB = 128
 
 
 def prefix_budget_bytes() -> int:
@@ -85,6 +92,21 @@ WORKSPACE_BYTES = 8 * 1024 * 1024
 _GATHER_CHUNK_TOKENS = 4096
 
 _LN2 = 0.6931471805599453
+
+
+#: Free device memory a forward must still have before a transient prefix pair is
+#: planned. Measured: the fatal OOM happened while allocating 60 MiB with 22.5 MiB
+#: free, so this floor is the smallest value that keeps the allocator out of that
+#: state without disabling the path when the pools are merely tight.
+MIN_FREE_HEADROOM_BYTES = 64 * 1024 * 1024
+
+
+def _has_free_headroom(required_bytes: int) -> bool:
+    try:
+        free_bytes, _ = torch.cuda.mem_get_info()
+    except Exception:  # pragma: no cover - non-CUDA device
+        return True
+    return free_bytes >= required_bytes
 
 
 def prefix_bf16_bytes(
@@ -180,6 +202,7 @@ class BF16RaggedExtendState:
             "group_gathers": 0.0,
             "subbatch_groups": 0.0,
             "skip_request_over_budget": 0.0,
+            "skip_low_free_mem": 0.0,
         }
         # Diagnostic only (enabled with the timing path): the shape of the forwards
         # that the transient budget rejects, so the coverage loss is attributable.
@@ -338,6 +361,14 @@ def plan_forward(
         return None
     need_bytes = prefix_bf16_bytes(total_prefix, num_kv_heads, head_dim)
     state.stats["max_prefix_bytes"] = max(state.stats["max_prefix_bytes"], need_bytes)
+    # T018.3: at the production --mem-fraction-static the pools leave well under the
+    # budget free, so a 128 MiB transient needs the caching allocator to be able to
+    # grow into its reserved-but-unallocated segment (expandable_segments). When it
+    # cannot, this used to be a fatal CUDA OOM inside the next activation; skip the
+    # plan instead and let the caller run the Triton path for this forward.
+    if not _has_free_headroom(MIN_FREE_HEADROOM_BYTES):
+        state.stats["skip_low_free_mem"] += 1
+        return None
     cap_tokens = max_group_tokens(num_kv_heads, head_dim)
     if max(lens) > cap_tokens:
         # Requirement: a single request that alone exceeds the transient budget keeps

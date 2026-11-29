@@ -90,7 +90,7 @@ def build_runner(device=0, graph_bs=PRODUCTION_GRAPH_BS):
         # One extra row: the shared decode context is owned by a separate request
         # row, so the measured batch of 32 still fits the production request pool.
         max_running_requests=33,
-        mem_fraction_static=0.94,
+        mem_fraction_static=float(os.environ.get("T018_MEM_FRACTION", "0.94")),
         chunked_prefill_size=2048,
         kv_cache_dtype="fp8_e5m2",
         attention_backend="triton",
@@ -658,6 +658,18 @@ def main():
             # immediately after the measurement.
 
     result["fa2_stats_after"] = fa2_stats(runner)
+    try:
+        import torch as _torch
+
+        free_b, total_b = _torch.cuda.mem_get_info()
+        result["cuda_mem"] = {
+            "peak_allocated_gb": round(_torch.cuda.max_memory_allocated() / 2**30, 3),
+            "peak_reserved_gb": round(_torch.cuda.max_memory_reserved() / 2**30, 3),
+            "free_gb_at_end": round(free_b / 2**30, 3),
+            "total_gb": round(total_b / 2**30, 3),
+        }
+    except Exception as exc:  # pragma: no cover - diagnostic only
+        result["cuda_mem"] = {"error": str(exc)}
     pathlib.Path(args.out).write_text(json.dumps(result, indent=2) + "\n")
     print(
         json.dumps(
