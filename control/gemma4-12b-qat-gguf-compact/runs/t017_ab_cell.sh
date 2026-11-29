@@ -15,13 +15,15 @@ PORT=${PORT:-31511}
 mkdir -p "$OUT"
 rm -rf "$OUT/cell"; rm -f "$OUT/hold"
 
+EXTRA_ENV=()
 case "$ARM" in
-  humming) HUMMING=1 ;;
-  native)  HUMMING=0 ;;
+  humming)     HUMMING=1 ;;
+  humming-f16) HUMMING=1; EXTRA_ENV+=(SGLANG_HUMMING_USE_F16_ACCUM=1) ;;
+  native)      HUMMING=0 ;;
   *) echo "unknown arm $ARM" >&2; exit 2 ;;
 esac
 
-RUN12B_HOLD_FILE=$OUT/hold SGLANG_GGUF_HUMMING=$HUMMING SGLANG_GEMMA4_SWA_POOL_TOKENS=40960 \
+env "${EXTRA_ENV[@]}" RUN12B_HOLD_FILE=$OUT/hold SGLANG_GGUF_HUMMING=$HUMMING SGLANG_GEMMA4_SWA_POOL_TOKENS=40960 \
   bash "$RUNS/run_12b.sh" "$OUT/cell" \
     --context-length 32768 --max-running-requests 32 --mem-fraction-static .96 \
     --max-total-tokens 1146880 --kv-cache-dtype fp8_e5m2 --attention-backend triton \

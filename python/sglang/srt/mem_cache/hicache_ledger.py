@@ -47,9 +47,9 @@ def pool_snapshot(cache, component: str) -> dict:
         group = getattr(controller, "mem_pool_host", None)
         if group is not None:
             try:
-                snapshot["host_avail"] = int(group.available_size())
+                snapshot["pool_host_avail"] = int(group.available_size())
             except Exception:  # noqa: BLE001 - snapshot must never raise
-                snapshot["host_avail"] = None
+                snapshot["pool_host_avail"] = None
             for name, getter in (
                 ("host_writeback_reserve", "writeback_reserve"),
                 ("host_writeback_margin", "writeback_margin"),

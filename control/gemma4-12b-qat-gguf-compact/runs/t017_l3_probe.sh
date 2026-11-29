@@ -13,7 +13,7 @@ OUT=${1:?usage: t017_l3_probe.sh <out-dir> [swa-floor] [hicache-size]}
 FLOOR=${2:-40960}
 HCSIZE=${3:-1}
 PORT=${PORT:-31512}
-export PORT
+export PORT FLOOR HCSIZE
 EXTENT=$OUT/l3-extent
 LEDGER=$OUT/ledger.jsonl
 mkdir -p "$OUT" "$EXTENT"
@@ -42,13 +42,22 @@ serve() {  # $1 = dir, $2 = policy
 
 probe() {  # $1 = dir, $2 = phase
   local dir=$1 phase=$2
-  for _ in $(seq 1 600); do
-    grep -q '^READY' "$dir/cell/status.txt" 2>/dev/null && break
-    kill -0 "$WRAP" 2>/dev/null || { echo "server exited early in $phase" >&2; return 1; }
+  local ready=0
+  for _ in $(seq 1 300); do
+    if grep -q '^READY' "$dir/cell/status.txt" 2>/dev/null; then ready=1; break; fi
+    grep -q 'READY_FAILED' "$dir/cell/status.txt" 2>/dev/null && break
+    kill -0 "$WRAP" 2>/dev/null || break
     sleep 2
   done
+  if [[ $ready -ne 1 ]]; then
+    echo "${phase}_SERVER_NOT_READY" >&2
+    tail -5 "$dir/cell/server.log" 2>/dev/null | sed 's/^/  | /' >&2
+    touch "$dir/hold"; wait "$WRAP" || true
+    cat "$dir/ledger.jsonl" >> "$LEDGER" 2>/dev/null || true
+    return 1
+  fi
   T013_SERVER_LOG=$dir/cell/server.log PYTHONNOUSERSITE=1 \
-    /home/ubuntu/venvs/sglang-3090/bin/python \
+    timeout 600 /home/ubuntu/venvs/sglang-3090/bin/python \
     "$ROOT/control/gemma4-t013-opt-merge/runs/t013_restore_roundtrip.py" \
     "$PORT" q4_0 "$phase" "$dir" > "$dir/$phase.log" 2>&1 || echo "${phase}_PROBE_FAILED" >&2
   sleep 15
@@ -59,7 +68,7 @@ probe() {  # $1 = dir, $2 = phase
 
 echo "== floor=$FLOOR hicache=$HCSIZE prime" >&2
 serve "$OUT/prime" write_through
-probe "$OUT/prime" prime
+probe "$OUT/prime" prime || { echo "PRIME_FAILED" >&2; exit 1; }
 echo "== floor=$FLOOR hicache=$HCSIZE restore" >&2
 serve "$OUT/restore" write_back
 probe "$OUT/restore" restore
@@ -87,14 +96,42 @@ summary["verdict"] = (
 ledger = os.path.join(root, "ledger.jsonl")
 counts = {}
 drops = []
+judgments = []
+prechecks = []
+allocfails = []
 if os.path.exists(ledger):
     for line in open(ledger):
         rec = json.loads(line)
         counts[rec["evt"]] = counts.get(rec["evt"], 0) + 1
-        if rec["evt"] in ("backup_dropped", "host_alloc_failed"):
+        if rec["evt"] in ("backup_dropped",):
             drops.append(rec)
+        elif rec["evt"] == "no_material_judgment":
+            judgments.append(rec)
+        elif rec["evt"] == "backup_precheck":
+            prechecks.append(rec)
+        elif rec["evt"] == "host_alloc_failed":
+            allocfails.append(rec)
 summary["ledger_counts"] = counts
-summary["drops"] = drops[:5]
+summary["drops"] = drops[:6]
+summary["judgments"] = judgments[-2:]
+summary["host_alloc_failed"] = allocfails[:4]
+# Aggregate the drop reasons: this is the capacity ledger the task asked for.
+agg = {}
+for rec in drops:
+    key = rec.get("reason", "?")
+    bucket = agg.setdefault(key, {"n": 0, "requested_tokens": 0,
+                                  "host_available_tokens": 0,
+                                  "writeback_floor_tokens": 0})
+    bucket["n"] += 1
+    for field in ("requested_tokens", "host_available_tokens",
+                  "writeback_floor_tokens"):
+        value = rec.get(field)
+        if isinstance(value, (int, float)):
+            bucket[field] = max(bucket[field], int(value))
+summary["drop_reasons"] = agg
+if prechecks:
+    last = prechecks[-1]
+    summary["precheck_last"] = last
 json.dump(summary, open(os.path.join(root, "summary.json"), "w"), indent=1)
 print(json.dumps(summary, indent=1)[:3000])
 PY

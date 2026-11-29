@@ -37,10 +37,16 @@ def compare(a: dict, b: dict) -> dict:
             continue
         la, lb = flatten(ca.get("input_logprobs")), flatten(cb.get("input_logprobs"))
         oa, ob = flatten(ca.get("output_logprobs")), flatten(cb.get("output_logprobs"))
-        diffs = [abs(x - y) for x, y in zip(la, lb)]
-        odiffs = [abs(x - y) for x, y in zip(oa, ob)]
+        diffs = [abs(x - y) for x, y in zip(la, lb) if x is not None and y is not None]
+        odiffs = [abs(x - y) for x, y in zip(oa, ob) if x is not None and y is not None]
         ta, tb = top_sets(ca.get("top_logprobs")), top_sets(cb.get("top_logprobs"))
         same_top = sum(1 for x, y in zip(ta, tb) if x == y)
+        argmax_pairs = [(x[0], y[0]) for x, y in zip(ta, tb) if x and y]
+        argmax_agree = sum(1 for x, y in argmax_pairs if x == y)
+        overlap = [
+            len(set(x) & set(y)) / max(len(set(x)), 1)
+            for x, y in zip(ta, tb) if x and y
+        ]
         rows[case] = {
             "output_ids_equal": ca.get("output_ids") == cb.get("output_ids"),
             "prompt_tokens": [ca.get("prompt_tokens"), cb.get("prompt_tokens")],
@@ -49,6 +55,13 @@ def compare(a: dict, b: dict) -> dict:
             "mean_abs_logprob_diff": (sum(diffs) / len(diffs)) if diffs else None,
             "max_abs_output_logprob_diff": max(odiffs) if odiffs else None,
             "top5_identical_positions": f"{same_top}/{len(ta)}",
+            "argmax_agreement": (
+                f"{argmax_agree}/{len(argmax_pairs)}" if argmax_pairs else None
+            ),
+            "argmax_agreement_frac": (
+                round(argmax_agree / len(argmax_pairs), 4) if argmax_pairs else None
+            ),
+            "mean_top5_overlap": round(sum(overlap) / len(overlap), 4) if overlap else None,
             "text_a": (ca.get("text") or "")[:120],
             "text_b": (cb.get("text") or "")[:120],
         }

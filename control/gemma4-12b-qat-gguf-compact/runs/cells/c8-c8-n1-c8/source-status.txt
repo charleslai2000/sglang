@@ -1,0 +1,9 @@
+ M control/gemma4-12b-qat-gguf-compact/runs/cell-status.txt
+ M control/gemma4-12b-qat-gguf-compact/runs/t017_ab_cell.sh
+ M control/gemma4-12b-qat-gguf-compact/runs/t017_ab_compare.py
+ M control/gemma4-12b-qat-gguf-compact/runs/t017_l3_probe.sh
+?? control/gemma4-12b-qat-gguf-compact/runs/T017-HUMMING-ACCELERATION.md
+?? control/gemma4-12b-qat-gguf-compact/runs/cells/
+?? control/gemma4-12b-qat-gguf-compact/runs/run_t017_matrix.sh
+?? control/gemma4-12b-qat-gguf-compact/runs/t017-matrix-humming-h1.txt
+?? control/gemma4-12b-qat-gguf-compact/runs/t017-matrix-native-n1.txt
