@@ -187,3 +187,19 @@ drops the backup for lack of host slots while device pools still hold thousands 
 evictable tokens, and separately the extent manifest is never written on the
 harness's SIGTERM shutdown, so a cold start has no key index. Details, numbers and
 the two fix directions: `control/gemma4-12b-qat-gguf-compact/runs/T017-HUMMING-ACCELERATION.md`.
+
+## T018-COMPUTE-OPTIMIZATION — 2026-11-29 (from `aac93c04eb`)
+
+Correctness closed against an independent FP32 oracle instead of against the other
+kernel: all 328 Q4_0 tensors (10.9e9 values) dequantise bitwise through the served
+Humming payload, all 340.6e6 fp16 scales are bf16-exact, and on one frozen
+1,600-token sequence the native `mul_mat_q4_0` path sits 2.4× further from the FP32
+oracle than Humming (mean |Δlogprob| 0.443 vs 0.184, argmax 88.4 % vs 94.7 %). The
+deviation is local — first argmax split at position 9–12 in every length, worst in
+the first 32 positions, and only the native kernel grows with context. Weight
+storage turned out to be a non-issue: the conversion is memory-neutral (+4,096 B
+`locks` per layer, zero tile padding, 0.5625 B/value in both spellings), so there is
+nothing to compact; the residual ~0.24 GB is Humming's device code, outside the
+PyTorch allocator, and the pinned Full=1,146,880 is met by the native path while
+Humming resolves 1.11–1.13 M. Telemetry, the tied LM head cost and the c16-below-c8
+explanation are in `control/gemma4-12b-qat-gguf-compact/runs/T018-COMPUTE-OPTIMIZATION.md`.

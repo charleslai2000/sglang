@@ -357,6 +357,11 @@ def main():
     # CUDA graphs are only needed for the decode stage; prefill/prefix keep the
     # frozen KV capacity and need the headroom for the extend activations.
     graph_bs = (args.batch,) if args.stage == "decode" else ()
+    if os.environ.get("T018_NO_GRAPH", "0") not in ("", "0"):
+        # NCU application replay needs a repeatable launch sequence; a captured
+        # decode graph replays the same kernels but the replay matching cannot
+        # follow it, so the counters are collected on the eager path instead.
+        graph_bs = ()
 
     os.environ["SGLANG_GEMMA4_SWA_POOL_TOKENS"] = os.environ.get(
         "T018_SWA_TOKENS", "40960"

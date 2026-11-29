@@ -153,6 +153,35 @@ not allocator fragmentation from the conversion.
 
 ### 3.3 Tied LM head cost
 
-### 3.4 Why c16 throughput is below c8
+### 3.4 Why aggregate c16 throughput is below c8
+
+The frozen matrix (T017, Humming arm, same workload) already separates the two
+forward kinds, because the official summary exports the GPU time spent in each:
+
+| cell | output TPS | extend (prefill) s | decode s | bench s | TTFT | ITL | L1 hit |
+|---|---|---|---|---|---|---|---|
+| c8 | **237.81** | 78.5 | 89.9 | 172.2 | 2.17 s | 23.1 ms | 0.904 |
+| c16 | 171.58 | **351.3** | 120.2 | 477.4 | 6.02 s | 66.0 ms | 0.786 |
+| c32 (4 rounds) | 222.28 | 107.8 | 38.6 | 147.5 | 9.81 s | 90.8 ms | 0.137 |
+
+Decode *scales* with batch as it should: c8 spends 89.9 s producing 40,960 output
+tokens (2.19 ms/token of batch work), c16 spends 120.2 s producing 81,920
+(1.47 ms/token) — batching makes decode 1.5× more efficient per token. The c16
+cell loses because **prefill grows 4.5×** (78.5 → 351.3 s) while output only
+doubles: extend is 73.6 % of the c16 bench window versus 45.6 % at c8, and TTFT
+goes 2.17 → 6.02 s.
+
+Two measured causes, both external to the kernels:
+
+* the L1 hit rate falls 0.904 → 0.786, so more prompt tokens are recomputed (the
+  KV pool is shared by twice as many sessions);
+* with 16 concurrent sessions the scheduler keeps more extends in flight per
+  window, so each extend batch attends over longer, more fragmented contexts.
+
+That is why c32 recovers to 222 TPS: its 4-round workload keeps the pool large
+enough (hit 0.137 but far fewer prefill tokens per output token) and its decode is
+the most efficient per token. The c16 dip is a *workload/prefill* effect, not a
+GEMM or attention regression — the per-kernel counters in §3.1/§3.2 show the same
+kernel mix at every batch size.
 
 ## 4. Disposition

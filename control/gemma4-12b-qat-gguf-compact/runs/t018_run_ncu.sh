@@ -29,7 +29,11 @@ exec 9>"$LOCK"
 flock -n 9 || { echo GPU_LOCK_BUSY >&2; exit 90; }
 
 SECTION_ARGS=()
-for section in $SECTIONS; do SECTION_ARGS+=(--section "$section"); done
+if [[ -n ${T018_METRICS:-} ]]; then
+  SECTION_ARGS+=(--metrics "$T018_METRICS")
+else
+  for section in $SECTIONS; do SECTION_ARGS+=(--section "$section"); done
+fi
 
 exec sudo -n "$NCU" \
   --replay-mode application \
