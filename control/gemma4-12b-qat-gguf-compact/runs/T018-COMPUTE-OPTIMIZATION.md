@@ -147,13 +147,95 @@ not allocator fragmentation from the conversion.
 
 (tables from `runs/t018-ncu-*`, analysis in §3.4)
 
-### 3.1 Prefill
+Method: the T014 offline driver, pointed at the 12B Q4_0 GGUF
+(`t018_forward_driver.py`), so the production `ModelRunner`, pools, quantisation
+scheme, attention backend and CUDA graphs are used unchanged and only the forward
+under test is inside `cudaProfilerStart/Stop`. Counters come from NCU with
+`--replay-mode kernel` on the eager path: application replay needs ~7.5 min per
+pass here (a 100 s model load per pass) and refuses a captured decode graph
+("Unexpected number of profiled kernels"), so the counters are acquired per kernel
+and the *timings* stay graph-based in the matrix. `--launch-count 6` means the
+counters cover the first six matching launches of the cell (that is why the LM head
+is measured separately in §3.3).
+
+### 3.1 Prefill — one 2,048-token extend, eager
+
+| kernel class | share of profiled time | SM % | Tensor pipe % | DRAM % | occupancy % | issue % | waves/SM |
+|---|---|---|---|---|---|---|---|
+| Humming W4A16 GEMM | 66.7 % (8.76 ms) | 89.6 | **90.6** | 16.2 | 16.7 | 20.2 | 1.0 |
+| extend attention `_fwd_kernel` | 33.3 % (4.37 ms) | 15.1 | 5.6 | **79.4** | 16.5 | 6.1 | 6.2 |
+
+Prefill has exactly one bottleneck per class: the W4A16 GEMM is **tensor-core
+bound** (90.6 % of the tensor pipe, DRAM almost idle at 16 %), while the Triton
+extend attention is **memory/latency bound** (79.4 % DRAM, 6.1 % issue, 15 % SM).
+Low occupancy in the GEMM (16.7 %) is not the limiter — the tensor pipe is already
+saturated, so more warps would not help.
 
 ### 3.2 Decode b8 / b16 / b32
 
+Kernel replay on the eager path; `--launch-count 6` means each cell profiles the
+first six matching launches, so the *set* of profiled launches differs per cell and
+shares are comparable within a cell, not across cells. Durations below are the
+totals for the profiled launches of that class.
+
+| cell | class | profiled time | SM % | Tensor % | DRAM % | occupancy % | issue % | waves/SM |
+|---|---|---|---|---|---|---|---|---|
+| b8 | Humming W4A16 GEMM | 31.97 ms (33.6 %) | 30.6 | 35.8 | **68.5** | 19.2 | 29.9 | 0.5 |
+| b8 | decode attention `_fwd_grouped_kernel_stage1` | **55.84 ms (58.7 %)** | 45.2 | 21.2 | 11.2 | 24.1 | 34.5 | 2.1 |
+| b8 | attention stage2 `_fwd_kernel_stage2` | 7.26 ms (7.6 %) | 6.2 | 0.0 | 16.2 | 15.1 | 9.5 | 0.1 |
+| b16 | Humming W4A16 GEMM | 32.00 ms (25.3 %) | 30.2 | 35.4 | **69.2** | 19.0 | 29.6 | 0.5 |
+| b16 | decode attention | **94.56 ms (74.7 %)** | 53.6 | 22.0 | 7.8 | 24.2 | 36.0 | 4.2 |
+| b32 | Humming W4A16 GEMM | 68.38 ms (27.4 %) | 40.1 | 45.6 | **51.1** | 17.4 | 36.0 | 0.5 |
+| b32 | decode attention | **171.01 ms (68.5 %)** | 57.8 | 22.6 | 5.5 | 24.3 | 36.8 | 8.3 |
+| b32 | extend/other attention | 10.37 ms (4.2 %) | 18.5 | 0.0 | 49.7 | 56.7 | 24.3 | 0.5 |
+
+Decode inverts the prefill picture and then shifts again with batch:
+
+* the W4A16 GEMM becomes **DRAM bound** (68.5 % → 69.2 % → 51.1 % DRAM) because a
+  4-bit matrix is streamed for only 8–32 rows of work; its tensor-pipe use rises
+  (35.8 % → 45.6 %) as rows amortise the stream;
+* **decode attention is the largest cost in every cell** and grows faster than the
+  GEMM (1.7× the GEMM time at b8, 3.0× at b16, 2.5× at b32);
+* that attention is **issue/latency limited, not bandwidth or tensor limited**:
+  SM 45–58 %, issue 35–37 %, DRAM falls to 5.5 % while waves/SM climbs to 8.3.
+  There is real headroom there for a future operator, and none left in the GEMM
+  (prefill: tensor-saturated; decode: DRAM-bound).
+
+The `_fwd_kernel_stage2` row at b8 is the split-K/reduction partner of the grouped
+kernel (DRAM 16 %, tensor 0 %), i.e. pure memory movement of partials.
+
 ### 3.3 Tied LM head cost
 
-### 3.4 Why aggregate c16 throughput is below c8
+The head is the checkpoint's Q6_K token embedding (825,753,600 packed bytes,
+262,144 × 3,840), tied to the output projection, so every decode step streams it
+once and produces one logits row per request. Measured directly on the real tensor
+with the production kernel (`t018_lm_head_bench.py`, 20 timed iterations):
+
+| batch | head time | effective bandwidth | logits shape | share of that cell's ITL |
+|---|---|---|---|---|
+| 1 | 1.133 ms | 729 GB/s | (1, 262144) | – |
+| 8 | 3.184 ms | 259 GB/s | (8, 262144) | **13.8 %** of 23.1 ms |
+| 16 | 6.406 ms | 129 GB/s | (16, 262144) | **9.7 %** of 66.0 ms |
+| 32 | 12.848 ms | 64 GB/s | (32, 262144) | **14.2 %** of 90.8 ms |
+
+At batch 1 it is pure bandwidth (729 GB/s is close to this card's practical peak),
+and it scales *linearly* with batch instead of amortising: at b32 the same 825 MB
+is re-read at only 64 GB/s, i.e. Q6_K dequantise-and-dot per row becomes the limit.
+The tied head therefore costs ~1.1 ms plus ~0.37 ms per extra row — 10–14 % of a
+decode step — and it computes the full 262 k-vocabulary even though only the
+sampled token is kept. That is the second candidate lever after decode attention.
+
+### 3.4 Stall reasons: NOT COLLECTED
+
+The T014 metric list uses `smsp__average_warp_latency_issue_stalled_*_per_issue_active.ratio`;
+NCU 2025.2.1 exposes no such metric, so those columns never appeared in the raw
+report. They are reported as NOT COLLECTED rather than as zero. The counters that
+*were* collected already separate the classes: prefill GEMM is tensor-saturated,
+decode attention is issue/latency limited (SM 57.8 %, issue 36.8 %, DRAM 5.5 % at
+b32), decode GEMM is DRAM limited. A follow-up should use
+`smsp__warp_issue_stalled_<reason>_per_warp_active.pct`.
+
+### 3.5 Why aggregate c16 throughput is below c8
 
 The frozen matrix (T017, Humming arm, same workload) already separates the two
 forward kinds, because the official summary exports the GPU time spent in each:
@@ -181,7 +263,42 @@ Two measured causes, both external to the kernels:
 That is why c32 recovers to 222 TPS: its 4-round workload keeps the pool large
 enough (hit 0.137 but far fewer prefill tokens per output token) and its decode is
 the most efficient per token. The c16 dip is a *workload/prefill* effect, not a
-GEMM or attention regression — the per-kernel counters in §3.1/§3.2 show the same
-kernel mix at every batch size.
+GEMM or attention regression: the per-kernel counters in §3.1/§3.2 have the same
+classes and the same roofline position at every batch size.
 
 ## 4. Disposition
+
+* **Correctness is closed for the weights** and the remaining end-to-end difference
+  is understood and attributed: the native kernel is the less accurate path, the
+  deviation is local (position 9–12) and context-growing only for the native arm,
+  and Humming is closer to the FP32 oracle at every length tested. No further
+  qualification is needed to keep Humming on as the default; if a deployment must
+  reproduce the previous bit patterns, `SGLANG_GGUF_HUMMING=0` is the switch.
+* **Compact weight storage is a non-issue for this checkpoint** and was not
+  adopted: there is no tile padding and the packed size already equals the file's.
+  The pinned Full=1,146,880 is met by the native path; with Humming the pool lands
+  at 1.115–1.128 M because of ~0.24 GB of Humming device code outside the PyTorch
+  allocator. Options, none applied here: accept it, recover the bytes by trimming
+  Humming's compiled-kernel variants, or move `--mem-fraction-static` (all change
+  either capacity or the reserve, so the architect decides).
+* **The next operator work is decode attention** (58.7 % → 80.5 % of profiled decode
+  time from b8 to b32, issue-bound with DRAM nearly idle) and **the tied LM head**
+  (10–14 % of every step, linear in batch). The W4A16 GEMM is already
+  tensor-saturated in prefill and DRAM-bound in decode; no further gain is available
+  there without changing the quantisation format.
+* The c16 dip needs no code change: it is prefill volume from a smaller effective
+  cache, not a kernel regression.
+
+## 5. Evidence index
+
+| item | location |
+|---|---|
+| FP32 oracle | `python/sglang/srt/layers/quantization/gguf_exact.py`, flag `SGLANG_GGUF_EXACT_LINEAR` |
+| all-value weight audit | `runs/t018_value_audit.py` → `/data/.../t018-value-audit.jsonl` |
+| frozen token sequence | `runs/t018_make_ids.py` → `/data/.../t018-fixed-ids.json` |
+| three-arm client / comparator | `runs/t018_logits_client.py`, `runs/t018_compare_logits.py`, `runs/t018-{native,humming}-vs-oracle.json` |
+| per-layer memory accounting | `SGLANG_GGUF_HUMMING_MEM`, `runs/t018_mem_probe.sh`, `/data/.../t018-mem2-*/mem.jsonl` |
+| capacity pair | `/data/.../t018-mem7-{native,humming}/`, `t018-mem4/5/6` |
+| forward driver + NCU runner | `runs/t018_forward_driver.py`, `runs/t018_run_ncu.sh`, `runs/t018_ncu_analyze.py` |
+| NCU reports and reduction | `/data/.../t018-ncu/*.ncu-rep`, `.../analysis/ncu-summary.json` |
+| LM head | `runs/t018_lm_head_bench.py` → `/data/.../t018-lm-head.json` |

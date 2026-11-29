@@ -33,7 +33,7 @@ CLASS_RULES = (
 )
 
 METRICS = (
-    ("duration_ns", "gpu__time_duration.sum"),
+    ("duration_ms", "gpu__time_duration.sum"),  # NCU raw reports this in ms
     ("sm_throughput_pct", "sm__throughput.avg.pct_of_peak_sustained_elapsed"),
     (
         "tensor_pipe_pct",
@@ -73,16 +73,14 @@ def classify(kernel: str) -> str:
 
 
 def import_report(report: pathlib.Path, out_csv: pathlib.Path) -> list[dict]:
+    # `--page raw` is one wide row per profiled kernel: metric names are columns.
     subprocess.run(
         [NCU, "--import", str(report), "--csv", "--page", "raw", "--force-overwrite"],
         check=True,
         stdout=out_csv.open("w"),
         stderr=subprocess.DEVNULL,
     )
-    # `--page raw` is one row per (kernel, metric): keep the first occurrence of
-    # each kernel+metric; application replay repeats launches.
-    rows = list(csv.DictReader(out_csv.open()))
-    return rows
+    return list(csv.DictReader(out_csv.open()))
 
 
 def analyse(report: pathlib.Path, out_dir: pathlib.Path) -> dict:
@@ -90,19 +88,15 @@ def analyse(report: pathlib.Path, out_dir: pathlib.Path) -> dict:
     records = import_report(report, out_csv)
     # Group metric rows by kernel name using the raw CSV's "Kernel Name" column.
     by_kernel: dict[str, dict[str, float]] = collections.defaultdict(dict)
-    columns = {column: label for label, column in METRICS}
     for row in records:
         kernel = (row.get("Kernel Name") or "").strip()
-        metric = (row.get("Metric Name") or "").strip()
-        if not kernel or metric not in columns:
-            continue
-        value = (row.get("Metric Value") or "").strip()
-        if not value or value in ("n/a", "N/A"):
-            continue
-        label = columns[metric]
+        if not kernel:
+            continue  # header/units row
         target = by_kernel[kernel]
-        # Duplicated launches: keep the first sample, and always sum durations.
-        if label not in target:
+        for label, column in METRICS:
+            value = (row.get(column) or "").strip()
+            if not value or value in ("n/a", "N/A", "ms", "%", "byte"):
+                continue
             try:
                 target[label] = float(value.replace(",", ""))
             except ValueError:
@@ -112,10 +106,10 @@ def analyse(report: pathlib.Path, out_dir: pathlib.Path) -> dict:
         name = classify(kernel)
         entry = classes.setdefault(name, {"kernels": [], "weight": 0.0, "sums": {}})
         entry["kernels"].append(kernel)
-        weight = metrics.get("duration_ns", 0.0)
+        weight = metrics.get("duration_ms", 0.0)
         entry["weight"] += weight
         for label, value in metrics.items():
-            if label == "duration_ns":
+            if label == "duration_ms":
                 continue
             entry["sums"][label] = entry["sums"].get(label, 0.0) + value * weight
     total = sum(entry["weight"] for entry in classes.values()) or 1.0
@@ -124,7 +118,7 @@ def analyse(report: pathlib.Path, out_dir: pathlib.Path) -> dict:
         weight = entry["weight"] or 1.0
         out[name] = {
             "kernels": sorted(set(entry["kernels"]))[:6],
-            "duration_ms": round(entry["weight"] / 1e6, 3),
+            "duration_ms": round(entry["weight"], 3),
             "duration_share_pct": round(100 * entry["weight"] / total, 2),
             **{
                 label: round(total_value / weight, 2)
@@ -133,7 +127,7 @@ def analyse(report: pathlib.Path, out_dir: pathlib.Path) -> dict:
         }
     return {
         "report": str(report),
-        "total_duration_ms": round(total / 1e6, 3),
+        "total_duration_ms": round(total, 3),
         "classes": out,
     }
 

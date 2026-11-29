@@ -36,7 +36,7 @@ else
 fi
 
 exec sudo -n "$NCU" \
-  --replay-mode application \
+  --replay-mode "${T018_REPLAY_MODE:-application}" \
   --profile-from-start off \
   --target-processes application-only \
   --kernel-name "$KERNELS" \
