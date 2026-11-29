@@ -417,9 +417,13 @@ class GGUFLinearMethod(LinearMethodBase):
         # Optional post-load conversion of Q4_0 payloads to Humming's W4A16 GEMM.
         # Runs on the materialized shards, never re-reads the checkpoint, and
         # leaves unsupported layers on the native GGUF path.
-        from sglang.srt.layers.quantization.gguf_humming import maybe_convert_layer
+        from sglang.srt.layers.quantization.gguf_humming import (
+            maybe_convert_layer,
+            record_module_memory,
+        )
 
-        maybe_convert_layer(layer, self.params_dtype)
+        converted = maybe_convert_layer(layer, self.params_dtype)
+        record_module_memory(layer, converted)
 
     def _match_dense_weight_dtype(self, layer: torch.nn.Module):
         """Cast an unquantized GGUF weight to the layer's compute dtype.
@@ -480,6 +484,11 @@ class GGUFLinearMethod(LinearMethodBase):
         x: torch.Tensor,
         bias: torch.Tensor | None = None,
     ) -> torch.Tensor:
+        from sglang.srt.layers.quantization.gguf_exact import enabled, exact_linear
+
+        if enabled():
+            # Qualification-only oracle: exact FP32 dequantisation + FP32 GEMM.
+            return exact_linear(layer, x, bias)
         if getattr(layer, "is_humming_converted", False):
             from sglang.srt.layers.quantization.gguf_humming import apply_humming
 

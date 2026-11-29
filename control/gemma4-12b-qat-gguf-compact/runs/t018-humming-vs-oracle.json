@@ -1,0 +1,94 @@
+{
+ "a": "ref",
+ "b": "humming",
+ "a_file": "/data/sglang-hicache/gemma4-12b/runs/t018-corr-ref/ref.json",
+ "b_file": "/data/sglang-hicache/gemma4-12b/runs/t018-corr-humming/humming.json",
+ "cases": {
+  "64": {
+   "positions": 63,
+   "mean_abs_dlogp": 0.399545,
+   "max_abs_dlogp": 2.760934,
+   "mean_abs_dlogp_last64": 0.399545,
+   "max_abs_dlogp_last64": 2.760934,
+   "argmax_agreement": "56/63",
+   "argmax_agreement_frac": 0.8889,
+   "first_argmax_split_position": 12,
+   "output_ids_equal": true,
+   "text_a": " and value projections of every processed token so",
+   "text_b": " and value projections of every processed token so",
+   "prompt_tokens": {
+    "ref": 64,
+    "humming": 64
+   }
+  },
+  "256": {
+   "positions": 255,
+   "mean_abs_dlogp": 0.123702,
+   "max_abs_dlogp": 2.684458,
+   "mean_abs_dlogp_last64": 0.113512,
+   "max_abs_dlogp_last64": 2.684458,
+   "argmax_agreement": "244/255",
+   "argmax_agreement_frac": 0.9569,
+   "first_argmax_split_position": 12,
+   "output_ids_equal": true,
+   "text_a": " that later steps doed. The KV",
+   "text_b": " that later steps do. The KV",
+   "prompt_tokens": {
+    "ref": 256,
+    "humming": 256
+   }
+  },
+  "512": {
+   "positions": 511,
+   "mean_abs_dlogp": 0.206382,
+   "max_abs_dlogp": 14.879376,
+   "mean_abs_dlogp_last64": 0.25138,
+   "max_abs_dlogp_last64": 7.564064,
+   "argmax_agreement": "487/511",
+   "argmax_agreement_frac": 0.953,
+   "first_argmax_split_position": 10,
+   "output_ids_equal": true,
+   "text_a": " memory and then to__",
+   "text_b": " memory and then to disk. The KV",
+   "prompt_tokens": {
+    "ref": 512,
+    "humming": 512
+   }
+  },
+  "1024": {
+   "positions": 1023,
+   "mean_abs_dlogp": 0.215401,
+   "max_abs_dlogp": 17.663253,
+   "mean_abs_dlogp_last64": 0.272219,
+   "max_abs_dlogp_last64": 6.313898,
+   "argmax_agreement": "976/1023",
+   "argmax_agreement_frac": 0.9541,
+   "first_argmax_split_position": 9,
+   "output_ids_equal": true,
+   "text_a": " The KV cache stores the key and value",
+   "text_b": " The KV cache stores the key and value",
+   "prompt_tokens": {
+    "ref": 1024,
+    "humming": 1024
+   }
+  },
+  "1600": {
+   "positions": 1599,
+   "mean_abs_dlogp": 0.184446,
+   "max_abs_dlogp": 15.767109,
+   "mean_abs_dlogp_last64": 0.329979,
+   "max_abs_dlogp_last64": 6.036959,
+   "argmax_agreement": "1514/1599",
+   "argmax_agreement_frac": 0.9468,
+   "first_argmax_split_position": 12,
+   "output_ids_equal": true,
+   "text_a": " sharing amortises prefill, and a",
+   "text_b": " sharing amortises prefill, and a",
+   "prompt_tokens": {
+    "ref": 1600,
+    "humming": 1600
+   }
+  }
+ },
+ "worst_max_abs_dlogp": 17.663253
+}

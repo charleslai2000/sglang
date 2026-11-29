@@ -20,6 +20,7 @@ shards disagree on K, or whose shapes Humming cannot take, simply stays on
 
 from __future__ import annotations
 
+import json
 import logging
 import os
 from typing import TYPE_CHECKING
@@ -37,6 +38,72 @@ Q4_0_TYPE = 2  # gguf.GGMLQuantizationType.Q4_0
 
 _CONVERT_TEMPLATE = "__gguf_humming_converted__"
 _SKIP_TEMPLATE = "__gguf_humming_skipped__"
+
+# Per-layer resident-memory accounting, written only when
+# SGLANG_GGUF_HUMMING_MEM points at a JSONL path (T018). It records what the GGUF
+# payload occupied before the conversion and what the Humming parameters occupy
+# after it, plus the logical/padded geometry, so the extra resident bytes can be
+# attributed layer by layer instead of guessed.
+_MEM_STATS = {"layers": 0, "native": 0, "humming": 0}
+_FINAL_STATS = {"modules": 0, "bytes": 0, "logged": False}
+
+
+def _resident_bytes(module: nn.Module) -> dict[str, int]:
+    out: dict[str, int] = {}
+    for name, param in module._parameters.items():
+        if torch.is_tensor(param):
+            out[name] = param.numel() * param.element_size()
+    for name, buf in module._buffers.items():
+        if torch.is_tensor(buf):
+            out[name] = buf.numel() * buf.element_size()
+    return out
+
+
+def _record_memory(
+    layer: nn.Module,
+    shape: tuple[int, int],
+    shards: int,
+    before: dict[str, int],
+    after: dict[str, int],
+) -> None:
+    meta = getattr(layer, "humming_metas", {}).get("")
+    record = {
+        "layer": getattr(layer, "prefix", getattr(layer, "name", "?")),
+        "shape_n": int(shape[0]),
+        "shape_k": int(shape[1]),
+        "shards": shards,
+        "native_bytes": sum(before.values()),
+        "humming_bytes": sum(after.values()),
+        "native_parts": before,
+        "humming_parts": after,
+        "logical_n": getattr(meta, "shape_n", None) and meta.shape_n - meta.pad_shape_n,
+        "logical_k": getattr(meta, "shape_k", None) and meta.shape_k - meta.pad_shape_k,
+        "pad_shape_n": getattr(meta, "pad_shape_n", None),
+        "pad_shape_k": getattr(meta, "pad_shape_k", None),
+    }
+    _MEM_STATS["layers"] += 1
+    _MEM_STATS["native"] += record["native_bytes"]
+    _MEM_STATS["humming"] += record["humming_bytes"]
+    target = os.environ.get("SGLANG_GGUF_HUMMING_MEM")
+    if target:
+        with open(target, "a") as handle:
+            handle.write(json.dumps(record) + "\n")
+    if _MEM_STATS["layers"] % 48 == 0:
+        try:
+            alloc_gb = torch.cuda.memory_allocated() / (1 << 30)
+            reserved_gb = torch.cuda.memory_reserved() / (1 << 30)
+        except Exception:  # noqa: BLE001 - accounting must never break loading
+            alloc_gb = reserved_gb = None
+        logger.info(
+            "GGUF->Humming memory: layers=%d native=%.3f GB humming=%.3f GB "
+            "delta=%+.3f GB cuda_alloc=%.3f GB cuda_reserved=%.3f GB",
+            _MEM_STATS["layers"],
+            _MEM_STATS["native"] / (1 << 30),
+            _MEM_STATS["humming"] / (1 << 30),
+            (_MEM_STATS["humming"] - _MEM_STATS["native"]) / (1 << 30),
+            alloc_gb if alloc_gb is not None else float("nan"),
+            reserved_gb if reserved_gb is not None else float("nan"),
+        )
 
 
 def _ordered_shards(layer: nn.Module) -> list[str | None]:
@@ -66,6 +133,48 @@ def q4_0_to_values_scales(
     return values, scale
 
 
+
+#: Rows converted per step. The whole-matrix path holds an int32 copy of the
+#: values (4x the packed size), which is what makes the caching allocator reserve
+#: ~1 GB of segments during load. Converting in row blocks bounds that transient
+#: to a few MB; the packing is per-row, so the result is byte-identical.
+_CONVERT_CHUNK_ROWS = int(os.environ.get("SGLANG_GGUF_HUMMING_CHUNK_ROWS", "512"))
+_CHUNKED_CHECK_DONE = False
+
+
+def _pack_chunked(qweight: torch.Tensor, rows: int, k: int, pack_weight):
+    """llama.cpp Q4_0 blocks -> Humming payload, in bounded row blocks."""
+    packed = torch.empty((rows, k // 8), dtype=torch.int32, device=qweight.device)
+    scale = torch.empty((rows, k // Q4_0_GROUP), dtype=torch.float16, device=qweight.device)
+    step = max(1, min(_CONVERT_CHUNK_ROWS, rows))
+    for start in range(0, rows, step):
+        stop = min(start + step, rows)
+        block = qweight[start:stop].contiguous()
+        block_bytes = block.view(block.shape[0], -1, Q4_0_BLOCK_BYTES)
+        scales = block_bytes[:, :, :2].contiguous().view(torch.float16)
+        quants = block_bytes[:, :, 2:]
+        low = (quants & 0x0F).to(torch.int32)
+        high = (quants >> 4).to(torch.int32)
+        values = torch.cat((low, high), dim=-1).reshape(stop - start, -1)
+        packed[start:stop] = pack_weight(values.contiguous(), 4)
+        scale[start:stop] = scales.reshape(stop - start, -1)
+        del block, block_bytes, quants, low, high, values
+    return packed, scale
+
+
+def _verify_chunked(qweight: torch.Tensor, packed: torch.Tensor, pack_weight) -> str:
+    """One-time byte check: chunked packing == whole-matrix packing."""
+    global _CHUNKED_CHECK_DONE
+    if _CHUNKED_CHECK_DONE:
+        return "skipped"
+    whole_values, _ = q4_0_to_values_scales(qweight)
+    whole = pack_weight(whole_values.contiguous(), 4)
+    same = bool(torch.equal(whole, packed))
+    del whole_values, whole
+    _CHUNKED_CHECK_DONE = True
+    return "identical" if same else "MISMATCH"
+
+
 def _shard_spans(
     layer: nn.Module, ordered: list[str | None]
 ) -> list[tuple[int, int, int]]:
@@ -91,6 +200,80 @@ def _qweight_types(layer: nn.Module, ordered: list[str | None]) -> list[int]:
     return [int(per_shard[shard]) for shard in ordered]
 
 
+def record_module_memory(layer: nn.Module, converted: bool) -> None:
+    """Log one layer's final resident bytes, whichever path it ended on.
+
+    Called from ``GGUFLinearMethod.process_weights_after_loading`` so a
+    ``SGLANG_GGUF_HUMMING=0`` run produces the same per-layer accounting as a
+    converted run; the two JSONLs are then directly comparable by layer name.
+    """
+    target = os.environ.get("SGLANG_GGUF_HUMMING_MEM")
+    if not target:
+        return
+    parts = _resident_bytes(layer)
+    record = {
+        "kind": "final",
+        "layer": getattr(layer, "prefix", "?"),
+        "converted": bool(converted),
+        "bytes": sum(parts.values()),
+        "parts": parts,
+    }
+    with open(target, "a") as handle:
+        handle.write(json.dumps(record) + "\n")
+    _FINAL_STATS["modules"] += 1
+    _FINAL_STATS["bytes"] += record["bytes"]
+    if os.environ.get("SGLANG_GGUF_HUMMING_RELEASE_CACHE", "0") not in ("", "0"):
+        # The conversion transients (an int32 copy of the values, the packed
+        # matrix, the padded copy) leave the caching allocator holding ~1 GB of
+        # reserved segments. Release them after the last GGUF module, i.e. before
+        # the KV pool is sized, so the transformed weights stay memory-neutral.
+        if _FINAL_STATS["modules"] >= 190:
+            torch.cuda.synchronize()
+            torch.cuda.empty_cache()
+    if not _FINAL_STATS["logged"] and _FINAL_STATS["modules"] >= 190:
+        try:
+            alloc_gb = torch.cuda.memory_allocated() / (1 << 30)
+            reserved_gb = torch.cuda.memory_reserved() / (1 << 30)
+            peak_gb = torch.cuda.max_memory_allocated() / (1 << 30)
+            free_before = torch.cuda.mem_get_info()[0] / (1 << 30)
+            torch.cuda.empty_cache()
+            free_after = torch.cuda.mem_get_info()[0] / (1 << 30)
+        except Exception:  # noqa: BLE001
+            alloc_gb = reserved_gb = peak_gb = float("nan")
+            free_before = free_after = float("nan")
+        logger.info(
+            "GGUF final modules=%d params=%.3f GB cuda_alloc=%.3f GB "
+            "cuda_reserved=%.3f GB cuda_peak=%.3f GB free_before_ec=%.3f GB "
+            "free_after_ec=%.3f GB",
+            _FINAL_STATS["modules"],
+            _FINAL_STATS["bytes"] / (1 << 30),
+            alloc_gb,
+            reserved_gb,
+            peak_gb,
+            free_before,
+            free_after,
+        )
+        _FINAL_STATS["logged"] = True
+        if os.environ.get("SGLANG_GGUF_HUMMING_MEM_SNAPSHOT", "0") not in ("", "0"):
+            try:
+                agg: dict[int, int] = {}
+                for segment in torch.cuda.memory_snapshot():
+                    for block in segment.get("blocks", ()):
+                        if block.get("state") != "active_allocated":
+                            continue
+                        size = int(block.get("size", 0))
+                        if size:
+                            agg[size] = agg.get(size, 0) + 1
+                top = sorted(agg.items(), key=lambda kv: -(kv[0] * kv[1]))[:6]
+                logger.info(
+                    "GGUF mem snapshot: active_alloc=%.3f GB top=%s",
+                    sum(size * count for size, count in agg.items()) / (1 << 30),
+                    ", ".join(f"{size}B x{count}" for size, count in top),
+                )
+            except Exception as exc:  # noqa: BLE001
+                logger.warning("GGUF mem snapshot failed: %s", exc)
+
+
 def maybe_convert_layer(layer: nn.Module, params_dtype: torch.dtype) -> bool:
     """Convert one loaded GGUF linear layer to Humming. Returns True on success.
 
@@ -100,6 +283,9 @@ def maybe_convert_layer(layer: nn.Module, params_dtype: torch.dtype) -> bool:
     """
     from sglang.srt.environ import envs
 
+    if os.environ.get("SGLANG_GGUF_EXACT_LINEAR", "0") not in ("", "0"):
+        # The FP32 oracle reads the GGUF payload; keep it on the native path.
+        return False
     if not envs.SGLANG_GGUF_HUMMING.get():
         return False
     if getattr(layer, "is_humming_converted", False):
@@ -126,11 +312,6 @@ def maybe_convert_layer(layer: nn.Module, params_dtype: torch.dtype) -> bool:
         _skip(layer, f"K={k} is not a multiple of {Q4_0_GROUP}")
         return False
 
-    values, scale = q4_0_to_values_scales(qweight)
-    if values.shape != (rows, k):
-        _skip(layer, f"decoded shape {tuple(values.shape)} != {(rows, k)}")
-        return False
-
     from sglang.srt.layers.quantization import humming as humming_method
 
     humming_method._lazy_import_humming()
@@ -147,12 +328,26 @@ def maybe_convert_layer(layer: nn.Module, params_dtype: torch.dtype) -> bool:
         probe = torch.randn(4, k, device=qweight.device, dtype=params_dtype) * 0.5
         native_ref = _native_forward(layer, probe)
 
-    packed = ops.pack_weight(values.contiguous(), 4)
+    if _CONVERT_CHUNK_ROWS > 0:
+        packed, scale = _pack_chunked(qweight, rows, k, ops.pack_weight)
+        check = _verify_chunked(qweight, packed, ops.pack_weight)
+        if check != "identical" and check != "skipped":
+            raise RuntimeError(
+                f"chunked Q4_0 packing differs from whole-matrix packing ({check})"
+            )
+    else:
+        values, scale = q4_0_to_values_scales(qweight)
+        if values.shape != (rows, k):
+            _skip(layer, f"decoded shape {tuple(values.shape)} != {(rows, k)}")
+            return False
+        packed = ops.pack_weight(values.contiguous(), 4)
+        del values
     scale_compute = scale.to(params_dtype)
     scale_rel = (scale_compute.float() - scale.float()).abs().max().item() / max(
         scale.float().abs().max().item(), 1e-30
     )
 
+    native_before = _resident_bytes(layer)
     bias = getattr(layer, "bias", None)
     has_bias = torch.is_tensor(bias)
     # Drop the GGUF payload before the Humming parameters exist so the packed
@@ -207,6 +402,7 @@ def maybe_convert_layer(layer: nn.Module, params_dtype: torch.dtype) -> bool:
         _CONVERT_TEMPLATE,
         " ".join(f"{key}={value}" for key, value in layer.gguf_humming_meta.items()),
     )
+    _record_memory(layer, (rows, k), len(ordered), native_before, _resident_bytes(layer))
     if audit_path:
         _audit(layer, k, native_ref, apply_humming(layer, probe, None))
     if os.environ.get("SGLANG_GGUF_HUMMING_VERBOSE"):
