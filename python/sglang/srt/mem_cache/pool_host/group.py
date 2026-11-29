@@ -7,6 +7,7 @@ from typing import Any
 import torch
 
 from sglang.srt.mem_cache.hicache_storage import PoolName, PoolTransfer
+from sglang.srt.mem_cache import hicache_ledger
 
 
 @dataclass
@@ -124,6 +125,19 @@ class HostPoolGroup:
         if indices is None and reclaim is not None:
             reclaim(need_size)
             indices = alloc_fn(need_size)
+        if indices is None and hicache_ledger.enabled():
+            reserve = getattr(host_pool, "writeback_reserve", None)
+            margin = getattr(host_pool, "writeback_margin", None)
+            hicache_ledger.record(
+                "host_alloc_failed",
+                pool=str(pool),
+                need=need_size,
+                writeback=bool(writeback),
+                avail=int(host_pool.available_size()),
+                reserve=int(reserve()) if callable(reserve) else None,
+                margin=int(margin()) if callable(margin) else None,
+                reclaim_requested=int(need_size) if reclaim is not None else 0,
+            )
         return indices
 
     def alloc_writeback(

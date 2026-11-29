@@ -44,6 +44,7 @@ from sglang.srt.mem_cache.buffer_mode.storage_existence_cache import (
     StorageExistenceCache,
 )
 from sglang.srt.mem_cache.common import RetractionBackup, free_kv_row_segments
+from sglang.srt.mem_cache import hicache_ledger
 from sglang.srt.mem_cache.hicache_storage import (
     PoolHitPolicy,
     PoolName,
@@ -4545,6 +4546,20 @@ class UnifiedRadixCache(BasePrefixCache):
         host_avail = self.cache_controller.mem_pool_host.available_size()
         floor = self._host_writeback_floor()
         needed = _backup_shortfall(host_avail, floor, kv_tokens)
+        if hicache_ledger.enabled():
+            hicache_ledger.record(
+                "backup_precheck",
+                node=str(node_id),
+                kv_tokens=kv_tokens,
+                aux_pools={
+                    str(name): int(sum(len(x.device_indices) for x in xfers if x.device_indices is not None))
+                    for name, xfers in comp_xfers.items()
+                },
+                host_avail=host_avail,
+                floor=floor,
+                needed=needed,
+                **hicache_ledger.pool_snapshot(self, "backup"),
+            )
         if needed > 0:
             self.evict_host(needed)
             # Recompute from the allocator after reclaim: an eviction may have
@@ -4562,7 +4577,19 @@ class UnifiedRadixCache(BasePrefixCache):
                 if needed > 0:
                     self.evict_host(needed)
                     host_avail = self.cache_controller.mem_pool_host.available_size()
-                    if _backup_shortfall(host_avail, floor, kv_tokens) > 0:
+                    remaining = _backup_shortfall(host_avail, floor, kv_tokens)
+                    if remaining > 0:
+                        if hicache_ledger.enabled():
+                            hicache_ledger.record(
+                                "backup_dropped",
+                                node=str(node_id),
+                                reason="host_capacity_after_reclaim",
+                                kv_tokens=kv_tokens,
+                                host_avail=host_avail,
+                                floor=floor,
+                                still_needed=remaining,
+                                **hicache_ledger.pool_snapshot(self, "backup"),
+                            )
                         return None
         aux_xfers = [x for xfers in comp_xfers.values() for x in xfers]
         aux_xfers.extend(sidecar_xfers)

@@ -47,7 +47,7 @@ df -h "$DATA" > "$OUT/disk-before.txt"; free -h > "$OUT/ram-before.txt"
 git -C "$ROOT" rev-parse HEAD > "$OUT/source-head.txt"
 git -C "$ROOT" status --porcelain > "$OUT/source-status.txt"
 
-export PYTHONNOUSERSITE=1 SGLANG_GEMMA4_SWA_POOL_TOKENS=65536 \
+export PYTHONNOUSERSITE=1 SGLANG_GEMMA4_SWA_POOL_TOKENS=${T007_SWA_POOL_TOKENS:-65536} \
   PYTHONPATH="$RUNS:$AOT:$ROOT/python:$VENV/lib/python3.12/site-packages:$ROOT/python/sglang/kernels/aot/python:$OVERLAY" \
   LD_LIBRARY_PATH="$VENV/lib/python3.12/site-packages/torch/lib:/usr/local/cuda-12.9/lib64" \
   SGLANG_CACHE_DIR="$DATA/cache" HF_HOME="$DATA/cache/hf-home" HF_DATASETS_CACHE="$DATA/cache/datasets" \

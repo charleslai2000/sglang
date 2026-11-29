@@ -321,6 +321,7 @@ from sglang.srt.mem_cache.telemetry_context import (
 from sglang.srt.mem_cache.p2a_timing_probe import (
     mark_enqueue as _p2a_mark_enqueue,
 )
+from sglang.srt.mem_cache import hicache_ledger
 from sglang.srt.mem_cache.common import (
     maybe_cache_unfinished_req,
     release_kv_cache,
@@ -6077,15 +6078,44 @@ class Scheduler(
                         restorable_epoch_change = True
                 except Exception:
                     restorable_epoch_change = False
-        return no_material_fast_forward(
-            FrontierAnchorInfo(
+        info = FrontierAnchorInfo(
+            host_material=host_material,
+            storage_material=storage_material,
+            pending_durable_ack=pending_durable_ack,
+            deferred_durable_desc=deferred_durable_desc,
+            restorable_epoch_change=restorable_epoch_change,
+        )
+        verdict = no_material_fast_forward(info)
+        if hicache_ledger.enabled():
+            prompt_tokens = None
+            for attr in ("full_untruncated_fill_ids", "origin_input_ids", "fill_ids"):
+                value = getattr(req, attr, None)
+                if value is not None:
+                    prompt_tokens = len(value)
+                    break
+            hicache_ledger.record(
+                "no_material_judgment",
+                rid=getattr(req, "rid", None),
+                verdict=verdict,
+                anchor=str(anchor),
+                judgment_anchor=str(judgment_anchor),
+                durable_ancestor=str(durable_ancestor),
                 host_material=host_material,
                 storage_material=storage_material,
                 pending_durable_ack=pending_durable_ack,
                 deferred_durable_desc=deferred_durable_desc,
                 restorable_epoch_change=restorable_epoch_change,
+                prompt_tokens=prompt_tokens,
+                host_hit_length=getattr(req, "host_hit_length", None),
+                anchor_storage_version=(
+                    int(tc.anchor_storage_version(judgment_anchor))
+                    if judgment_anchor is not None
+                    and callable(getattr(tc, "anchor_storage_version", None))
+                    else None
+                ),
+                **hicache_ledger.pool_snapshot(self.tree_cache, "restore"),
             )
-        )
+        return verdict
 
     def _anchor_version_or_zero(self, anchor) -> int:
         """The per-anchor storage_version of `anchor` (0 when absent / the

@@ -40,7 +40,7 @@ def chat_ids(tok, prompt: str) -> list[int]:
     return list(ids["input_ids"] if hasattr(ids, "keys") else ids)
 
 
-def long_ids(tok, target: int = 1536) -> list[int]:
+def medium_ids(tok, target: int = 256) -> list[int]:
     text = FILLER * (target // 20 + 1)
     ids = tok.apply_chat_template(
         [
@@ -57,14 +57,15 @@ def long_ids(tok, target: int = 1536) -> list[int]:
     return ids[:target]
 
 
-def score(port: str, ids: list[int], max_new: int) -> dict:
+def score(port: str, ids: list[int], max_new: int, full_logprobs: bool = True) -> dict:
     payload = {
         "input_ids": ids,
         "sampling_params": {"temperature": 0, "max_new_tokens": max_new},
         "return_logprob": True,
-        "logprob_start_len": 0,
         "top_logprobs_num": 5,
     }
+    if full_logprobs:
+        payload["logprob_start_len"] = 0
     started = time.time()
     data = requests.post(
         f"http://127.0.0.1:{port}/generate", json=payload, timeout=1800
@@ -95,8 +96,13 @@ def main() -> None:
             f"chat-{index}: {results['cases'][f'chat-{index}'].get('text', '')[:60]!r}",
             flush=True,
         )
-    results["cases"]["long"] = score(port, long_ids(tok), 12)
-    print("long:", results["cases"]["long"].get("prompt_tokens"), flush=True)
+    results["cases"]["medium"] = score(port, medium_ids(tok), 16)
+    print("medium:", results["cases"]["medium"].get("prompt_tokens"), flush=True)
+    # Long sequence: greedy ids only (a full-vocabulary logits matrix over 1.5k
+    # prompt tokens does not fit beside the target KV pools).
+    results["cases"]["long"] = score(port, medium_ids(tok, 1536), 64, full_logprobs=False)
+    print("long:", results["cases"]["long"].get("prompt_tokens"),
+          (results["cases"]["long"].get("text") or "")[:60], flush=True)
     with open(out_path, "w") as handle:
         json.dump(results, handle)
 
