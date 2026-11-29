@@ -323,6 +323,32 @@ def free_batch(batch, runner, cache):
             release_kv_cache(req, cache, is_insert=False)
 
 
+def t018_swa_split(runner, reset: bool = True) -> dict:
+    """Sum the per-layer decode-attention event pairs by Full vs SWA class."""
+    backend = runner.attn_backend
+    pairs = getattr(backend, "_t018_ev", None)
+    if not pairs:
+        return {"available": False}
+    totals = {True: 0.0, False: 0.0}
+    counts = {True: 0, False: 0}
+    for (layer_id, is_swa), (start, end) in pairs.items():
+        try:
+            elapsed = start.elapsed_time(end)
+        except Exception:
+            continue
+        if elapsed <= 0:
+            continue
+        totals[is_swa] += elapsed
+        counts[is_swa] += 1
+    return {
+        "available": True,
+        "swa_ms": round(totals[True], 3),
+        "full_ms": round(totals[False], 3),
+        "swa_layers": counts[True],
+        "full_layers": counts[False],
+    }
+
+
 def fa2_stats(runner):
     backend = getattr(runner, "attn_backend", None)
     state = getattr(backend, "_fa2_ragged_state", None)
@@ -567,6 +593,7 @@ def main():
             graph_runner = runner.decode_cuda_graph_runner
             logs = region(lambda: decode_batch(batch, runner, next_ids))
             torch.cuda.synchronize()
+            result["swa_decode_split"] = t018_swa_split(runner)
             key = getattr(graph_runner, "_replay_graph_key", None)
             result["output_argmax"] = (
                 logs.next_token_logits.argmax(dim=-1).cpu().tolist()
@@ -595,6 +622,7 @@ def main():
                     "max_total_num_tokens",
                     "fa2_enabled_in_backend",
                     "fa2_stats_after",
+                    "swa_decode_split",
                 )
             },
             indent=2,

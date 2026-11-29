@@ -203,3 +203,22 @@ nothing to compact; the residual ~0.24 GB is Humming's device code, outside the
 PyTorch allocator, and the pinned Full=1,146,880 is met by the native path while
 Humming resolves 1.11–1.13 M. Telemetry, the tied LM head cost and the c16-below-c8
 explanation are in `control/gemma4-12b-qat-gguf-compact/runs/T018-COMPUTE-OPTIMIZATION.md`.
+
+## T018.1-SWA-DECODE — 2026-11-29 (from `abeae55c14`)
+
+Asked whether Gemma4 12B SWA decode should move to FlashInfer's non-tensor-core
+paged decode. Measured the real split first: with CUDA events around each decode
+attention call, the 40 SWA layers cost 11.49 / 11.94 / 12.29 ms per step at
+b8 / b16 / b32 against 2.67 / 2.92 / 4.23 ms for the 8 Full layers — 50 % of the
+c8 ITL, 18 % at b16, 14 % at b32. Isolated at the production geometry the
+FlashInfer wrapper is 1.92× / 1.34× / 0.98× faster than the Triton kernel, so the
+candidate was wired in (one plan per step out of graph, capture-stable buffers,
+existing SWA pool indices, no D2H, no copy). In-model the same 40 layers only drop
+to 9.93 / 10.00 / 12.07 ms, and in the production service at the target pools c8
+lands at 233.98 TPS against the 237.81 baseline (−1.6 %, with TTFT moving +2.3 % in
+a decode-only change, i.e. inside the cell's own noise). Closed, default off
+(`SGLANG_GEMMA4_SWA_FLASHINFER_DECODE`); the SWA decode step is 40 layers of
+DRAM-resident FP8 KV, not one hot kernel, and the kernel-level win does not survive
+the surrounding step. Two real defects were found and fixed on the way (SWA vs Full
+KV head geometry, and bucket-sized vs live-batch planning on replay). Evidence:
+`control/gemma4-12b-qat-gguf-compact/runs/T018.1-SWA-DECODE.md`.

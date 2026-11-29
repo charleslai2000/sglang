@@ -1,0 +1,1 @@
+workload=c8 clients=8 tag=t0181fi3 argv=/home/ubuntu/workspaces/3rdparty/sglang-hicache/control/gemma4-12b-qat-gguf-compact/runs/argv-12b.txt

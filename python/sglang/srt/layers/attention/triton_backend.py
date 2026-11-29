@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import logging
+import os
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, List, Optional
 
@@ -59,6 +61,8 @@ from sglang.srt.utils import (
     is_xpu,
     next_power_of_2,
 )
+
+logger = logging.getLogger(__name__)
 
 _is_cuda = is_cuda()
 _is_gfx942 = is_gfx942_supported()
@@ -186,6 +190,35 @@ class TritonAttnBackend(AttentionBackend):
         self.skip_prefill = skip_prefill
         max_bs = model_runner.req_to_token_pool.size
         self.sliding_window_size = model_runner.sliding_window_size
+        # T018.1 diagnostic: CUDA events around every decode attention call, so the
+        # Full (8 layers) and SWA (40 layers) shares can be read from the production
+        # CUDA graph instead of inferred from a profiler replay. Off by default.
+        self._t018_events = get_bool_env_var("SGLANG_T018_SWA_EVENTS", "false")
+        self._t018_ev: dict[tuple[int, bool], tuple] = {}
+        if self._t018_events:
+            for _lid in range(64):
+                self._t018_ev[(_lid, True)] = (
+                    torch.cuda.Event(enable_timing=True),
+                    torch.cuda.Event(enable_timing=True),
+                )
+                self._t018_ev[(_lid, False)] = (
+                    torch.cuda.Event(enable_timing=True),
+                    torch.cuda.Event(enable_timing=True),
+                )
+        # T018.1 candidate (CLOSED, see runs/T018.1-SWA-DECODE.md): FlashInfer v2
+        # non-tensor-core paged decode for the SWA layers only. Default off because
+        # it did not beat the Triton SWA decode end to end. Full attention,
+        # prefill, Humming and the pools are untouched either way.
+        self._swa_fi_enabled = get_bool_env_var(
+            "SGLANG_GEMMA4_SWA_FLASHINFER_DECODE", "false"
+        )
+        self._swa_fi_wrappers: dict[int, object] = {}
+        self._swa_fi_ws = None
+        self._swa_fi_disabled_reason = None
+        # SWA layers use their own head geometry (Full attention here has 1 KV
+        # head, SWA has 8): learn it from the first SWA decode layer and only
+        # start planning once it is known.
+        self._swa_fi_geom = None
         self.req_to_token_pool = model_runner.req_to_token_pool
         self.token_to_kv_pool = model_runner.token_to_kv_pool
         self.req_to_token = model_runner.req_to_token_pool.req_to_token
@@ -695,6 +728,135 @@ class TritonAttnBackend(AttentionBackend):
             # Metadata view is reused from capture; just refill the buffers.
             self._translate_cuda_graph_shared_pool_locs(forward_batch, bs)
             self._fill_cuda_graph_swa_out_cache_loc(forward_batch)
+            if forward_mode.is_decode_or_idle():
+                self._swa_fi_plan(forward_batch, in_capture)
+            return
+
+    def _swa_fi_plan(self, forward_batch: ForwardBatch, in_capture: bool) -> None:
+        """Plan the FlashInfer SWA decode once per step (never per layer).
+
+        Runs out of graph so the captured kernels read refreshed, capture-stable
+        wrapper buffers at replay. Skipped while a stream capture is active: the
+        plan's index copies must not become graph nodes, otherwise replay would
+        overwrite the live indices with capture-time ones.
+        """
+        if not self._swa_fi_enabled or self._swa_fi_disabled_reason is not None:
+            return
+        if self.sliding_window_size is None or self.sliding_window_size <= 0:
+            return
+        if self.page_size != 1 or not self.use_sliding_window_kv_pool:
+            self._swa_fi_disabled_reason = (
+                f"page_size={self.page_size} swa_pool={self.use_sliding_window_kv_pool}"
+            )
+            return
+        indptr = self.forward_metadata.window_kv_indptr
+        indices = self.forward_metadata.window_kv_indices
+        if indptr is None or indices is None:
+            return
+        geom = self._swa_fi_geom
+        if geom is None:
+            return
+        # Size everything from the metadata view, not the live request count: on
+        # a CUDA-graph replay the metadata is the capture-time (bucket) view
+        # while ``forward_batch.batch_size`` is the live batch, and the captured
+        # kernels were built for the bucket.
+        bs = int(indptr.shape[0]) - 1
+        if bs <= 0:
+            return
+        wrapper = self._swa_fi_wrappers.get(bs)
+        unplanned = wrapper is None
+        capturing = True
+        try:
+            capturing = torch.cuda.is_current_stream_capturing()
+        except Exception:
+            capturing = False
+        # A plan already exists -> the replay-time refresh must stay out of graph.
+        if in_capture and capturing and not unplanned:
+            return
+        try:
+            from flashinfer import BatchDecodeWithPagedKVCacheWrapper
+        except Exception as exc:  # pragma: no cover - import guard
+            self._swa_fi_disabled_reason = f"flashinfer import failed: {exc}"
+            return
+        if wrapper is None:
+            if self._swa_fi_ws is None:
+                self._swa_fi_ws = torch.zeros(
+                    128 << 20, dtype=torch.uint8, device=self.device
+                )
+            cap = bs * int(self.sliding_window_size)
+            wrapper = BatchDecodeWithPagedKVCacheWrapper(
+                self._swa_fi_ws,
+                "NHD",
+                use_cuda_graph=True,
+                use_tensor_cores=False,
+                paged_kv_indptr_buffer=torch.zeros(
+                    bs + 1, dtype=torch.int32, device=self.device
+                ),
+                paged_kv_indices_buffer=torch.zeros(
+                    cap, dtype=torch.int32, device=self.device
+                ),
+                paged_kv_last_page_len_buffer=torch.ones(
+                    bs, dtype=torch.int32, device=self.device
+                ),
+            )
+            self._swa_fi_wrappers[bs] = wrapper
+        cap = bs * int(self.sliding_window_size)
+        sm_scale = geom["sm_scale"]
+        if not self.__dict__.get("_swa_fi_logged"):
+            self._swa_fi_logged = True
+            logger.info(
+                "T018.1 SWA decode -> FlashInfer non-TC (qo_heads=%d kv_heads=%d "
+                "head_dim=%d sm_scale=%.6g split=%s)",
+                geom["qo_heads"],
+                geom["kv_heads"],
+                geom["head_dim"],
+                geom["sm_scale"],
+                os.environ.get("SGLANG_GEMMA4_SWA_FLASHINFER_SPLIT", "off"),
+            )
+        split_mode = os.environ.get("SGLANG_GEMMA4_SWA_FLASHINFER_SPLIT", "off")
+        split_kwargs = {}
+        if split_mode == "off":
+            split_kwargs["disable_split_kv"] = True
+        elif split_mode not in ("auto", ""):
+            split_kwargs["fixed_split_size"] = max(1, int(split_mode))
+        wrapper.plan(
+            indptr[: bs + 1],
+            indices[:cap].to(torch.int32),
+            torch.ones(bs, dtype=torch.int32, device=self.device),
+            geom["qo_heads"],
+            geom["kv_heads"],
+            geom["head_dim"],
+            self.page_size,
+            q_data_type=torch.bfloat16,
+            kv_data_type=torch.float8_e5m2,
+            sm_scale=sm_scale,
+            window_left=-1,
+            logits_soft_cap=0.0,
+            **split_kwargs,
+        )
+
+    def _swa_fi_forward_decode(self, q, o, layer):
+        """Run the planned FlashInfer SWA decode for one layer (no planning)."""
+        meta_indptr = self.forward_metadata.window_kv_indptr
+        bs = (
+            int(meta_indptr.shape[0]) - 1
+            if meta_indptr is not None
+            else int(q.shape[0])
+        )
+        wrapper = self._swa_fi_wrappers.get(bs)
+        if wrapper is None:
+            return None
+        k = self.token_to_kv_pool.get_key_buffer(layer.layer_id)
+        v = self.token_to_kv_pool.get_value_buffer(layer.layer_id)
+        out = wrapper.run(
+            q.view(bs, layer.tp_q_head_num, layer.qk_head_dim),
+            (
+                k.view(-1, 1, layer.tp_k_head_num, layer.qk_head_dim),
+                v.view(-1, 1, layer.tp_k_head_num, layer.v_head_dim),
+            ),
+        )
+        o.copy_(out.reshape(o.shape).to(o.dtype))
+        return o
 
     def _fill_cuda_graph_swa_out_cache_loc(
         self, forward_batch: ForwardBatch
@@ -1032,6 +1194,10 @@ class TritonAttnBackend(AttentionBackend):
         # layer, because the plan needs that layer's head geometry and scale).
         self._fa2_ragged_plan = None
         self._fa2_ragged_planned = False
+        if forward_batch.forward_mode.is_decode_or_idle():
+            # T018.1: one SWA decode plan per step (eager path; the CUDA-graph
+            # path plans in init_forward_metadata_out_graph before replay).
+            self._swa_fi_plan(forward_batch, in_capture=False)
 
     def init_cuda_graph_state(
         self,
@@ -2109,6 +2275,44 @@ class TritonAttnBackend(AttentionBackend):
             o = cp_lse_ag_out_rs_mha(o_for_decode, local_lse, group)
             return o.reshape(-1, layer.tp_q_head_num * layer.v_head_dim).to(q.dtype)
 
+        is_swa_layer = (
+            layer.sliding_window_size is not None and layer.sliding_window_size > -1
+        )
+        t018_ev = (
+            self._t018_ev.get((layer.layer_id, is_swa_layer))
+            if self._t018_events
+            else None
+        )
+        if t018_ev is not None:
+            t018_ev[0].record()
+        if self._swa_fi_enabled and is_swa_layer and not self.use_mla:
+            if self._swa_fi_geom is None and layer.tp_q_head_num % max(
+                layer.tp_k_head_num, 1
+            ) == 0:
+                group = layer.tp_q_head_num // max(layer.tp_k_head_num, 1)
+                if group in (1, 2, 4, 8):
+                    self._swa_fi_geom = {
+                        "qo_heads": layer.tp_q_head_num,
+                        "kv_heads": layer.tp_k_head_num,
+                        "head_dim": layer.qk_head_dim,
+                        "sm_scale": float(layer.scaling),
+                    }
+            if (
+                self._swa_fi_geom is not None
+                and self._swa_fi_geom["qo_heads"] == layer.tp_q_head_num
+                and self._swa_fi_geom["kv_heads"] == layer.tp_k_head_num
+                and self._swa_fi_geom["head_dim"] == layer.qk_head_dim
+                and self._swa_fi_geom["sm_scale"] == float(layer.scaling)
+            ):
+                done = self._swa_fi_forward_decode(q, o, layer)
+                if done is not None:
+                    if t018_ev is not None:
+                        t018_ev[1].record()
+                    return done
+            elif self._swa_fi_geom is not None:
+                self._swa_fi_disabled_reason = (
+                    f"geometry mismatch layer={layer.layer_id}"
+                )
         self.decode_attention_fwd(
             q.view(-1, layer.tp_q_head_num, layer.qk_head_dim),
             self.token_to_kv_pool.get_key_buffer(layer.layer_id),
@@ -2132,6 +2336,8 @@ class TritonAttnBackend(AttentionBackend):
             score_mod=score_mod,
             aux_tensors=aux_tensors,
         )
+        if t018_ev is not None:
+            t018_ev[1].record()
         return o
 
 
