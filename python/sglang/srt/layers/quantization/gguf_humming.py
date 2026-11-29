@@ -1,0 +1,286 @@
+"""Post-load conversion of GGUF Q4_0 tensors to Humming's W4A16 GEMM.
+
+The GGUF loader keeps a Q4_0 tensor in llama.cpp's block layout: 32 weights share
+one fp16 scale and occupy 16 bytes whose low nibbles are weights 0..15 and whose
+high nibbles are weights 16..31; the value is ``(q - 8) * d``.
+
+Humming stores an unsigned 4-bit weight with no zero point and applies the same
+``q - 8`` rule, so the integer payload needs only a nibble de-interleave and a
+re-pack -- the values are unchanged. The group scale has to live in the layer's
+compute dtype (Humming's schemas and kernels take ``bs_dtype`` equal to the served
+dtype here), so the fp16 checkpoint scale is widened to bf16, which is the only
+numeric difference the conversion introduces; it is measured in the qualification
+(`gguf_humming_audit`), never assumed.
+
+Everything here runs once, after the GGUF loader has materialised the shards, and
+keeps the native GGUF path intact: any layer that is not uniformly Q4_0, whose
+shards disagree on K, or whose shapes Humming cannot take, simply stays on
+``fused_mul_mat_gguf``.
+"""
+
+from __future__ import annotations
+
+import logging
+import os
+from typing import TYPE_CHECKING
+
+import torch
+
+if TYPE_CHECKING:
+    from torch import nn
+
+logger = logging.getLogger(__name__)
+
+Q4_0_GROUP = 32
+Q4_0_BLOCK_BYTES = 18
+Q4_0_TYPE = 2  # gguf.GGMLQuantizationType.Q4_0
+
+_CONVERT_TEMPLATE = "__gguf_humming_converted__"
+_SKIP_TEMPLATE = "__gguf_humming_skipped__"
+
+
+def _ordered_shards(layer: nn.Module) -> list[str | None]:
+    shard_id = getattr(layer.qweight, "shard_id", None)
+    if not shard_id:
+        return [None]
+    return list(shard_id)
+
+
+def q4_0_to_values_scales(
+    qweight: torch.Tensor,
+) -> tuple[torch.Tensor, torch.Tensor]:
+    """llama.cpp Q4_0 blocks -> (unsigned 4-bit values, fp16 group scales).
+
+    ``qweight`` is ``uint8 [rows, blocks * 18]``. Returns ``values`` (int32,
+    ``[rows, blocks * 32]``, in the checkpoint's weight order) and ``scale``
+    (fp16, ``[rows, blocks]``).
+    """
+    if qweight.dtype != torch.uint8:
+        raise TypeError(f"Q4_0 payload must be uint8, got {qweight.dtype}")
+    blocks = qweight.contiguous().view(qweight.shape[0], -1, Q4_0_BLOCK_BYTES)
+    scale = blocks[:, :, :2].contiguous().view(torch.float16).view(blocks.shape[0], -1)
+    quants = blocks[:, :, 2:]
+    low = (quants & 0x0F).to(torch.int32)
+    high = (quants >> 4).to(torch.int32)
+    values = torch.cat((low, high), dim=-1).reshape(qweight.shape[0], -1)
+    return values, scale
+
+
+def _shard_spans(
+    layer: nn.Module, ordered: list[str | None]
+) -> list[tuple[int, int, int]]:
+    """(row_start, row_end, k) per shard, in the padded GGUF matrix."""
+    qweight = layer.qweight
+    if ordered == [None]:
+        rows, byte_cols = qweight.shape
+        return [(0, rows, byte_cols // Q4_0_BLOCK_BYTES * Q4_0_GROUP)]
+    spans = []
+    for shard in ordered:
+        start, end, byte_cols = qweight.shard_offset_map[shard]
+        spans.append(
+            (int(start), int(end), int(byte_cols) // Q4_0_BLOCK_BYTES * Q4_0_GROUP)
+        )
+    return spans
+
+
+def _qweight_types(layer: nn.Module, ordered: list[str | None]) -> list[int]:
+    qtype = layer.qweight_type
+    if ordered == [None]:
+        return [int(qtype.weight_type)]
+    per_shard = getattr(qtype, "shard_weight_type", {}) or {}
+    return [int(per_shard[shard]) for shard in ordered]
+
+
+def maybe_convert_layer(layer: nn.Module, params_dtype: torch.dtype) -> bool:
+    """Convert one loaded GGUF linear layer to Humming. Returns True on success.
+
+    Never raises for an unsupported layer: it records the reason and leaves the
+    layer on the native GGUF path, because a partially converted fused tensor
+    would be wrong rather than slow.
+    """
+    from sglang.srt.environ import envs
+
+    if not envs.SGLANG_GGUF_HUMMING.get():
+        return False
+    if getattr(layer, "is_humming_converted", False):
+        return True
+    qweight = getattr(layer, "qweight", None)
+    if not torch.is_tensor(qweight) or qweight.dim() != 2:
+        return False
+    if getattr(layer, "bias", None) is not None and not torch.is_tensor(layer.bias):
+        return False
+
+    ordered = _ordered_shards(layer)
+    types = _qweight_types(layer, ordered)
+    if any(t != Q4_0_TYPE for t in types):
+        _skip(layer, f"mixed_or_non_q4_0 types={types}")
+        return False
+    spans = _shard_spans(layer, ordered)
+    ks = {k for _s, _e, k in spans}
+    if len(ks) != 1:
+        _skip(layer, f"shards disagree on K: {sorted(ks)}")
+        return False
+    k = ks.pop()
+    rows = int(qweight.shape[0])
+    if k % Q4_0_GROUP or k == 0:
+        _skip(layer, f"K={k} is not a multiple of {Q4_0_GROUP}")
+        return False
+
+    values, scale = q4_0_to_values_scales(qweight)
+    if values.shape != (rows, k):
+        _skip(layer, f"decoded shape {tuple(values.shape)} != {(rows, k)}")
+        return False
+
+    from sglang.srt.layers.quantization import humming as humming_method
+
+    humming_method._lazy_import_humming()
+    HummingMethod = humming_method.HummingMethod
+    from humming import dtypes, ops
+    from humming.config.enum import WeightScaleType
+    from humming.schema.humming import HummingWeightSchema
+
+    audit_path = os.environ.get("SGLANG_GGUF_HUMMING_AUDIT")
+    probe = None
+    native_ref = None
+    if audit_path:
+        torch.manual_seed(20261129)
+        probe = torch.randn(4, k, device=qweight.device, dtype=params_dtype) * 0.5
+        native_ref = _native_forward(layer, probe)
+
+    packed = ops.pack_weight(values.contiguous(), 4)
+    scale_compute = scale.to(params_dtype)
+    scale_rel = (scale_compute.float() - scale.float()).abs().max().item() / max(
+        scale.float().abs().max().item(), 1e-30
+    )
+
+    bias = getattr(layer, "bias", None)
+    has_bias = torch.is_tensor(bias)
+    # Drop the GGUF payload before the Humming parameters exist so the packed
+    # matrix is never resident twice.
+    for name in ("qweight", "qweight_type"):
+        if name in layer._parameters:
+            del layer._parameters[name]
+    if hasattr(layer, "_buffers"):
+        layer._buffers.pop("qweight", None)
+        layer._buffers.pop("qweight_type", None)
+
+    layer.weight = torch.nn.Parameter(packed, requires_grad=False)
+    layer.weight_scale = torch.nn.Parameter(scale_compute, requires_grad=False)
+
+    schema = HummingWeightSchema(
+        quant_method="humming",
+        b_dtype=dtypes.uint4,
+        bs_dtype=dtypes.DataType.from_torch_dtype(params_dtype),
+        weight_scale_group_size=Q4_0_GROUP,
+        weight_scale_type=WeightScaleType.GROUP,
+        has_zero_point=False,
+    )
+    HummingMethod.prepare_layer_meta(
+        layer=layer,
+        shape_n=rows,
+        shape_k=k,
+        weight_schema=schema,
+        input_schema=None,
+        pad_n_to_multiple=256,
+        pad_k_to_multiple=128,
+        has_bias=has_bias,
+        torch_dtype=params_dtype,
+    )
+    HummingMethod.transform_humming_layer(layer)
+    layer.humming_compute_config = '{"use_f16_accum": %s, "gemm_type": "dense"}' % (
+        "true" if envs.SGLANG_HUMMING_USE_F16_ACCUM.get() else "false"
+    )
+    if getattr(layer, "locks", None) is None:
+        layer.register_buffer(
+            "locks", torch.zeros(1024, dtype=torch.int32, device=packed.device)
+        )
+    layer.is_humming_converted = True
+    layer.gguf_humming_meta = {
+        "shape_n": rows,
+        "shape_k": k,
+        "shards": len(ordered),
+        "scale_dtype": str(scale_compute.dtype),
+        "scale_max_rel_deviation": scale_rel,
+    }
+    setattr(
+        layer,
+        _CONVERT_TEMPLATE,
+        " ".join(f"{key}={value}" for key, value in layer.gguf_humming_meta.items()),
+    )
+    if audit_path:
+        _audit(layer, k, native_ref, apply_humming(layer, probe, None))
+    if os.environ.get("SGLANG_GGUF_HUMMING_VERBOSE"):
+        logger.info(
+            "GGUF->Humming: n=%d k=%d shards=%d scale=%s max_rel_dev=%.3e",
+            rows,
+            k,
+            len(ordered),
+            scale_compute.dtype,
+            scale_rel,
+        )
+    return True
+
+
+def _native_forward(layer: nn.Module, x: torch.Tensor) -> torch.Tensor:
+    """The unchanged GGUF path, used only by the conversion audit."""
+    from sglang.srt.layers.quantization.gguf import (
+        _ordered_gguf_shard_ids,
+        fused_mul_mat_gguf,
+    )
+
+    shard_id = getattr(layer.qweight, "shard_id", None)
+    if not shard_id:
+        return fused_mul_mat_gguf(
+            x, layer.qweight, int(layer.qweight_type.weight_type)
+        )
+    outs = []
+    for shard in _ordered_gguf_shard_ids(shard_id):
+        start, end, cols = layer.qweight.shard_offset_map[shard]
+        outs.append(
+            fused_mul_mat_gguf(
+                x,
+                layer.qweight[start:end, :cols].contiguous(),
+                int(layer.qweight_type.shard_weight_type[shard]),
+            )
+        )
+    return torch.cat(outs, dim=1)
+
+
+def _audit(layer: nn.Module, k: int, reference: torch.Tensor, got: torch.Tensor) -> None:
+    import json
+
+    path = os.environ.get("SGLANG_GGUF_HUMMING_AUDIT")
+    if not path:
+        return
+    ref = reference.float()
+    rel = (got.float() - ref).abs().max().item() / max(ref.abs().max().item(), 1e-30)
+    record = {
+        "layer": getattr(layer, "prefix", None) or type(layer).__name__,
+        **getattr(layer, "gguf_humming_meta", {}),
+        "probe_k": k,
+        "gemm_max_rel_diff_vs_native": rel,
+    }
+    with open(path, "a") as handle:
+        handle.write(json.dumps(record) + "\n")
+
+
+def _skip(layer: nn.Module, reason: str) -> None:
+    setattr(layer, _SKIP_TEMPLATE, reason)
+    logger.info("GGUF->Humming skipped (%s): keeps the native GGUF GEMM", reason)
+
+
+def apply_humming(
+    layer: nn.Module, x: torch.Tensor, bias: torch.Tensor | None
+) -> torch.Tensor:
+    from sglang.srt.layers.quantization import humming as humming_method
+
+    humming_method._lazy_import_humming()
+    output = humming_method.HummingMethod.forward_layer(
+        layer=layer,
+        inputs=x.reshape(-1, x.size(-1)),
+        compute_config=layer.humming_compute_config,
+    )
+    out = output.view(*x.shape[:-1], output.size(-1))
+    if bias is not None:
+        out = out + bias
+    return out

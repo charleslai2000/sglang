@@ -928,6 +928,11 @@ class Envs:
     SGLANG_HUMMING_USE_F16_ACCUM = EnvBool(False)
     SGLANG_HUMMING_MOE_GEMM_TYPE = EnvStr("")
     SGLANG_CTWNA16_HUMMING = EnvBool(False)
+    # Convert GGUF Q4_0 linear layers to Humming's W4A16 GEMM after loading.
+    # The Q4_0 payload is repacked (values unchanged), the fp16 group scale is
+    # widened to the served dtype, and any layer Humming cannot take keeps the
+    # native GGUF kernel. Set to 0 to serve GGUF natively.
+    SGLANG_GGUF_HUMMING = EnvBool(True)
     SGLANG_FA2_RAGGED_EXTEND = EnvBool(False)
 
     # ===================================================================

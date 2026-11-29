@@ -414,6 +414,12 @@ class GGUFLinearMethod(LinearMethodBase):
         # materialize the padded weight parameter for CUDA Graph compatibility.
         self._create_padded_weight_param(layer)
         self._match_dense_weight_dtype(layer)
+        # Optional post-load conversion of Q4_0 payloads to Humming's W4A16 GEMM.
+        # Runs on the materialized shards, never re-reads the checkpoint, and
+        # leaves unsupported layers on the native GGUF path.
+        from sglang.srt.layers.quantization.gguf_humming import maybe_convert_layer
+
+        maybe_convert_layer(layer, self.params_dtype)
 
     def _match_dense_weight_dtype(self, layer: torch.nn.Module):
         """Cast an unquantized GGUF weight to the layer's compute dtype.
@@ -474,6 +480,11 @@ class GGUFLinearMethod(LinearMethodBase):
         x: torch.Tensor,
         bias: torch.Tensor | None = None,
     ) -> torch.Tensor:
+        if getattr(layer, "is_humming_converted", False):
+            from sglang.srt.layers.quantization.gguf_humming import apply_humming
+
+            return apply_humming(layer, x, bias)
+
         shard_id = layer.qweight.shard_id
 
         if shard_id:
