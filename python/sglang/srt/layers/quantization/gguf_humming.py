@@ -172,6 +172,11 @@ def _verify_chunked(qweight: torch.Tensor, packed: torch.Tensor, pack_weight) ->
     same = bool(torch.equal(whole, packed))
     del whole_values, whole
     _CHUNKED_CHECK_DONE = True
+    logger.info(
+        "GGUF->Humming chunked packing: %s (rows converted in blocks of %d)",
+        "byte-identical to whole-matrix packing" if same else "MISMATCH",
+        _CONVERT_CHUNK_ROWS,
+    )
     return "identical" if same else "MISMATCH"
 
 
