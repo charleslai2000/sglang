@@ -1,7 +1,0 @@
-# HELP sglang:forward_execution_seconds_total Total time that GPU is busy executing model forward passes. Refer to ForwardMode for category labels.
-# TYPE sglang:forward_execution_seconds_total counter
-sglang:forward_execution_seconds_total{category="extend",engine_type="unified",model_name="/data/sglang-hicache/gemma4-12b/model/gemma-4-12b-it-qat-q4_0.gguf",moe_ep_rank="0",pp_rank="0",tp_rank="0"} 65.77803398895264
-sglang:forward_execution_seconds_total{category="decode",engine_type="unified",model_name="/data/sglang-hicache/gemma4-12b/model/gemma-4-12b-it-qat-q4_0.gguf",moe_ep_rank="0",pp_rank="0",tp_rank="0"} 71.04234578990945
-# HELP sglang:fwd_occupancy Forward pass GPU occupancy percentage.
-# TYPE sglang:fwd_occupancy gauge
-sglang:fwd_occupancy{engine_type="unified",model_name="/data/sglang-hicache/gemma4-12b/model/gemma-4-12b-it-qat-q4_0.gguf",moe_ep_rank="0",pp_rank="0",tp_rank="0"} NaN

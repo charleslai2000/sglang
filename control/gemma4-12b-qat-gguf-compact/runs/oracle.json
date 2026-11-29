@@ -1,0 +1,168 @@
+{
+ "gguf": "/data/sglang-hicache/gemma4-12b/model/gemma-4-12b-it-qat-q4_0.gguf",
+ "modules_checked": 22,
+ "failures": [],
+ "verdict": "PASS",
+ "results": [
+  {
+   "module": "layers.0.qkv_proj",
+   "rows": 8192,
+   "cols": 3840,
+   "rel_max_err": 0.018017280846834183,
+   "pass": true,
+   "full_attention": false,
+   "k_eq_v": false
+  },
+  {
+   "module": "layers.0.o_proj",
+   "rows": 3840,
+   "cols": 4096,
+   "rel_max_err": 0.014983528293669224,
+   "pass": true
+  },
+  {
+   "module": "layers.0.gate_up_proj",
+   "rows": 30720,
+   "cols": 3840,
+   "rel_max_err": 0.019781535491347313,
+   "pass": true
+  },
+  {
+   "module": "layers.0.down_proj",
+   "rows": 3840,
+   "cols": 15360,
+   "rel_max_err": 0.016551345586776733,
+   "pass": true
+  },
+  {
+   "module": "layers.1.qkv_proj",
+   "rows": 8192,
+   "cols": 3840,
+   "rel_max_err": 0.015325997956097126,
+   "pass": true,
+   "full_attention": false,
+   "k_eq_v": false
+  },
+  {
+   "module": "layers.1.o_proj",
+   "rows": 3840,
+   "cols": 4096,
+   "rel_max_err": 0.011304827407002449,
+   "pass": true
+  },
+  {
+   "module": "layers.1.gate_up_proj",
+   "rows": 30720,
+   "cols": 3840,
+   "rel_max_err": 0.012252755463123322,
+   "pass": true
+  },
+  {
+   "module": "layers.1.down_proj",
+   "rows": 3840,
+   "cols": 15360,
+   "rel_max_err": 0.015859326347708702,
+   "pass": true
+  },
+  {
+   "module": "layers.5.qkv_proj",
+   "rows": 9216,
+   "cols": 3840,
+   "rel_max_err": 0.011293517425656319,
+   "pass": true,
+   "full_attention": true,
+   "k_eq_v": true
+  },
+  {
+   "module": "layers.5.o_proj",
+   "rows": 3840,
+   "cols": 8192,
+   "rel_max_err": 0.016610953956842422,
+   "pass": true
+  },
+  {
+   "module": "layers.5.gate_up_proj",
+   "rows": 30720,
+   "cols": 3840,
+   "rel_max_err": 0.015090854838490486,
+   "pass": true
+  },
+  {
+   "module": "layers.5.down_proj",
+   "rows": 3840,
+   "cols": 15360,
+   "rel_max_err": 0.012512486428022385,
+   "pass": true
+  },
+  {
+   "module": "layers.11.qkv_proj",
+   "rows": 9216,
+   "cols": 3840,
+   "rel_max_err": 0.008396273478865623,
+   "pass": true,
+   "full_attention": true,
+   "k_eq_v": true
+  },
+  {
+   "module": "layers.11.o_proj",
+   "rows": 3840,
+   "cols": 8192,
+   "rel_max_err": 0.012331973761320114,
+   "pass": true
+  },
+  {
+   "module": "layers.11.gate_up_proj",
+   "rows": 30720,
+   "cols": 3840,
+   "rel_max_err": 0.01131420861929655,
+   "pass": true
+  },
+  {
+   "module": "layers.11.down_proj",
+   "rows": 3840,
+   "cols": 15360,
+   "rel_max_err": 0.018061615526676178,
+   "pass": true
+  },
+  {
+   "module": "layers.47.qkv_proj",
+   "rows": 9216,
+   "cols": 3840,
+   "rel_max_err": 0.013611500151455402,
+   "pass": true,
+   "full_attention": true,
+   "k_eq_v": true
+  },
+  {
+   "module": "layers.47.o_proj",
+   "rows": 3840,
+   "cols": 8192,
+   "rel_max_err": 0.007681773975491524,
+   "pass": true
+  },
+  {
+   "module": "layers.47.gate_up_proj",
+   "rows": 30720,
+   "cols": 3840,
+   "rel_max_err": 0.01158413290977478,
+   "pass": true
+  },
+  {
+   "module": "layers.47.down_proj",
+   "rows": 3840,
+   "cols": 15360,
+   "rel_max_err": 0.01340195070952177,
+   "pass": true
+  },
+  {
+   "module": "embed_tokens",
+   "rel_max_err": 0.0025741481222212315,
+   "pass": true
+  },
+  {
+   "module": "lm_head(tied embedding) quant_method.apply",
+   "rel_max_err": 0.005496394354850054,
+   "pass": true
+  }
+ ]
+}

@@ -1,0 +1,21 @@
+Raw per-cell evidence for T016 lives outside Git:
+
+  /data/sglang-hicache/gemma4-12b/runs/cells-t016/          (80 MB: 6 cells, request
+      metrics, bench logs, nsys launch files, perf.jsonl)
+  /data/sglang-hicache/gemma4-12b/runs/restore-swa65536/    (L3 cold-restore PASS,
+      SWA floor 65536, triton + fa2 arms, extent + server logs)
+  /data/sglang-hicache/gemma4-12b/runs/restore-prod-swa/    (FAIL at 40960 with
+      --hicache-size 4)
+  /data/sglang-hicache/gemma4-12b/runs/restore-swa40960-h1/ (FAIL at 40960 with
+      --hicache-size 1: isolates the SWA floor)
+  /data/sglang-hicache/gemma4-12b/runs/restore-r1..r5, restore-small, restore-e4bshape/
+      (earlier variants; each keeps its own l3-extent and server log)
+  /data/sglang-hicache/gemma4-12b/runs/{capacity-*,graph-on,graph-off,c32,first-token,
+      l3-sameproc}/                                        (capacity, graph parity,
+      32-way burst, first-token comparison)
+  /data/sglang-hicache/gemma4/runs/20261128T-t016-e4b-control/  (E4B control restore:
+      both arms PASS today)
+
+In-repo summaries: runs/cells-summary/<cell>/ (official-summary, launch argv, model
+info), runs/matrix-r3.txt and runs/matrix-t1.txt (cell status lines), runs/oracle.log,
+runs/humming-equiv.log.

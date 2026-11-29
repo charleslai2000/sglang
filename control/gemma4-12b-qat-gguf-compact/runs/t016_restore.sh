@@ -64,12 +64,12 @@ echo "== prime" >&2
 # prefix through the extent tier and makes its backup chain complete (a pool that
 # simply holds the prefix leaves the chain pending, and the cold start then has
 # nothing durable to restore). Same shape as the accepted E4B procedure.
-serve "$OUT/prime" write_through "" --max-total-tokens 65536 --hicache-size 4
+serve "$OUT/prime" write_through 40960 --max-total-tokens 65536 --hicache-size 1
 probe "$OUT/prime" prime
 du -sh "$EXTENT" > "$OUT/extent-size.txt"
 
 echo "== restore (cold device+host, same extent)" >&2
-serve "$OUT/restore" write_back "" --max-total-tokens 65536 --hicache-size 4
+serve "$OUT/restore" write_back 40960 --max-total-tokens 65536 --hicache-size 1
 probe "$OUT/restore" restore
 du -sh "$EXTENT" >> "$OUT/extent-size.txt"
 

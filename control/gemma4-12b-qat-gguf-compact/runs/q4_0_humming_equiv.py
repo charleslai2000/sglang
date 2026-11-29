@@ -33,7 +33,8 @@ TENSORS = [
     "blk.5.attn_q.weight",
     "blk.0.ffn_gate.weight",
     "blk.0.ffn_down.weight",
-    "blk.47.attn_o.weight",
+    "blk.47.attn_output.weight",
+    "blk.47.ffn_down.weight",
 ]
 
 
@@ -120,7 +121,7 @@ def main() -> None:
         ).repeat_interleave(32, dim=1)
         # Humming dequantises an unsigned 4-bit weight as ``q - 8`` -- exactly the
         # llama.cpp rule -- so the raw Q4_0 nibbles go in unchanged.
-        got = dequantize_weight(q, scale, None, None, dtypes.uint4)
+        got = dequantize_weight(q, scale.cuda(), None, None, dtypes.uint4)
         got_cpu = got.to(torch.float32).cpu()
         exact = torch.equal(got_cpu, reference)
         results.append(
