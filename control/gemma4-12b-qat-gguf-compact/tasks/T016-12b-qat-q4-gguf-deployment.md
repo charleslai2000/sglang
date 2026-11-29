@@ -35,11 +35,24 @@ remaining issues, commit SHA and remote sync state.
 
 ## Result
 
-(in progress)
+Report: `runs/T016-12B-QAT-Q4-GGUF.md` (renamed from the planned `T016-ACCEPTANCE.md`;
+same content). Commit `de0b0aac2d` on `3090-24g-hicache`, pushed.
+
+Delivered and measured: text-core GGUF serving (name map + quantised packed embedding,
+`9d9188f1f3`); Full 1,146,880 / SWA 40,993 tokens at FP8 E5M2 inside the 15 GiB budget,
+weights 7.27 GB, decode CUDA graph bs 1..32 with identical greedy output; correctness
+chain (byte identity, FP32 oracle PASS, first token 236778 = reference argmax); matrix
+c1 36.63 / c8 58.45 / c16 60.37 / c32 51.30 / three-tier 61.94 / long 17.04 TPS with
+zero failed requests; nsys kernel mix (`mul_mat_q4_0` 87.0 %); L1+L2 and extent writes
+plus a cross-process cold L3 restore at SWA floor 65,536; Q4_0↔Humming W4A16 bitwise
+equivalence proof.
 
 ## Remaining
 
-- Determine the GGUF metadata/tensor inventory and whether SGLang resolves a text-core config.
-- Load and serve; verify weights, then Humming equivalence for Q4_0.
-- Pool sizing, three-tier HiCache namespace, decode graph.
-- Correctness, telemetry, performance matrix, report.
+- Humming W4A16 for Q4_0: load-time repack hook + logits/A-B parity (equivalence is
+  already proven bitwise, so this is integration only). Kernel is 87 % of GPU time.
+- L3 cold restore at the target SWA pool: works at 65,536, not at 40,960 or the derived
+  ~41 k floor; needs either a larger SWA pool (≈503 MB) or a fix in the SWA backup-chain
+  completion. Not resolved by shrinking pools.
+- Restore at production pools (only the deterministic small-pool shape was validated).
+- Optional: c32 at the frozen 20 rounds (≈2.5 h), vision tower (text core only today).

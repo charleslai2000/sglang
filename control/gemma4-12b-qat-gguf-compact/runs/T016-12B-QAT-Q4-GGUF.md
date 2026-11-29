@@ -91,6 +91,26 @@ of Q4_0 weights once per token regardless of batch, so `b ≥ 8` adds almost not
 chunk logits-dominated, so prefill is charged per chunk (`#new-token: 2048`,
 ~5.5 s/request at 2048 tokens).
 
+### 4.1 GPU kernel mix (nsys, 60 s window inside a c8 run)
+
+`nsys stats --report cuda_gpu_kern_sum` over a 60 s steady-state window of an L1-only
+c8 run (cell `cells/nsys-c8-w1`, 64/64 requests, profiled TPS 61.06 so it is not used
+as an acceptance number). 99.8 % of the window is attributed across 56 kernels:
+
+| kernel | share | time | calls | avg |
+|---|---|---|---|---|
+| `mul_mat_q4_0<BFloat16>` (GGUF W4A16 GEMM) | **87.0 %** | 49.29 s | 175,315 | 281 µs |
+| `_fwd_kernel` (Triton extend attention) | 3.9 % | 2.21 s | 469 | 4.7 ms |
+| `_fwd_grouped_kernel_stage1` (decode attention) | 2.8 % | 1.59 s | 24,576 | 65 µs |
+| `mul_mat_q6_K<BFloat16>` (tied head / embedding) | 2.8 % | 1.57 s | 514 | 3.1 ms |
+| `quantize_q8_1` (GGUF activation quantisation) | 1.1 % | 0.61 s | 175,836 | 3.5 µs |
+| everything else (cat, RMSNorm, act_and_mul, stage2, …) | ≤ 0.4 % each | | | |
+
+This is the inverse of the E4B profile (37.9 % GEMM / 48.6 % attention): for the 12B
+the whole performance question is one kernel. 175,315 calls in 60 s with a 35 µs
+median is the decode path (48 layers × 2 GEMMs × ~1,800 steps), which is why the
+Humming question in §6 matters more here than it did on E4B.
+
 Method note: the c32 cell cannot use the frozen 20 rounds inside a bounded window
 (640 requests × (1024 prefill + 256 decode) at ~60 TPS ≈ 2.5 h); an earlier
 20-round attempt was cut by the harness's outer timeout with the service still
@@ -186,8 +206,9 @@ hook in `GGUFLinearMethod.apply` for the fused shards, and a logits/A-B parity p
 the same shape of change T012 made for compressed-tensors, gated behind its own env
 flag so the E4B path stays untouched. The measurement above removes the format
 question from that work; the integration itself is open. Perf context for why it is
-worth doing: decode is weight-bandwidth-bound at 36.6 TPS single stream / 60 TPS
-saturated (§4), i.e. the kernel, not the scheduler, is the limit.
+worth doing: `mul_mat_q4_0` alone is 87.0 % of GPU kernel time (§4.1) and decode is
+weight-bandwidth-bound at 36.6 TPS single stream / 60 TPS saturated, i.e. the kernel,
+not the scheduler, is the limit.
 
 ## 7. Limitations / open items
 
