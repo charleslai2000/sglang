@@ -21,9 +21,9 @@ CELLS = [
     ("c8", "l1", "c8-c40-t0192-c8x40-l1"),
     ("c8", "l2", "c8-c40-t0192-c8x40-l2"),
     ("c8", "l3", "c8-c40-t0192-c8x40-l3"),
-    ("long", "l1", "long-c8-t0192-long-l1"),
-    ("long", "l2", "long-c8-t0192-long-l2"),
-    ("long", "l3", "long-c8-t0192-long-l3"),
+    ("long", "l1", "long-c96-t0192-long-l1"),
+    ("long", "l2", "long-c96-t0192-long-l2"),
+    ("long", "l3", "long-c96-t0192-long-l3"),
 ]
 TIER_MODE = {"l1": "off", "l2": "l2", "l3": "on"}
 
