@@ -31,12 +31,23 @@ ENVV=(T007_OUT="$DIR" T007_WINDOW_SECONDS=0 T007_CHUNK=2048
       SGLANG_GGUF_HUMMING="${SGLANG_GGUF_HUMMING:-1}")
 if [[ -n ${T016_ROUNDS:-} ]]; then ENVV+=(T007_BENCH_ROUNDS="$T016_ROUNDS"); fi
 case "$WORKLOAD" in
-  c8)    ENVV+=(T007_HICACHE_MODE=off) ;;
-  tiers) ENVV+=(T007_HICACHE_MODE=on) ;;
-  long)  ENVV+=(T007_HICACHE_MODE=on T007_BENCH_REQ_LEN=5000
-                T007_BENCH_OUT_LEN=256 T007_BENCH_MAXPAR=64) ;;
+  c8)    MODE=off ;;
+  tiers) MODE=on ;;
+  long)  MODE=on
+         ENVV+=(T007_BENCH_REQ_LEN=5000 T007_BENCH_OUT_LEN=256 T007_BENCH_MAXPAR=64) ;;
   *) echo "unknown workload $WORKLOAD" >&2; exit 2 ;;
 esac
+# T019_TIER=l1|l2|l3 pairs the same workload across the three residency tiers:
+# L1 only (hierarchical cache off), L1+L2 (no storage backend), L1+L2+L3.
+case "${T019_TIER:-}" in
+  "")  ;;
+  l1)  MODE=off ;;
+  l2)  MODE=l2 ;;
+  l3)  MODE=on ;;
+  *) echo "invalid T019_TIER=${T019_TIER} (l1|l2|l3)" >&2; exit 2 ;;
+esac
+ENVV+=(T007_HICACHE_MODE="$MODE")
+printf 'tier=%s hicache_mode=%s\n' "${T019_TIER:-default}" "$MODE" >> "$DIR/intent.txt"
 
 set +e
 env "${ENVV[@]}" bash "$WRAP" > "$DIR.log" 2>&1
