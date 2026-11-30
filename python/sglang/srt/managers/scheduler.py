@@ -3366,9 +3366,10 @@ class Scheduler(
             # Buffer mode host-backups nothing, so match_prefix anchors at
             # root; re-anchor on the deepest device node. The anchor is only
             # read for hash/extra-key context here (never locked), so a device
-            # node serves. Cache mode keeps the is_backuped gate below: its
-            # write-through prefix is contiguous from root, so an unbacked
-            # anchor means a guaranteed storage miss.
+            # node serves. In cache mode, write-through requires a backed-up
+            # anchor, but write-back cold starts must also query L3 by the
+            # matched anchor's hash: process-local durability flags are empty
+            # after restart and cannot prove a genuine storage miss.
             if (
                 buffer_mode
                 and tree_cache.is_root(last_host_node)
@@ -3490,8 +3491,8 @@ class Scheduler(
                     ):
                         self._apply_restore_event(req, RestoreEvent.DENIED_SHORT)
             else:
-                # Gate skip: the anchor is not a storage anchor yet. Cache
-                # mode registers a frontier wait (M2 T5) and marks
+                # Gate skip: the anchor is not yet eligible to query storage.
+                # Cache mode registers a frontier wait (M2 T5) and marks
                 # WAIT[FRONTIER]; buffer mode reads by hash, never by anchor
                 # backup, so a skip there is final and the request recomputes.
                 # A prompt too short to ever qualify for a storage prefetch

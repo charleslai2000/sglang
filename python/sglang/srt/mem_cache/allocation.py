@@ -51,6 +51,99 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 
+def _diag_dump_prefix_rows(batch, prefix_tensors, prefix_lens_cpu, req_pool_indices_cpu,
+                          req_to_token_pool, out_cache_loc=None):
+    """Diagnostic only: dump the KV the request will read for its last prefix token.
+
+    Enabled by ``SGLANG_DIAG_DUMP_PAGES=<dir>`` (same switch as the cache-side
+    dump); a no-op otherwise. Read-only. For every extend request whose matched
+    prefix is at least 1,024 tokens it records the last four matched device
+    indices, the last four entries actually written into ``req_to_token``, and
+    the raw K/V bytes of the slot bound to the final prefix position for both
+    the FULL and the SWA component. Comparing the same position across a
+    device-resident pass and a restored pass shows whether a restored prefix
+    binds that position to the KV its match reported.
+    """
+    import os
+
+    out_dir = os.environ.get("SGLANG_DIAG_DUMP_PAGES")
+    if not out_dir:
+        return
+    try:
+        import json
+
+        targets = []
+        for i in range(len(prefix_lens_cpu)):
+            prefix_len = int(prefix_lens_cpu[i].item())
+            if prefix_len < 1024:
+                continue
+            targets.append(
+                (i, int(req_pool_indices_cpu[i].item()), prefix_len, min(4, prefix_len))
+            )
+        if not targets:
+            return
+        torch.cuda.synchronize()
+        kv_cache = batch.token_to_kv_pool_allocator.get_kvcache()
+        full_layers = list(getattr(kv_cache, "full_owner_layer_ids", []) or [])
+        swa_layers = list(getattr(kv_cache, "swa_owner_layer_ids", []) or [])
+        rows = []
+        row_view = req_to_token_pool.req_to_token
+
+        def raw(t):
+            return t.detach().reshape(-1).view(torch.uint8).cpu().tolist()
+
+        for i, req_idx, prefix_len, tail in targets:
+            matched = prefix_tensors[i]
+            written = row_view[req_idx, prefix_len - tail : prefix_len].to(
+                "cpu", dtype=torch.int64
+            )
+            expected = matched[prefix_len - tail : prefix_len].to(
+                "cpu", dtype=torch.int64
+            )
+            slot = int(matched[prefix_len - 1].item())
+            row = {
+                "req_pool_idx": req_idx,
+                "prefix_len": prefix_len,
+                "extend_slots_tail": (
+                    [
+                        int(x)
+                        for x in out_cache_loc.detach()
+                        .reshape(-1)[-4:]
+                        .to("cpu", dtype=torch.int64)
+                        .tolist()
+                    ]
+                    if out_cache_loc is not None
+                    else None
+                ),
+                "written": [int(x) for x in written.tolist()],
+                "expected": [int(x) for x in expected.tolist()],
+                "match": bool((written == expected).all()),
+                "slot": slot,
+            }
+            if full_layers:
+                layer = int(full_layers[0])
+                buffers = kv_cache.full_kv_pool
+                row["full_k"] = raw(buffers.get_key_buffer(layer)[slot])
+                row["full_v"] = raw(buffers.get_value_buffer(layer)[slot])
+            if swa_layers:
+                layer = int(swa_layers[0])
+                swa_slot = int(
+                    kv_cache.translate_loc_from_full_to_swa(
+                        torch.tensor([slot], dtype=torch.int64, device="cuda")
+                    )[0]
+                )
+                row["swa_slot"] = swa_slot
+                row["swa_k"] = raw(kv_cache.swa_kv_pool.get_key_buffer(layer)[swa_slot])
+                row["swa_v"] = raw(kv_cache.swa_kv_pool.get_value_buffer(layer)[swa_slot])
+            rows.append(row)
+        os.makedirs(out_dir, exist_ok=True)
+        with open(os.path.join(out_dir, "prefix-rows.jsonl"), "a") as handle:
+            for row in rows:
+                handle.write(json.dumps(row) + "\n")
+    except Exception as exc:  # pragma: no cover - diagnostic only
+        logger.warning("[DIAG] prefix row dump failed: %s", exc)
+
+
 def write_cache_indices(
     out_cache_loc: torch.Tensor,
     req_pool_indices_tensor: torch.Tensor,
@@ -375,6 +468,14 @@ def alloc_for_extend(
     except Exception:
         batch.tree_cache.token_to_kv_pool_allocator.free(out_cache_loc)
         raise
+    _diag_dump_prefix_rows(
+        batch,
+        prefix_tensors,
+        prefix_lens_cpu,
+        req_pool_indices_cpu,
+        batch.req_to_token_pool,
+        out_cache_loc,
+    )
 
     # DSV4-NPU hook: no-op on non-DSV4 paths.
     if _is_npu:

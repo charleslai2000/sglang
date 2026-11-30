@@ -302,7 +302,20 @@ write_through). A real-service probe now records **0 drops** versus T017's 15.
 checkpoint that real cells never reached, and `release_host_resources()` never closed the
 backend; a 30 s time-based WAL checkpoint plus `HiCacheController.close_storage_backend()`
 now publish it — probe manifest 1,481,276 B / 7,432 entries, parsed after restart.
-**Cold restore is still blocked**: the restarted process decides `no_material` and issues
-no storage query at all (`prefetch_issued = 0`) even with the manifest populated, so §4/§5
-of the task remain open on that restore-side gate. Evidence:
-`control/gemma4-12b-qat-gguf-compact/runs/T019.2-HYBRID-RESIDENCY.md`.
+The provisional write-back hash-anchor gate now reaches L3. The r3l coverage gap was a teardown
+drain race, fixed by a coverage-driven bounded drain (manifest predicate from `l3_coverage.py`,
+10 s WAL checkpoint, 900 s cap); r3m/r3n/r3p then drained completely (10,306/10,306 Full,
+1,024/1,024 final SWA) and cold-restored. **Restore is accepted; the residual logprob gap is a
+mixed chunk-shape numerics artefact, not a cache defect.** A no-storage-backend L2 probe
+(`l2_probe.py`/`run-l2.sh`) reproduced the gap bitwise identically to the Extent arm, exonerating
+L3; the stored pages are byte-identical across three prime processes; an env-gated read-only dump
+(`SGLANG_DIAG_DUMP_PAGES`) shows the D→H copy and the H→D load byte-exact for both components, and
+a completion-time dump (`run-l2-reqkv-m2`/`m3`) shows the device-resident and restored-context
+1-token recomputes write **bitwise identical** Full K/V (slots 10,397 vs 15,657, and 10,398 vs
+15,658), so the restored context is bitwise equivalent to the device context. Every like-for-like
+comparison is exact (`d1` N=1 and `c1` N≥8 → `max|Δ| = 0.0`); only the N=0 arms differ
+(1.65…3.06), because the device cell binds the prime's 64-token-chunk KV while the restored cell
+binds the recompute's 1-token-extend KV, and under `fp8_e5m2` that crosses one quantisation bin on
+~80 % of Full-V elements. Acceptance evidence for items 1–4 is complete; the six paired C-8 40×20
+and T010 long-context tier cells are unblocked and remain to be run, with quality probes that
+recompute at least the final prompt position on both sides. Evidence: `control/gemma4-12b-qat-gguf-compact/runs/T019.2-HYBRID-RESIDENCY.md`.

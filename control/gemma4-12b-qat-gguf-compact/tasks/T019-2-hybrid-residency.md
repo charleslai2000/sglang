@@ -9,5 +9,20 @@ framework. Report: `runs/T019.2-HYBRID-RESIDENCY.md`.
 | 1 | audit #34653 out-of-window slot freeing; reuse existing mechanisms | **DONE** — mechanism present and default-on (`SGLANG_OPT_UNIFIED_CACHE_FREE_OUT_OF_WINDOW_SLOTS=True`, insert path `unified_radix_cache.py:3586`, decode eviction every 128 steps); no port, no change |
 | 2 | host SWA backup failure: `host_lock_ref` vs IO lifecycle, release completed locks, reclaim inactive windows with an L3 copy | **DONE (code+tests)** — root cause: backed-up nodes that still own their device window are never inserted into the host LRU, so `drive_host_eviction` cannot see them; new `SWAComponent._reclaim_host_duplicates` + `swa_host_duplicates` index; probe shows 0 drops vs T017's 15 |
 | 3 | Extent manifest written on normal exit; `backend.close()`; index readable after restart | **DONE (code+tests+service)** — 30 s WAL checkpoint by default, `close_storage_backend()` on release; probe manifest 1,481,276 B / 7,432 entries, parsed after restart |
-| 4 | L2 restore + cross-process L3 cold restore at target SWA capacity; Full/SWA contents, numerics | **PARTIAL / BLOCKED** — write side correct; restore still `restore_recompute cause=no_material` with `prefetch_issued=0`, i.e. the restore-side query gate declines before any storage read. Open defect. |
-| 5 | paired L1 / L1+L2 / L1+L2+L3 on C-8 40×20 and T010 long | **NOT RUN** — depends on §4; `T007_HICACHE_MODE=off\|l2\|on` already provides the arms |
+| 4 | L2 restore + cross-process L3 cold restore at target SWA capacity; Full/SWA contents, numerics | **DONE (accepted)** — r3m/r3n/r3p drained completely (10,306/10,306 Full, 1,024/1,024 final SWA) and restored cold; all 10,306 stored Full pages byte-identical across three independent prime processes; D→H copy and H→D load byte-exact for every page including the final one (g4/g5); like-for-like continuation `max|Δ| = 0.0` (`d1` N=1, `c1` N≥8); prefix-tail bitwise equal; greedy ids equal; defect reproduces identically without a storage backend (a4), exonerating L3. The apparent trailing-position residual is **mixed chunk-shape numerics**: the device and restored 1-token recomputes write **bitwise identical** Full K/V (m2/m3: 10,397 vs 15,657, 10,398 vs 15,658), so the restored context is bitwise equivalent to the device context; only *which computation* the tree binds differs (prime chunk slot vs recompute slot), which crosses one `fp8_e5m2` quantisation bin on ~80 % of Full-V elements. N=0 probe arms are therefore reported as mixed-shape numerics, never as a correctness gate. |
+| 5 | paired L1 / L1+L2 / L1+L2+L3 on C-8 40×20 and T010 long | **UNBLOCKED — not run this session.** Items 1–4 are complete, so the six tier cells may proceed; their quality checks must use like-for-like chunking (recompute at least the final prompt position in every cell). |
+
+## Resolved / open
+
+- **Item 4 resolved.** The earlier "restore-completeness defect" framing was wrong and is superseded. The final
+  prompt position is genuinely outside the promoted span (63 of 64 pages, `promotion_transfer n=10304` against
+  `cached_tokens=10306`), but that corrupts nothing: it only decides that the next request binds the KV the pass
+  recomputed with a 1-token extend instead of the KV the prime produced with a 64-token chunk. `run-l2-reqkv-m2`
+  and `run-l2-reqkv-m3` show those two recomputes — device-resident and restored-context — write **bitwise
+  identical** Full K and V (slots 10,397 vs 15,657 and 10,398 vs 15,658), so the restored context is bitwise
+  equivalent to the device context. The scored difference is the mixed chunk shape interacting with `fp8_e5m2`.
+  Every like-for-like comparison is exact (`d1` N=1 → 0.0; `c1` N≥8 → 0.0), and the N=0 arms are reported as a
+  mixed-shape numerics comparison, never a gate.
+- **Item 5 open.** The six paired C-8 40×20 and T010 long-context tier cells are unblocked but were not run in this
+  session. Their quality probes must recompute at least the final prompt position in every cell so that both sides
+  of a comparison use the same kernel shape.

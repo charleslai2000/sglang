@@ -3031,7 +3031,143 @@ class UnifiedRadixCache(BasePrefixCache):
             result = component.finalize_match_result_in_cache(params, result)
         # Finalizers must not emit actions; the walk's were applied above.
         assert not result.cache_actions
+        self._diag_dump_match_chain(result)
         return result
+
+
+
+    def _diag_dump_load_spec(self, kv_xfer, comp_xfers) -> None:
+        """Diagnostic only: dump the H->D load spec that a promotion will use.
+
+        Enabled by ``SGLANG_DIAG_DUMP_PAGES=<dir>``; a no-op otherwise.
+        Read-only. Records the spec size and, per component, the node ids with
+        their key length, host and device value lengths and evicted flag, which
+        shows whether the promoted span covers the chain the subsequent match
+        binds (T019.2 restore-completeness defect).
+        """
+        out_dir = os.environ.get("SGLANG_DIAG_DUMP_PAGES")
+        if not out_dir:
+            return
+        try:
+            import json as _json
+
+            def describe(transfer):
+                rows = []
+                for nid in getattr(transfer, "nodes_to_load", None) or []:
+                    node = self.tree_core.node_by_id(nid)
+                    if node is None:
+                        continue
+                    row = {"node": int(nid), "key_len": int(len(node.key))}
+                    try:
+                        cd = node.component_data[ComponentType.FULL]
+                    except (IndexError, KeyError, TypeError):
+                        cd = None
+                    if cd is not None:
+                        row["kv_host_n"] = (
+                            int(cd.host_value.numel()) if cd.host_value is not None else 0
+                        )
+                        row["kv_value_n"] = (
+                            int(cd.value.numel()) if cd.value is not None else 0
+                        )
+                        if cd.host_value is not None and cd.host_value.numel():
+                            row["kv_host_first"] = int(cd.host_value[0])
+                            row["kv_host_last"] = int(cd.host_value[-1])
+                    row["evicted"] = bool(getattr(node, "evicted", False))
+                    rows.append(row)
+                return {
+                    "pool": str(getattr(transfer.name, "value", transfer.name)),
+                    "host_n": int(transfer.host_indices.numel())
+                    if transfer.host_indices is not None
+                    else 0,
+                    "nodes": rows,
+                }
+
+            record = {
+                "kv_host_n": int(kv_xfer.host_indices.numel())
+                if kv_xfer.host_indices is not None
+                else 0,
+                "components": [describe(kv_xfer)]
+                + [describe(x) for xfers in comp_xfers.values() for x in xfers],
+            }
+            os.makedirs(out_dir, exist_ok=True)
+            with open(os.path.join(out_dir, "load-spec.jsonl"), "a") as handle:
+                handle.write(_json.dumps(record) + "\n")
+        except Exception as exc:  # pragma: no cover - diagnostic only
+            logger.warning("[DIAG] load spec dump failed: %s", exc)
+
+    def _diag_dump_match_chain(self, result) -> None:
+        """Diagnostic only: dump the matched node chain for large prefixes.
+
+        Enabled by ``SGLANG_DIAG_DUMP_PAGES=<dir>``; a no-op otherwise.
+        Read-only. Records, per node from ``best_match_node`` to the root, the
+        key length, the device/host value lengths and the first/last device
+        index, which shows which node contributes the device slot bound to the
+        final matched position (T019.2 restore-completeness defect).
+        """
+        out_dir = os.environ.get("SGLANG_DIAG_DUMP_PAGES")
+        if not out_dir:
+            return
+        try:
+            import json as _json
+
+            device_indices = getattr(result, "device_indices", None)
+            n = int(device_indices.numel()) if device_indices is not None else 0
+            if n < 1024:
+                return
+            rows = []
+
+            def as_node(value):
+                if value is None or not isinstance(value, int):
+                    return value
+                return self.tree_core.node_by_id(value)
+
+            node = as_node(getattr(result, "best_match_node", None))
+            root = getattr(self.tree_core, "root_node", None)
+            while node is not None and node is not root:
+                row = {"node": int(node.id), "key_len": int(len(node.key))}
+                for ctype, name in (
+                    (ComponentType.FULL, "kv"),
+                    (ComponentType.SWA, "swa"),
+                ):
+                    try:
+                        cd = node.component_data[ctype]
+                    except (IndexError, KeyError, TypeError):
+                        cd = None
+                    if cd is None:
+                        continue
+                    for field, key in (
+                        ("value", f"{name}_value"),
+                        ("host_value", f"{name}_host"),
+                    ):
+                        tensor = getattr(cd, field, None)
+                        if tensor is None:
+                            row[f"{key}_n"] = 0
+                            continue
+                        flat = tensor.detach().reshape(-1).to("cpu", dtype=torch.int64)
+                        row[f"{key}_n"] = int(flat.numel())
+                        if flat.numel():
+                            row[f"{key}_first"] = int(flat[0])
+                            row[f"{key}_last"] = int(flat[-1])
+                row["evicted"] = bool(getattr(node, "evicted", False))
+                rows.append(row)
+                node = as_node(getattr(node, "parent", None))
+            record = {
+                "device_n": n,
+                "device_tail": [
+                    int(x)
+                    for x in device_indices.detach().reshape(-1)[-4:]
+                    .to("cpu", dtype=torch.int64)
+                    .tolist()
+                ],
+                "host_hit_length": getattr(result, "host_hit_length", None),
+                "swa_host_hit_length": getattr(result, "swa_host_hit_length", None),
+                "chain": rows,
+            }
+            os.makedirs(out_dir, exist_ok=True)
+            with open(os.path.join(out_dir, "match-chain.jsonl"), "a") as handle:
+                handle.write(_json.dumps(record) + "\n")
+        except Exception as exc:  # pragma: no cover - diagnostic only
+            logger.warning("[DIAG] match chain dump failed: %s", exc)
 
     def is_chunk_cache(self) -> bool:
         return self.disable
@@ -3427,6 +3563,7 @@ class UnifiedRadixCache(BasePrefixCache):
     ) -> None:
         if self.session.try_cache_finished_req(req, is_insert=is_insert, **kwargs):
             return
+        self._diag_dump_request_kv(req, "finished", kv_len_to_handle)
 
         if self.disable:
             kv_indices = self.req_to_token_pool.req_to_token[
@@ -3541,6 +3678,84 @@ class UnifiedRadixCache(BasePrefixCache):
         if self.enable_session_radix_cache and event_result is not None:
             if req.finished_reason is not None and not is_abort:
                 self.session_refs.register_session_ref(req)
+
+
+    def _diag_dump_request_kv(self, req, stage: str, kv_len_to_handle: int) -> None:
+        """Diagnostic only: dump the KV the request just wrote for its last slots.
+
+        Enabled by ``SGLANG_DIAG_DUMP_PAGES=<dir>``; a no-op otherwise.
+        Read-only: records the request's last four ``req_to_token`` slots and
+        the raw K/V bytes those slots hold for the FULL and SWA components,
+        which shows whether the KV a pass just computed is actually present in
+        the slots the tree will bind (T019.2 trailing-position defect).
+        """
+        out_dir = os.environ.get("SGLANG_DIAG_DUMP_PAGES")
+        if not out_dir or self.disable:
+            return
+        try:
+            import json as _json
+            import torch as _torch
+
+            seq_len = int(kv_len_to_handle)
+            origin_len = len(getattr(req, "origin_input_ids", []) or [])
+            if seq_len < 1024 or origin_len < 2:
+                return
+            row = self.req_to_token_pool.req_to_token[req.req_pool_idx, :seq_len]
+            lo = max(0, origin_len - 4)
+            slots = row[lo : min(seq_len, origin_len + 2)].to(
+                "cpu", dtype=_torch.int64
+            )
+            kv_cache = self.token_to_kv_pool_allocator.get_kvcache()
+            _torch.cuda.synchronize()
+
+            def raw(t):
+                return t.detach().reshape(-1).view(_torch.uint8).cpu().tolist()
+
+            record = {
+                "stage": stage,
+                "seq_len": seq_len,
+                "origin_len": len(getattr(req, "origin_input_ids", []) or []),
+                "slots": [int(x) for x in slots.tolist()],
+                "slots_start_position": int(lo),
+            }
+            full_layers = list(getattr(kv_cache, "full_owner_layer_ids", []) or [])
+            if full_layers:
+                layer = int(full_layers[0])
+                sub = kv_cache.full_kv_pool
+                record["full_k"] = [raw(sub.get_key_buffer(layer)[int(s)]) for s in slots]
+                record["full_v"] = [raw(sub.get_value_buffer(layer)[int(s)]) for s in slots]
+                # Neighbourhood of the final prompt slot: if the Full write for
+                # that token landed one slot off, the value shows up there.
+                last = int(slots[-2]) if slots.numel() >= 2 else int(slots[-1])
+                neighbours = {}
+                for offset in range(-2, 3):
+                    probe = last + offset
+                    if probe < 0:
+                        continue
+                    neighbours[str(offset)] = {
+                        "slot": probe,
+                        "full_k": raw(sub.get_key_buffer(layer)[probe]),
+                        "full_v": raw(sub.get_value_buffer(layer)[probe]),
+                    }
+                record["final_position_neighbours"] = neighbours
+            swa_layers = list(getattr(kv_cache, "swa_owner_layer_ids", []) or [])
+            if swa_layers:
+                layer = int(swa_layers[0])
+                swa_slots = kv_cache.translate_loc_from_full_to_swa(slots.to("cuda"))
+                record["swa_slots"] = [int(x) for x in swa_slots.tolist()]
+                record["swa_k"] = [
+                    raw(kv_cache.swa_kv_pool.get_key_buffer(layer)[int(s)])
+                    for s in swa_slots
+                ]
+                record["swa_v"] = [
+                    raw(kv_cache.swa_kv_pool.get_value_buffer(layer)[int(s)])
+                    for s in swa_slots
+                ]
+            os.makedirs(out_dir, exist_ok=True)
+            with open(os.path.join(out_dir, "request-kv.jsonl"), "a") as handle:
+                handle.write(_json.dumps(record) + "\n")
+        except Exception as exc:  # pragma: no cover - diagnostic only
+            logger.warning("[DIAG] request kv dump failed: %s", exc)
 
     def cache_unfinished_req(self, req: Req, chunked: bool = False, **kwargs) -> None:
         if self.session.try_cache_unfinished_req(req, chunked=chunked, **kwargs):
@@ -4646,6 +4861,7 @@ class UnifiedRadixCache(BasePrefixCache):
         lock_node_id, lock_params, publish_node_ids = self.ongoing_write_through.pop(
             ack_id
         )
+        self._diag_dump_pages("backup", publish_node_ids)
         self.tree_core.finish_write_through(publish_node_ids, ack_id)
         if lock_params is not None:
             self.dec_lock_ref(lock_node_id, lock_params)
@@ -4658,6 +4874,136 @@ class UnifiedRadixCache(BasePrefixCache):
             self._pending_storage_writes.extend(publish_node_ids)
 
     # ---- P2-1c promotion admission (H→D capacity reservation) ----
+
+    def _diag_dump_pages(self, stage: str, node_ids) -> None:
+        """Diagnostic only: dump node coverage and small-node page bytes.
+
+        Enabled by ``SGLANG_DIAG_DUMP_PAGES=<dir>``; a no-op otherwise. For
+        every node in the ACK it records the covered key range and the device
+        and host index ranges (no device reads), and for small nodes
+        (``n <= 128``, plus the final node of the ACK at any size) it also
+        dumps the raw K/V bytes of pages ``{0, n-1}`` for both the FULL and
+        SWA components. Read-only. Used to attribute a restored-prefix defect
+        to the D->H copy, the H->D load or the request mapping (T019.2).
+        """
+        out_dir = os.environ.get("SGLANG_DIAG_DUMP_PAGES")
+        if not out_dir:
+            return
+        try:
+            import json as _json
+            import torch as _torch
+
+            cc = self.cache_controller
+            group = cc.mem_pool_host
+            dev_pool = cc.mem_pool_device
+            entries = {
+                str(getattr(e, "name", "")): e for e in getattr(group, "entries", [])
+            }
+
+            def resolve(component_type):
+                if component_type == ComponentType.FULL:
+                    entry = entries.get("kv")
+                    sub = dev_pool
+                    layers = getattr(dev_pool, "full_owner_layer_ids", None)
+                    return entry.host_pool if entry else None, sub, layers, "kv"
+                entry = entries.get("swa")
+                sub = getattr(dev_pool, "swa_kv_pool", None)
+                layers = getattr(dev_pool, "swa_owner_layer_ids", None)
+                return entry.host_pool if entry else None, sub, layers, "swa"
+
+            _torch.cuda.synchronize()
+            os.makedirs(out_dir, exist_ok=True)
+            node_list = list(node_ids)
+            coverage = []
+            for nid in node_list:
+                node = self.tree_core.node_by_id(nid)
+                keys = [str(h) for h in (getattr(node, "hash_value", None) or [])]
+                row = {
+                    "node": int(nid),
+                    "keys_n": len(keys),
+                    "first_key": keys[0] if keys else "",
+                    "last_key": keys[-1] if keys else "",
+                }
+                for component_type, comp_name in (
+                    (ComponentType.FULL, "kv"),
+                    (ComponentType.SWA, "swa"),
+                ):
+                    try:
+                        cd = node.component_data[component_type]
+                    except (IndexError, KeyError, TypeError):
+                        continue
+                    if cd is None:
+                        continue
+                    row[f"{comp_name}_has_value"] = cd.value is not None
+                    row[f"{comp_name}_has_host"] = cd.host_value is not None
+                    row[f"{comp_name}_n"] = int(
+                        cd.value.numel() if cd.value is not None else 0
+                    )
+                    if cd.host_value is not None:
+                        row[f"{comp_name}_host_n"] = int(cd.host_value.numel())
+                coverage.append(row)
+                for component_type, comp_name in (
+                    (ComponentType.FULL, "kv"),
+                    (ComponentType.SWA, "swa"),
+                ):
+                    try:
+                        cd = node.component_data[component_type]
+                    except (IndexError, KeyError, TypeError):
+                        continue
+                    if cd is None or cd.host_value is None or cd.value is None:
+                        continue
+                    n = int(cd.value.numel())
+                    if n == 0 or int(cd.host_value.numel()) != n:
+                        continue
+                    is_last = nid == node_list[-1]
+                    if n > 128 and not (is_last and n <= 4096):
+                        continue
+                    host_pool, sub, layers, tag = resolve(component_type)
+                    if host_pool is None or sub is None or not layers:
+                        continue
+                    layer = int(layers[0])
+                    raw = lambda t: t.detach().reshape(-1).view(_torch.uint8).cpu().clone()
+                    pages = [0] if n == 1 else [0, n - 1]
+                    rec = {
+                        "stage": stage,
+                        "component": comp_name,
+                        "node": int(nid),
+                        "n": n,
+                        "pages": pages,
+                        "dev": cd.value.detach().to("cpu", dtype=_torch.int64),
+                        "host": cd.host_value.detach().to("cpu", dtype=_torch.int64),
+                        "dev_layer": layer,
+                        "dev_k_l0": raw(sub.get_key_buffer(layer)[cd.value]),
+                        "dev_v_l0": raw(sub.get_value_buffer(layer)[cd.value]),
+                        "host_pages": [
+                            raw(host_pool.get_data_page(int(cd.host_value[i]), flat=True))
+                            for i in pages
+                        ],
+                        "first_key": row.get("first_key", ""),
+                        "last_key": row.get("last_key", ""),
+                    }
+                    _torch.save(
+                        rec,
+                        os.path.join(
+                            out_dir, f"{stage}-{comp_name}-node-{int(nid)}-{n}.pt"
+                        ),
+                    )
+                    logger.info(
+                        "[DIAG] %s %s node=%s n=%d pages=%s dev_last=%d host_last=%d",
+                        stage,
+                        comp_name,
+                        nid,
+                        n,
+                        pages,
+                        int(cd.value[-1]),
+                        int(cd.host_value[-1]),
+                    )
+            path = os.path.join(out_dir, f"{stage}-coverage.jsonl")
+            with open(path, "a") as handle:
+                for row in coverage:
+                    handle.write(_json.dumps(row) + "\n")
+        except Exception as exc:  # pragma: no cover - diagnostic only
+            logger.warning("[DIAG] page dump failed (%s): %s", stage, exc)
 
     def _device_locked_tokens(self) -> int:
         """Derived device locked token count (capacity - available -
@@ -4879,6 +5225,7 @@ class UnifiedRadixCache(BasePrefixCache):
     ) -> bool:
         # Build the KV + per-component aux transfers.
         kv_xfer, comp_xfers = self.tree_core.build_load_back_spec(node_id, req=req)
+        self._diag_dump_load_spec(kv_xfer, comp_xfers)
         kv_tokens = len(kv_xfer.host_indices)
         sidecar_xfers = self._build_sidecar_transfers(
             CacheTransferPhase.LOAD_BACK, kv_xfer, comp_xfers
@@ -5358,14 +5705,20 @@ class UnifiedRadixCache(BasePrefixCache):
         """P2-1 M2 prefetch gate: an anchor is prefetch-issuable when it is
         host-backuped (the cache-mode write-through contiguity), the root, or
         L3-durable (the durable copy the T11/T12 wake predicates rely on;
-        P2-1 e14 extends it from written+acked to restored chains).
-        Gate and wake must agree or every wake re-registers the wait (the
-        frontier spin). Buffer mode reads by hash, never by anchor backup."""
+        P2-1 e14 extends it from written+acked to restored chains). Gate and
+        wake must agree or every wake re-registers the wait (the frontier
+        spin). A cold write-back cache has no volatile backup / L3
+        durability flags even when its radix match names pages persisted by a
+        previous process, so it must be allowed to query storage by the
+        anchor's chained hash. The query itself remains authoritative: a real
+        miss is still revoked and handled by the restore state machine. Buffer
+        mode also reads by hash, never by anchor backup."""
+        hash_anchor = self.get_last_hash_value(node_id) is not None
         return (
             self.is_backuped(node_id)
             or self.is_root(node_id)
             or self.is_l3_durable(node_id)
-            or (buffer_mode and self.get_last_hash_value(node_id) is not None)
+            or ((buffer_mode or self.is_write_back) and hash_anchor)
         )
 
     def is_root(self, node_id: NodeId) -> bool:
@@ -8462,6 +8815,7 @@ class UnifiedRadixCache(BasePrefixCache):
             except Exception:
                 pass
             ack.finish_event.synchronize()
+            self._diag_dump_pages("load", ack.node_ids)
             for ack_id in ack.node_ids:
                 if (
                     self.buffer_pipeline is not None

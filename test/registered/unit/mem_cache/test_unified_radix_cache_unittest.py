@@ -8013,6 +8013,26 @@ class TestReturnedValuesDrain(_InsertWalkSuite):
         self.assertEqual(cache.get_prefix_hash_values(parent), [])
         self.assertEqual(cache.get_prefix_hash_values(child), ["h1", "h2"])
 
+    def test_prefetch_gate_accepts_hashed_write_back_anchor_for_cold_l3_query(self):
+        cache, allocator, req_to_token_pool = self._build_hicache_fixture()
+        self._insert(cache, allocator, req_to_token_pool, [11, 12])
+        (node_id,) = _node_children(cache, cache.root_node_handle())
+        cache.is_write_back = True
+        cache.tree_core.set_node_hash_values(node_id, ["h11", "h12"])
+
+        self.assertFalse(cache.is_backuped(node_id))
+        self.assertFalse(cache.is_l3_durable(node_id))
+        self.assertTrue(cache.prefetch_gate_ok(node_id))
+
+    def test_prefetch_gate_keeps_unhashed_write_back_miss_closed(self):
+        cache, allocator, req_to_token_pool = self._build_hicache_fixture()
+        self._insert(cache, allocator, req_to_token_pool, [21, 22])
+        (node_id,) = _node_children(cache, cache.root_node_handle())
+        cache.is_write_back = True
+
+        self.assertIsNone(cache.get_last_hash_value(node_id))
+        self.assertFalse(cache.prefetch_gate_ok(node_id))
+
     def test_evict_host_drains_freed_host_values_to_the_pool(self):
         """Host eviction's returned frees must reach the host pool in the same
         call; a dropped drain leaves the pool permanently smaller."""
