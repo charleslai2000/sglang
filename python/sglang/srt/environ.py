@@ -708,6 +708,9 @@ class Envs:
     SGLANG_HICACHE_EXTENT_BACKEND_EXTENT_SIZE = EnvStr(None)
     SGLANG_HICACHE_EXTENT_BACKEND_FILE_SIZE = EnvStr(None)
     SGLANG_HICACHE_EXTENT_BACKEND_WAL_CHECKPOINT_BYTES = EnvStr(None)
+    # Extent-file backend: also publish a manifest checkpoint on this interval so a
+    # process that dies without close() still leaves a readable index (0 disables).
+    SGLANG_HICACHE_EXTENT_BACKEND_WAL_CHECKPOINT_SECONDS = EnvStr(None)
     # O_DIRECT calibration tier (default off): the first slice uses buffered IO.
     SGLANG_HICACHE_EXTENT_BACKEND_DIRECT_IO = EnvBool(False)
     # Selector: storage backend name used when --hicache-storage-backend is unset.

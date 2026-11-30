@@ -1076,6 +1076,87 @@ class SWAComponent(TreeComponent):
         if pos > loaded_start:
             self._release_swa_host(host_indices[: pos - loaded_start], cache_actions)
 
+    def _can_reclaim_host_duplicate(
+        self, node: UnifiedTreeNode, require_subtree_leaf: bool
+    ) -> bool:
+        """SWA on both tiers, no in-flight DMA, no SWA host lock; checked live
+        because the duplicate index is lazily deregistered."""
+        ct = self.component_type
+        cd = node.component_data[ct]
+        if node is self.tree_core.root_node or cd.value is None or cd.host_value is None:
+            return False
+        if (
+            node.write_through_pending_id is not None
+            or node.load_back_pending_id is not None
+        ):
+            return False
+        if cd.host_lock_ref != 0:
+            return False
+        if require_subtree_leaf and any(
+            child.component_data[ct].host_value is not None
+            for child in node.children.values()
+        ):
+            # write_through keeps the host copy set prefix-closed; releasing an
+            # ancestor before its backed-up children would break the restore
+            # chain, so this pass spares it and a later pass takes it.
+            return False
+        return True
+
+    def _reclaim_host_duplicates(
+        self,
+        num_tokens: int,
+        tracker: dict[ComponentType, int],
+        host_frees: dict[ComponentType, list[torch.Tensor]],
+    ) -> None:
+        """Free SWA host copies that duplicate a live device window.
+
+        ``_attach_swa_host_value`` only inserts a node into the host LRU when its
+        device value is already gone, so a backed-up node that still owns its
+        device window is invisible to the host walker. The host SWA pool then
+        fills with duplicates of device-resident windows (163 840 B each), and
+        the next backup is refused while thousands of host tokens are redundant
+        -- the ``host_capacity_after_reclaim`` drop T017 measured.
+
+        Never touches the device window, never frees a host-only value (that is
+        the restorable copy, and it is already LRU-evictable), and never frees a
+        value an in-flight DMA or host lock still owns.
+        """
+        ct = self.component_type
+        duplicates = self.tree_core.swa_host_duplicates
+        if not duplicates:
+            return
+        require_subtree_leaf = not self.tree_core.is_write_back
+        passes = 8 if require_subtree_leaf else 1
+        host_lru = self.tree_core.host_lru_lists[ct]
+        for _ in range(passes):
+            if tracker[ct] >= num_tokens:
+                break
+            released = False
+            swept: list[NodeId] = []
+            for node in list(duplicates.values()):
+                if tracker[ct] >= num_tokens:
+                    break
+                if not self._can_reclaim_host_duplicate(node, require_subtree_leaf):
+                    if not self.tree_core.node_exists(node.id):
+                        swept.append(node.id)
+                    continue
+                cd = node.component_data[ct]
+                freed = len(cd.host_value)
+                if host_lru.in_list(node):
+                    host_lru.remove_node(node)
+                host_frees[ct].append(cd.host_value)
+                cd.host_value = None
+                tracker[ct] += freed
+                swept.append(node.id)
+                released = True
+                self.tree_core._update_evictable_leaf_sets(node)
+                if node.parent is not None:
+                    self.tree_core._update_evictable_leaf_sets(node.parent)
+            for node_id in swept:
+                duplicates.pop(node_id, None)
+            if not released:
+                break
+
     def drive_host_eviction(
         self,
         num_tokens: int,
@@ -1087,6 +1168,9 @@ class SWAComponent(TreeComponent):
         Internal nodes: private tombstone (free SWA host only).
         Host leaves: atomic eviction via _evict_host_leaf."""
         ct = self.component_type
+        # Redundant copies of device-resident windows first: they are not in the
+        # host LRU, so the walk below can never see them.
+        self._reclaim_host_duplicates(num_tokens, tracker, host_frees)
         host_lru = self.tree_core.host_lru_lists[ct]
         enabled = self.tree_core.enable_session_radix_cache
         if enabled:

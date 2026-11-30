@@ -284,3 +284,25 @@ arbitrary-endpoint lock split is absent (whole-node lock increment before the wi
 neither was ported because capacity alone closes the short-c32 gap and neither changes the
 memory trade. Production stays at 40,960. Evidence:
 `control/gemma4-12b-qat-gguf-compact/runs/T019.1-L1-CACHE-REUSE.md`.
+
+## T019.2-HYBRID-RESIDENCY — 2026-11-30 (from `e9cffd6131`)
+
+Hybrid KV residency and recovery at the frozen SWA 40,960. **#34653's out-of-window slot
+freeing is already present and default-on** in the fork (env default True, insert path
+`unified_radix_cache.py:3586`, decode eviction every 128 steps, early SWA lock release),
+so item 1 is an audit with no port. **Host SWA backup failure fixed**: a node that has both
+its device window and a host copy is never inserted into the host LRU
+(`_attach_swa_host_value` only adds `value is None` nodes), so the host SWA pool filled with
+163,840 B/token duplicates of live windows and D→H backups were dropped as
+`host_capacity_after_reclaim` with `host_evicted = 0`; new `swa_host_duplicates` index +
+`SWAComponent._reclaim_host_duplicates` frees only the redundant host layer (never the
+device window, never a host-only copy, never an in-flight/locked value, bottom-up under
+write_through). A real-service probe now records **0 drops** versus T017's 15.
+**Extent manifest on normal exit fixed**: the index only existed after a 1 GiB WAL
+checkpoint that real cells never reached, and `release_host_resources()` never closed the
+backend; a 30 s time-based WAL checkpoint plus `HiCacheController.close_storage_backend()`
+now publish it — probe manifest 1,481,276 B / 7,432 entries, parsed after restart.
+**Cold restore is still blocked**: the restarted process decides `no_material` and issues
+no storage query at all (`prefetch_issued = 0`) even with the manifest populated, so §4/§5
+of the task remain open on that restore-side gate. Evidence:
+`control/gemma4-12b-qat-gguf-compact/runs/T019.2-HYBRID-RESIDENCY.md`.

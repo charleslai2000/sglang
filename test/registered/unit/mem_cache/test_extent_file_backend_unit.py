@@ -328,15 +328,81 @@ class ExtentBackendTestBase(CustomTestCase):
 
 
 class TestExtentV1(ExtentBackendTestBase):
-    def _wal_config(self, threshold):
+    def _wal_config(self, threshold, seconds=0):
+        extra = {
+            "storage_dir": self.tmpdir,
+            "extent_size": "16Ki",
+            "file_size": "64Ki",
+            "wal_checkpoint_bytes": threshold,
+        }
+        if seconds is not None:
+            extra["wal_checkpoint_seconds"] = seconds
+        return _make_config(extra_config=extra)
+
+    def _fresh_dir(self, name):
+        path = os.path.join(self.tmpdir, name)
+        os.makedirs(path, exist_ok=True)
+        return path
+
+    def _config_in(self, directory, threshold=0, seconds=0):
         return _make_config(
             extra_config={
-                "storage_dir": self.tmpdir,
+                "storage_dir": directory,
                 "extent_size": "16Ki",
                 "file_size": "64Ki",
                 "wal_checkpoint_bytes": threshold,
+                "wal_checkpoint_seconds": seconds,
             }
         )
+
+    def test_wal_checkpoint_time_tick_publishes_index_without_close(self):
+        # T019.2 item 3: Extent keeps its key index only in the manifest, and the
+        # harness stops the service without a graceful close. The time tick must
+        # publish that index while the process is alive.
+        directory = self._fresh_dir("tick")
+        self.backend.close()
+        self.backend = ExtentFileBackend(self._config_in(directory, seconds=0.2))
+        keys = self._write_keys(4)
+        self.assertEqual(len(read_manifest(self.backend._manifest_path).entries), 0)
+        deadline = time.monotonic() + 5
+        while self.backend.stats_snapshot()["wal_checkpoint_time_tick"] < 1:
+            if time.monotonic() >= deadline:
+                self.fail("time-based WAL checkpoint did not run")
+            time.sleep(0.01)
+        # The published manifest is the readable index: entries appear in it
+        # before any close() runs.
+        self.assertGreaterEqual(
+            len(read_manifest(self.backend._manifest_path).entries), len(keys)
+        )
+        self.backend.close()
+        self.backend = ExtentFileBackend(self._config_in(directory, seconds=0))
+        self.assertTrue(all(self.backend.exists(key) for key in keys))
+
+    def test_controller_close_publishes_manifest_and_is_idempotent(self):
+        # The graceful-exit path calls HiCacheController.close_storage_backend()
+        # after the storage threads stop, before the host pools are destroyed.
+        from types import SimpleNamespace
+
+        from sglang.srt.managers.cache_controller import HiCacheController
+
+        directory = self._fresh_dir("controller_close")
+        self.backend.close()
+        self.backend = ExtentFileBackend(self._config_in(directory, seconds=0))
+        keys = self._write_keys(3)
+        self.assertEqual(len(read_manifest(self.backend._manifest_path).entries), 0)
+        holder = SimpleNamespace(storage_backend=self.backend)
+        HiCacheController.close_storage_backend(holder)
+        self.assertGreaterEqual(
+            len(read_manifest(self.backend._manifest_path).entries), len(keys)
+        )
+        HiCacheController.close_storage_backend(holder)
+        self.backend = ExtentFileBackend(self._config_in(directory, seconds=0))
+        self.assertTrue(all(self.backend.exists(key) for key in keys))
+
+    def test_wal_checkpoint_seconds_validation(self):
+        for invalid in (-1, "nan", "not-a-number"):
+            with self.assertRaises(ValueError):
+                ExtentFileBackend(self._wal_config(0, seconds=invalid))
 
     def test_wal_checkpoint_threshold_disabled_is_inert(self):
         self.backend.close()

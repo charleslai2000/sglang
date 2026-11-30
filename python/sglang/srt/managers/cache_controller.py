@@ -727,6 +727,23 @@ class HiCacheController:
             self.page_set_func = self._generic_page_set
             raise
 
+    def close_storage_backend(self) -> None:
+        """Publish backend shutdown state (index/manifest/WAL checkpoint).
+
+        Shutdown-only companion to ``detach_storage_backend``: detach also flips
+        ``enable_storage`` and re-arms the stop event for a later attach, while
+        gracefull exit only needs the backend to settle its durable index before
+        the host pools that back it are destroyed. ``close()`` is idempotent.
+        """
+        backend = getattr(self, "storage_backend", None)
+        close = getattr(backend, "close", None)
+        if backend is None or close is None:
+            return
+        try:
+            close()
+        except Exception:
+            logger.exception("Failed to close storage backend during shutdown.")
+
     def detach_storage_backend(self):
         """Detach (disable) storage backend at runtime.
 

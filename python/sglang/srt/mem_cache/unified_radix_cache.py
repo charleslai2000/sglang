@@ -2988,6 +2988,10 @@ class UnifiedRadixCache(BasePrefixCache):
             # destroying the host pools they read/write; otherwise a still-
             # running backup thread touches a destroyed pool (NoneType crash).
             self.cache_controller.stop_storage_threads()
+            # Then settle the storage index. Extent keeps its key index in a
+            # manifest that only close() publishes: stopping the threads leaves
+            # a WAL that a restarted process cannot look up (T017 §6).
+            self.cache_controller.close_storage_backend()
         if self.host_pool_group is not None:
             self.host_pool_group.destroy()
 

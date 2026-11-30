@@ -588,6 +588,10 @@ class UnifiedTreeCore(UnifiedTreeCoreInterface):
         # Full KV on both tiers -> redundant host copy, reclaimed first by
         # write_back; insertion-ordered dict keeps victims TP-deterministic.
         self.full_host_duplicates: dict[NodeId, UnifiedTreeNode] = {}
+        # SWA KV on both tiers -> redundant host copy. Same rule, separate index:
+        # a backed-up SWA node that still owns its device window is never put in
+        # the host LRU, so without this it is unreclaimable (T017 host-SWA drops).
+        self.swa_host_duplicates: dict[NodeId, UnifiedTreeNode] = {}
         # Rolling digest of reclaim victim ids, cross-checked across TP ranks.
         self.write_back_duplicate_reclaim_digest: int = 0
 
@@ -1590,6 +1594,23 @@ class UnifiedTreeCore(UnifiedTreeCoreInterface):
             self.full_host_duplicates.setdefault(node.id, node)
         else:
             self.full_host_duplicates.pop(node.id, None)
+        if self._is_settled_swa_host_duplicate(node):
+            self.swa_host_duplicates.setdefault(node.id, node)
+        else:
+            self.swa_host_duplicates.pop(node.id, None)
+
+    def _is_settled_swa_host_duplicate(self, node: UnifiedTreeNode) -> bool:
+        """SWA KV present on both tiers with no in-flight DMA on its host slots."""
+        if ComponentType.SWA not in self.components_by_type:
+            return False
+        cd = node.component_data[ComponentType.SWA]
+        return (
+            node is not self.root_node
+            and cd.value is not None
+            and cd.host_value is not None
+            and node.write_through_pending_id is None
+            and node.load_back_pending_id is None
+        )
 
     def _is_settled_full_host_duplicate(self, node: UnifiedTreeNode) -> bool:
         """Full KV present on both tiers with no in-flight DMA on the node's

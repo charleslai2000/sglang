@@ -1,0 +1,139 @@
+{
+ "floor": "40960",
+ "verdict": "FAIL",
+ "prime": {
+  "passes": [
+   {
+    "prompt": 5314,
+    "cached": 2
+   },
+   {
+    "prompt": 5314,
+    "cached": 5313
+   },
+   {
+    "prompt": 5314,
+    "cached": 5313
+   }
+  ],
+  "prompt_tokens": 5314,
+  "cached_tokens": 2,
+  "log": {
+   "storage_hit_1": 0,
+   "extent_read": 0,
+   "restore_disposition": 0,
+   "restore_recompute": 1,
+   "prefetch_issued": 1
+  }
+ },
+ "restore": {
+  "passes": [
+   {
+    "prompt": 5314,
+    "cached": 2
+   },
+   {
+    "prompt": 5314,
+    "cached": 5313
+   },
+   {
+    "prompt": 5314,
+    "cached": 5313
+   }
+  ],
+  "prompt_tokens": 5314,
+  "cached_tokens": 2,
+  "log": {
+   "storage_hit_1": 0,
+   "extent_read": 0,
+   "restore_disposition": 0,
+   "restore_recompute": 3,
+   "prefetch_issued": 0
+  }
+ },
+ "ledger_counts": {
+  "backup_precheck": 11,
+  "no_material_judgment": 3
+ },
+ "drops": [],
+ "judgments": [
+  {
+   "ts_ms": 1796015377560,
+   "evt": "no_material_judgment",
+   "rid": "c157c9f61c104bf691bc1f8f72b6a37a",
+   "verdict": true,
+   "anchor": "29",
+   "judgment_anchor": "29",
+   "durable_ancestor": "None",
+   "host_material": false,
+   "storage_material": false,
+   "pending_durable_ack": false,
+   "deferred_durable_desc": false,
+   "restorable_epoch_change": false,
+   "prompt_tokens": 5314,
+   "host_hit_length": 0,
+   "anchor_storage_version": 0,
+   "pool_host_avail": 8271,
+   "host_writeback_reserve": 0,
+   "host_writeback_margin": 0,
+   "swa_device_free": 43009,
+   "swa_device_size": 45089,
+   "full_device_free": 43009,
+   "full_device_size": 65536,
+   "swa_device_evictable": 2080,
+   "full_device_evictable": 5344,
+   "component": "restore"
+  },
+  {
+   "ts_ms": 1796015382792,
+   "evt": "no_material_judgment",
+   "rid": "ac82c15fbaec4d7a94b20747c47b8226",
+   "verdict": true,
+   "anchor": "29",
+   "judgment_anchor": "29",
+   "durable_ancestor": "None",
+   "host_material": false,
+   "storage_material": false,
+   "pending_durable_ack": false,
+   "deferred_durable_desc": false,
+   "restorable_epoch_change": false,
+   "prompt_tokens": 5314,
+   "host_hit_length": 0,
+   "anchor_storage_version": 0,
+   "pool_host_avail": 8271,
+   "host_writeback_reserve": 0,
+   "host_writeback_margin": 0,
+   "swa_device_free": 43005,
+   "swa_device_size": 45089,
+   "full_device_free": 43005,
+   "full_device_size": 65536,
+   "swa_device_evictable": 2084,
+   "full_device_evictable": 5348,
+   "component": "restore"
+  }
+ ],
+ "host_alloc_failed": [],
+ "drop_reasons": {},
+ "precheck_last": {
+  "ts_ms": 1796015155061,
+  "evt": "backup_precheck",
+  "node": "31",
+  "kv_tokens": 4,
+  "aux_pools": {
+   "swa": 4
+  },
+  "host_avail": 2927,
+  "floor": 0,
+  "needed": 0,
+  "pool_host_avail": 2927,
+  "host_writeback_reserve": 0,
+  "host_writeback_margin": 0,
+  "swa_device_free": 43001,
+  "swa_device_size": 45089,
+  "full_device_free": 43001,
+  "full_device_size": 65536,
+  "swa_device_evictable": 1061,
+  "full_device_evictable": 34,
+  "component": "backup"
+ }
+}

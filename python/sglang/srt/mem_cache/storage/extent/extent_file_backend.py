@@ -150,6 +150,11 @@ _DEFAULT_EXTENT_SIZE = 64 << 20
 # B3 single-file layout: 64 GiB sparse preallocation per rank/suffix.
 _DEFAULT_FILE_SIZE = 64 << 30
 _DEFAULT_WAL_CHECKPOINT_BYTES = 1 << 30
+# Manifest tick: a checkpoint is the only thing that makes the WAL indexable, so a
+# process killed without close() would otherwise leave unreadable data. Bounded by
+# entries: at least one second of interval per 1000 indexed entries.
+_DEFAULT_WAL_CHECKPOINT_SECONDS = 30.0
+_WAL_CHECKPOINT_SECONDS_PER_1K_ENTRIES = 1.0
 _WAL_CHECKPOINT_MAX_RETRIES = 3
 _WAL_CHECKPOINT_RETRY_DELAY = 0.1
 # Read-side merge threshold: adjacent requested ranges whose gap is at most
@@ -490,6 +495,25 @@ def _parse_wal_checkpoint_bytes(value, source: str) -> int:
     return parsed
 
 
+def _parse_wal_checkpoint_seconds(value, source: str) -> float:
+    """Parse the manifest tick interval; 0 disables the time-based checkpoint."""
+    if isinstance(value, bool):
+        raise ValueError(
+            f"wal_checkpoint_seconds from {source} must be a non-negative number, not bool"
+        )
+    try:
+        parsed = float(value)
+    except (TypeError, ValueError) as exc:
+        raise ValueError(
+            f"invalid wal_checkpoint_seconds from {source}: {value!r}"
+        ) from exc
+    if parsed < 0 or parsed != parsed:  # reject NaN and negatives
+        raise ValueError(
+            f"wal_checkpoint_seconds from {source} must be non-negative, got {parsed}"
+        )
+    return parsed
+
+
 class ExtentFileBackend(HiCacheStorage):
     def __init__(self, storage_config: HiCacheStorageConfig, file_path=None):
         extra = storage_config.extra_config or {}
@@ -595,6 +619,22 @@ class ExtentFileBackend(HiCacheStorage):
         self._wal_checkpoint_source = threshold_source
         self._wal_checkpoint_requested = threshold_raw
 
+        seconds_raw = extra.get("wal_checkpoint_seconds")
+        if seconds_raw is not None:
+            seconds_source = "extra_config"
+        elif envs.SGLANG_HICACHE_EXTENT_BACKEND_WAL_CHECKPOINT_SECONDS.is_set():
+            seconds_raw = (
+                envs.SGLANG_HICACHE_EXTENT_BACKEND_WAL_CHECKPOINT_SECONDS.get()
+            )
+            seconds_source = "env"
+        else:
+            seconds_raw = _DEFAULT_WAL_CHECKPOINT_SECONDS
+            seconds_source = "default"
+        self._wal_checkpoint_seconds = _parse_wal_checkpoint_seconds(
+            seconds_raw, seconds_source
+        )
+        self._last_checkpoint_mono = time.monotonic()
+
         # One data file per rank/config suffix: ranks never share an allocator.
         self._data_path = os.path.join(
             self._storage_dir, f"hicache.data{self.config_suffix}"
@@ -664,6 +704,8 @@ class ExtentFileBackend(HiCacheStorage):
             "wal_checkpoint_bytes": self._wal_checkpoint_bytes,
             "wal_checkpoint_requested_bytes": self._wal_checkpoint_requested,
             "wal_checkpoint_source": self._wal_checkpoint_source,
+            "wal_checkpoint_seconds": self._wal_checkpoint_seconds,
+            "wal_checkpoint_time_tick": 0,
             "wal_active_bytes": 0,
             "wal_checkpoint_requested": 0,
             "wal_checkpoint_successes": 0,
@@ -698,7 +740,8 @@ class ExtentFileBackend(HiCacheStorage):
                 f"max_size={self._max_size_bytes} min_free={self._min_free_bytes} "
                 f"wal_checkpoint_bytes={self._wal_checkpoint_bytes} "
                 f"wal_checkpoint_requested={self._wal_checkpoint_requested!r} "
-                f"wal_checkpoint_source={self._wal_checkpoint_source}"
+                f"wal_checkpoint_source={self._wal_checkpoint_source} "
+                f"wal_checkpoint_seconds={self._wal_checkpoint_seconds}"
             )
         except Exception:
             self._checkpoint_stop.set()
@@ -718,7 +761,7 @@ class ExtentFileBackend(HiCacheStorage):
             raise
 
     def _start_checkpoint_worker(self) -> None:
-        if self._wal_checkpoint_bytes == 0:
+        if self._wal_checkpoint_bytes == 0 and self._wal_checkpoint_seconds <= 0:
             return
         checkpoint_thread = threading.Thread(
             target=self._checkpoint_worker,
@@ -730,8 +773,23 @@ class ExtentFileBackend(HiCacheStorage):
 
     def _checkpoint_worker(self) -> None:
         while not self._checkpoint_stop.is_set():
-            if not self._checkpoint_event.wait(0.5):
-                continue
+            requested = self._checkpoint_event.wait(0.5)
+            if not requested:
+                # Time-based tick: the manifest is the only readable index, so a
+                # process that dies without close() (SIGTERM/SIGKILL harness stop)
+                # would otherwise leave WAL frames nobody can look up. Bounded by
+                # the index size so the write cost stays ~1k entries/second.
+                if self._wal_checkpoint_seconds <= 0:
+                    continue
+                if self._wal_offset <= SEGMENT_HEADER_SIZE:
+                    continue
+                interval = max(
+                    self._wal_checkpoint_seconds,
+                    len(self._components) / 1000.0 * _WAL_CHECKPOINT_SECONDS_PER_1K_ENTRIES,
+                )
+                if time.monotonic() - self._last_checkpoint_mono < interval:
+                    continue
+                self._stats["wal_checkpoint_time_tick"] += 1
             # Clear the request under the same lifecycle lock used by the
             # signaler.  A signal that arrives during checkpoint processing is
             # not cleared afterward, so it remains a distinct retry request.
@@ -752,6 +810,7 @@ class ExtentFileBackend(HiCacheStorage):
                     if not self.checkpoint(preserve_incomplete_groups=True):
                         break
                     self._stats["wal_checkpoint_successes"] += 1
+                    self._last_checkpoint_mono = time.monotonic()
                     self._stats["wal_active_bytes"] = max(
                         0, self._wal_offset - SEGMENT_HEADER_SIZE
                     )
