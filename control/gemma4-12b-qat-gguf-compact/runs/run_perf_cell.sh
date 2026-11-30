@@ -53,6 +53,7 @@ set +e
 env "${ENVV[@]}" bash "$WRAP" > "$DIR.log" 2>&1
 rc=$?
 set -e
-printf 'cell=%s rc=%s summary=%s\n' "$DIR" "$rc" "$(cat "$DIR/official-summary.txt" 2>/dev/null | tr '\n' ' ' || echo MISSING)" >> "$HERE/cell-status.txt"
+SUMMARY=$( { cat "$DIR/official-summary.txt" 2>/dev/null || echo MISSING; } | tr '\n' ' ' | sed 's/[[:space:]]*$//')
+printf 'cell=%s rc=%s summary=%s\n' "$DIR" "$rc" "$SUMMARY" >> "$HERE/cell-status.txt"
 rm -rf "$DIR/l3-extent"
 exit $rc

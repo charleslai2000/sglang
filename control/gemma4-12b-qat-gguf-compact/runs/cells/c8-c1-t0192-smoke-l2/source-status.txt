@@ -1,0 +1,2 @@
+ M control/gemma4-12b-qat-gguf-compact/runs/cell-status.txt
+?? control/gemma4-12b-qat-gguf-compact/runs/cells/c8-c1-t0192-smoke-l2/

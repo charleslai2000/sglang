@@ -94,7 +94,7 @@ def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument(
         "--runs",
-        default=str(pathlib.Path(__file__).resolve().parents[1] / "runs"),
+        default=str(pathlib.Path(__file__).resolve().parents[1]),
     )
     args = parser.parse_args()
     runs = pathlib.Path(args.runs)
@@ -133,23 +133,23 @@ def main() -> int:
         print(f"{workload}: " + "  ".join(parts))
 
     print()
-    configs = {
-        (
-            r["chunked_prefill"],
-            r["hicache_size"],
-            r["context_len"],
-            r["max_total_tokens"],
-            r["write_policy"],
-        )
-        for r in records
+    # Tier-independent configuration must be identical in every cell; the
+    # hierarchical-cache knobs exist only where the tier enables them.
+    tier_free = {
+        (r["chunked_prefill"], r["context_len"], r["max_total_tokens"]) for r in records
     }
-    if len(configs) != 1:
-        print(f"ERROR frozen configuration differs across cells: {configs}")
+    hosted = {
+        (r["hicache_size"], r["write_policy"]) for r in records if r["tier"] != "l1"
+    }
+    if len(tier_free) != 1 or len(hosted) != 1:
+        print(f"ERROR frozen configuration differs across cells: {tier_free} {hosted}")
         return 1
-    chunked, hicache_size, ctx, max_total, policy = next(iter(configs))
+    chunked, ctx, max_total = next(iter(tier_free))
+    hicache_size, policy = next(iter(hosted))
     print(
-        f"frozen config: chunked_prefill={chunked} hicache_size={hicache_size} "
-        f"context={ctx} max_total_tokens={max_total} write_policy={policy}"
+        f"frozen config: chunked_prefill={chunked} context={ctx} max_total_tokens={max_total}; "
+        f"host tiers: hicache_size={hicache_size} write_policy={policy}; "
+        f"l1 cells carry no host tier ({sum(1 for r in records if r['tier'] == 'l1')} cells)"
     )
     return 0
 

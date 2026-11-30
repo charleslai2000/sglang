@@ -33,6 +33,8 @@
 
 - `tasks/T016-12b-qat-q4-gguf-deployment.md` — ACTIVE (historical task record; delivered through T018.3).
 - `tasks/T019-1-l1-cache-reuse.md` — DONE.
+- `tasks/T019-2-hybrid-residency.md` — DONE (items 1–5); report
+  `runs/T019.2-HYBRID-RESIDENCY.md`.
 
 ## T019.1 established
 
@@ -59,10 +61,35 @@ guarantee. No mechanism was ported because the capacity sweep closes the c32 gap
 shown to change the memory trade. One superseded C-8 attempt (655/800, 3,000 s wrapper timeout) is
 retained as evidence only.
 
+## T019.2 established
+
+Baseline `e9cffd6131`, SWA frozen at 40,960 with the production Full capacity. The two defects that
+blocked the L2/L3 route are fixed and verified: host SWA backups were dropped because a node holding
+both its device window and a host copy never entered the host LRU (`swa_host_duplicates` +
+`SWAComponent._reclaim_host_duplicates`, 0 drops vs T017's 15), and the extent manifest only appeared
+after a 1 GiB WAL checkpoint that real cells never reached (30 s time-based checkpoint plus
+`close_storage_backend()`; 1,481,276 B / 7,432 entries parsed after restart).
+
+Restore is accepted. Cold L3 restore with complete manifest coverage (r3m: 10,306/10,306 Full,
+1,024/1,024 final SWA) matches the device cell bitwise on the promoted span and on the SWA side; the
+device→host copy and host→device load are byte-exact for every page; and the last residual — one
+trailing prompt position — is not a defect at all. The promotion covers 63 of the 64 pages the next
+request matches, which only decides *which computation* the tree binds: the device cell keeps the
+prime's 64-token-chunk slot while the restored cell binds the slot a 1-token recompute wrote, and the
+completion-time dump shows those two recomputes (device-resident and restored-context) write **bitwise
+identical** Full K/V. Under `fp8_e5m2` the differing kernel shape crosses one quantisation bin, which
+is the 1.65–3.06 nats the early probes scored. Every like-for-like comparison is exact (`max|Δ| = 0.0`).
+
+Paired tiers (frozen argv, 0 failures everywhere): C-8 40×20 l1 46.83 / l2 50.15 (+7.1 %) /
+l3 **63.85 TPS (+36.4 %)** with hit 3.5→7.4→42.5 %; long context 96 × 31.3K l1 36.05 / l2 38.22
+(+6.0 %) / l3 **33.01 (−8.4 %)**, where L3's forward time equals L2's and 14,453 extent writes
+(122.9 GB) buy 86,536 prefetched tokens at a working set ~1.75× L1+L2, so wall clock rises 508 s.
+
 ## Next action
 
-T019.1 is closed with the evidence above; production pool stays at 40,960. If the deployment should
-recover the short-c32 gain, it must choose per workload class: concurrency-based SWA sizing needs the
-still-open L2/L3 restore paths (T017/T010 work) rather than a 24 GB L1 re-split, because 32–40
-long-context clients cannot hold both their SWA windows and Full histories. Two L3 defects from T017
-remain the blocker for that route.
+T019.1 and T019.2 are closed; production pool stays at 40,960 and the L2/L3 route is unblocked. The
+open work is on the L3 *policy*, not the mechanism: at saturated long-context occupancy the write-back
+store rewrites histories it never gets back inside a run, so a durable-token backup gate (the
+`is_l3_durable`/hash-anchor gate kept provisional during T019.2) or a slower-backup policy for
+saturated runs is the next thing to evaluate — both are production-configuration changes and need
+their own task. The 24 GB L1 re-split remains rejected for 32–40 long-context clients.

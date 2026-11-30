@@ -1,0 +1,6 @@
+ M control/gemma4-12b-qat-gguf-compact/runs/cell-status.txt
+?? control/gemma4-12b-qat-gguf-compact/runs/cells/c8-c1-t0192-smoke-l2/
+?? control/gemma4-12b-qat-gguf-compact/runs/cells/c8-c1-t0192-smoke-l3/
+?? control/gemma4-12b-qat-gguf-compact/runs/cells/c8-c40-t0192-c8x40-l1/
+?? control/gemma4-12b-qat-gguf-compact/runs/cells/c8-c40-t0192-c8x40-l2/
+?? control/gemma4-12b-qat-gguf-compact/runs/cells/c8-c40-t0192-c8x40-l3/

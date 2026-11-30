@@ -316,6 +316,15 @@ a completion-time dump (`run-l2-reqkv-m2`/`m3`) shows the device-resident and re
 comparison is exact (`d1` N=1 and `c1` N≥8 → `max|Δ| = 0.0`); only the N=0 arms differ
 (1.65…3.06), because the device cell binds the prime's 64-token-chunk KV while the restored cell
 binds the recompute's 1-token-extend KV, and under `fp8_e5m2` that crosses one quantisation bin on
-~80 % of Full-V elements. Acceptance evidence for items 1–4 is complete; the six paired C-8 40×20
-and T010 long-context tier cells are unblocked and remain to be run, with quality probes that
-recompute at least the final prompt position on both sides. Evidence: `control/gemma4-12b-qat-gguf-compact/runs/T019.2-HYBRID-RESIDENCY.md`.
+~80 % of Full-V elements. Acceptance evidence for items 1–4 is complete.
+
+**Item 5 ran.** Six paired cells at the frozen argv (SWA 40,960, Full 1,146,880, HiCache 8 GiB,
+write_back, chunked prefill 2,048), sequential with a per-cell lock and a fresh extent dir, only the
+tier varying; all completed with zero failures. C-8 40×20 (800/800): l1 46.83, l2 50.15 (+7.1 %),
+l3 63.85 TPS (**+36.4 %**), hit 3.5→7.4→42.5 %, extend forward 4,120→3,828→2,585 s. Long context
+(96 clients × 31.3K, 480/480): l1 36.05, l2 38.22 (+6.0 %), l3 33.01 (**−8.4 %**) — L3's forward time
+equals L2's (3,177.5 vs 3,175.8 s) but 14,453 extent writes (122.9 GB) buy only 86,536 prefetched
+tokens at a working set ~1.75× L1+L2, so wall clock rises 508 s and duty falls to 85.3 %. T010's
+96×6/36.5K shape does not fit the 12B 32,767 context, so the adapter keeps its 96-client working set
+at 5 rounds. Closing the long-context L3 gap needs a durable-token backup gate or a slower-backup
+policy, both outside the frozen production configuration. Evidence: `control/gemma4-12b-qat-gguf-compact/runs/T019.2-HYBRID-RESIDENCY.md`.

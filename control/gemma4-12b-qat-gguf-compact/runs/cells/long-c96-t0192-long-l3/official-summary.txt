@@ -1,0 +1,1 @@
+official_tps=33.01 duty_pct=85.32 duty_clientwall_pct=84.13 bench_s=3724.2 client_wall_s=3777 completed=480/480 failed=0 profiled=False head=c2d287d7b7

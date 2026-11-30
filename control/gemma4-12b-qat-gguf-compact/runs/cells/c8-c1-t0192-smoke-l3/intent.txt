@@ -1,0 +1,2 @@
+workload=c8 clients=1 tag=t0192-smoke-l3 argv=/home/ubuntu/workspaces/3rdparty/sglang-hicache/control/gemma4-12b-qat-gguf-compact/runs/argv-12b.txt
+tier=l2 hicache_mode=l2
