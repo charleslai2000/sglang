@@ -1,0 +1,10 @@
+ M control/gemma4-12b-qat-gguf-compact/runs/cell-status.txt
+ M control/gemma4-12b-qat-gguf-compact/runs/run_perf_cell.sh
+?? control/gemma4-12b-qat-gguf-compact/runs/cells/c8-c32-t0191-c32-swa40960/
+?? control/gemma4-12b-qat-gguf-compact/runs/cells/c8-c32-t0191-c32-swa45056/
+?? control/gemma4-12b-qat-gguf-compact/runs/cells/c8-c32-t0191-c32-swa57344/
+?? control/gemma4-12b-qat-gguf-compact/runs/cells/c8-c32-t0191-c32-swa65536/
+?? control/gemma4-12b-qat-gguf-compact/runs/cells/c8-c32-t0191-c32-swa73728/
+?? control/gemma4-12b-qat-gguf-compact/runs/cells/c8-c32-t0191-c32-swa81920/
+?? control/gemma4-12b-qat-gguf-compact/runs/cells/c8-c40-t0191-c8x40-swa40960/
+?? control/gemma4-12b-qat-gguf-compact/runs/t0191_reuse_accounting.py

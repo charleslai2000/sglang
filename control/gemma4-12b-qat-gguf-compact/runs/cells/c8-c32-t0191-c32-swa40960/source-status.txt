@@ -1,0 +1,3 @@
+ M control/gemma4-12b-qat-gguf-compact/runs/run_perf_cell.sh
+?? control/gemma4-12b-qat-gguf-compact/runs/cells/c8-c32-t0191-c32-swa40960/
+?? control/gemma4-12b-qat-gguf-compact/runs/t0191_reuse_accounting.py

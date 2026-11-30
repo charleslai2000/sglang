@@ -1,0 +1,20 @@
+ M control/gemma4-12b-qat-gguf-compact/plan.md
+ M control/gemma4-12b-qat-gguf-compact/runs/cell-status.txt
+ M control/gemma4-12b-qat-gguf-compact/runs/run_perf_cell.sh
+?? control/gemma4-12b-qat-gguf-compact/runs/T019.1-L1-CACHE-REUSE.md
+?? control/gemma4-12b-qat-gguf-compact/runs/cells/c8-c32-t0191-c32-swa40960/
+?? control/gemma4-12b-qat-gguf-compact/runs/cells/c8-c32-t0191-c32-swa45056/
+?? control/gemma4-12b-qat-gguf-compact/runs/cells/c8-c32-t0191-c32-swa57344/
+?? control/gemma4-12b-qat-gguf-compact/runs/cells/c8-c32-t0191-c32-swa65536/
+?? control/gemma4-12b-qat-gguf-compact/runs/cells/c8-c32-t0191-c32-swa73728/
+?? control/gemma4-12b-qat-gguf-compact/runs/cells/c8-c32-t0191-c32-swa81920/
+?? control/gemma4-12b-qat-gguf-compact/runs/cells/c8-c32-t0191-final-hot-c32-swa81920/
+?? control/gemma4-12b-qat-gguf-compact/runs/cells/c8-c32-t0191-hot-c32-swa40960/
+?? control/gemma4-12b-qat-gguf-compact/runs/cells/c8-c32-t0191-hot-c32-swa81920/
+?? control/gemma4-12b-qat-gguf-compact/runs/cells/c8-c40-t0191-c8x40-swa40960/
+?? control/gemma4-12b-qat-gguf-compact/runs/cells/c8-c40-t0191-c8x40-swa65536/
+?? control/gemma4-12b-qat-gguf-compact/runs/cells/c8-c40-t0191-c8x40-swa81920/
+?? control/gemma4-12b-qat-gguf-compact/runs/cells/c8-c40-t0191-final-c8x40-swa40960/
+?? control/gemma4-12b-qat-gguf-compact/runs/cells/c8-c40-t0191-final-c8x40-swa81920/
+?? control/gemma4-12b-qat-gguf-compact/runs/t0191_reuse_accounting.py
+?? control/gemma4-12b-qat-gguf-compact/tasks/T019-1-l1-cache-reuse.md

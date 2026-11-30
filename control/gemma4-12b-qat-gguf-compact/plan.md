@@ -31,9 +31,38 @@
 
 ## Active tasks
 
-- `tasks/T016-12b-qat-q4-gguf-deployment.md` — ACTIVE.
+- `tasks/T016-12b-qat-q4-gguf-deployment.md` — ACTIVE (historical task record; delivered through T018.3).
+- `tasks/T019-1-l1-cache-reuse.md` — DONE.
+
+## T019.1 established
+
+On baseline `a08a8afd60`, the fixed 32×4 c32 load has a token-trie oracle of 58.70 % reusable
+prompt tokens and realised only 16.92 % at SWA=40,960 (249.33 TPS). A controlled SWA sweep on the
+same load — 40,960 / 45,056 / 57,344 / 65,536 / 73,728 / 81,920 — gives 249.33 / 280.71 / 338.02 /
+366.05 / 412.96 / **446.07** TPS and 16.92 / 19.84 / 37.98 / 44.30 / 53.40 / **58.70 %** hits: at
+81,920 the oracle is reached exactly, extend falls 98.94 → 44.48 s, decode stays ~28.3 s, and Full
+falls 1,119,135 → 300,595 tokens. All six cells 128/128, zero failures.
+
+The acceptance workloads show the trade is not free. Complete SWA=81,920 cells: original 40×20 C-8
+**55.62 TPS** (800/800, 6.56 % hits vs 90.39 % oracle, 9,115,818 Full tokens evicted) and hot c32
+32×20 **59.89 TPS** (640/640, 14.59 % vs 90.39 %, 6,861,145 evicted). Complete SWA=40,960 C-8:
+**50.60 TPS** (800/800, 1.10 % hits, SWA pool exhausted at 98 free tokens, only 226,852 Full
+evictions). The 40-client C-8 fails on opposite sides of the same 22.6 GB budget, which the
+SWA:Full cost ratio explains: 163,840 B vs 8,192 B per cached token, so 40 clients × (live window +
+tail) = 81,920 SWA tokens = 13.4 GB before weights and Full. The short c32 objective (400–500 TPS)
+is met; a global pool change is not justified and production stays at 40,960.
+
+PR audit: #26907 eviction-suffix retention is absent (`evict_component` frees the whole SWA node) and
+#27210's arbitrary-endpoint lock split is absent (`acquire_component_lock` increments whole-node
+refs before checking the window bound); fresh-leaf window splitting exists but is not a general
+guarantee. No mechanism was ported because the capacity sweep closes the c32 gap and neither PR is
+shown to change the memory trade. One superseded C-8 attempt (655/800, 3,000 s wrapper timeout) is
+retained as evidence only.
 
 ## Next action
 
-Inspect the downloaded GGUF (metadata, tensor inventory, quant mix), then attempt a first
-CPU-side config/name-map resolution before touching the GPU.
+T019.1 is closed with the evidence above; production pool stays at 40,960. If the deployment should
+recover the short-c32 gain, it must choose per workload class: concurrency-based SWA sizing needs the
+still-open L2/L3 restore paths (T017/T010 work) rather than a 24 GB L1 re-split, because 32–40
+long-context clients cannot hold both their SWA windows and Full histories. Two L3 defects from T017
+remain the blocker for that route.

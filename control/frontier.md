@@ -265,3 +265,22 @@ turns that into the documented Triton fallback (verified in service: no OOM, con
 TPS). Deployment exports: `SGLANG_FA2_RAGGED_EXTEND=1`,
 `SGLANG_T011_BF16_PREFIX_BUDGET_MB=128`, `PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True`.
 Evidence: `control/gemma4-12b-qat-gguf-compact/runs/T018.3-PREFILL-FA2.md`.
+
+## T019.1-L1-CACHE-REUSE — 2026-11-30 (from `a08a8afd60`)
+
+The fixed 32×4 c32 load could reuse 58.70 % of its prompt tokens and reused 16.92 % at
+SWA=40,960; a controlled SWA sweep on the same load (40,960 → 81,920 tokens) gives
+249.33 / 280.71 / 338.02 / 366.05 / 412.96 / **446.07** TPS and 16.92 / 19.84 / 37.98 /
+44.30 / 53.40 / **58.70 %** hits — the token-trie oracle exactly, with extend 98.94 →
+44.48 s and decode flat, at the cost of Full 1,119,135 → 300,595 tokens. That setting is
+**not** a deployment default: the complete 40-client × 20-round C-8 cell then runs at
+55.62 TPS (800/800, 6.56 % hits vs 90.39 % oracle, 9.12 M Full tokens evicted) and the hot
+32×20 c32 cell at 59.89 TPS (640/640, 14.59 %). The complete C-8 cell at 40,960 is 50.60 TPS
+(800/800, 1.10 %, SWA pool exhausted at 98 free tokens, 226.9 k Full evictions). Both long
+cells therefore fail on opposite sides of the same 22.6 GB budget; with SWA at 163,840 B per
+cached token against Full's 8,192 B, 40 clients × (live window + tail) already need 13.4 GB
+of SWA before weights and Full. PR #26907's eviction-suffix retention is absent and #27210's
+arbitrary-endpoint lock split is absent (whole-node lock increment before the window check);
+neither was ported because capacity alone closes the short-c32 gap and neither changes the
+memory trade. Production stays at 40,960. Evidence:
+`control/gemma4-12b-qat-gguf-compact/runs/T019.1-L1-CACHE-REUSE.md`.
