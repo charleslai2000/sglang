@@ -276,6 +276,16 @@ def fused_mul_mat_gguf(
     if qweight_type in UNQUANTIZED_TYPES:
         return x @ qweight.T
     if chunked_lm_head_eligible(x, qweight, qweight_type):
+        # T020.2: the fused TileLang kernel decodes the packed blocks on the fly and
+        # multiplies them on tensor cores, so the step touches the packed weights
+        # only instead of materialising the head in bf16 (4.8 GB -> 0.83 GB per
+        # decode step, measured 6.15 ms -> 2.11 ms at b32). It returns None when it
+        # is disabled or fails, and the chunked path below stays as the fallback.
+        from sglang.srt.layers.quantization.gguf_q6k_fused import fused_q6k_mul_mat
+
+        fused = fused_q6k_mul_mat(x, qweight, qweight_type)
+        if fused is not None:
+            return fused
         return chunked_dequant_mul_mat(x, qweight, qweight_type)
     # enable MMVQ in contiguous batching with batch_size=1
     if x.shape[0] <= mmvq_safe and qweight_type in MMVQ_QUANT_TYPES:
