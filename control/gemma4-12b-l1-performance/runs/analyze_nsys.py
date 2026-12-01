@@ -98,6 +98,40 @@ def load_kernels(db: pathlib.Path) -> list[dict]:
     return out
 
 
+def step_period(kernels: list[dict], per_step: int = 40) -> dict:
+    """Measure the decode step period from the trace itself.
+
+    The 40 sliding layers issue exactly one grouped-decode stage-1 launch each, so
+    the first such launch of a step is a clean anchor: the median delta between
+    consecutive anchors is the wall-clock step period, independent of the client
+    and of the kernel sum. The difference between that period and the summed
+    kernel time is the in-step bubble (graph-launch gap, scheduler, sampling).
+    """
+    anchors = sorted(
+        k["start"]
+        for k in kernels
+        if "_fwd_grouped_kernel_stage1" in k["name"]
+        and (k.get("gridY") or 0) == 8
+        and (k.get("gridX") or 0) > 0
+    )
+    # Keep the geometry that behaves like the 40-per-step family: the denser one.
+    if len(anchors) < per_step * 2:
+        return {}
+    deltas = sorted((b - a) / 1e6 for a, b in zip(anchors[:-1], anchors[1:]))
+    # Every launch is an anchor; a step is 40 launches apart. Sample step deltas by
+    # taking the 40th neighbour, then use the median.
+    step_deltas = sorted(
+        (anchors[i + per_step] - anchors[i]) / 1e6
+        for i in range(0, len(anchors) - per_step)
+    )
+    mid = len(step_deltas) // 2
+    return {
+        "anchor_launches": len(anchors),
+        "anchor_median_gap_ms": round(deltas[len(deltas) // 2], 4),
+        "step_period_ms": round(step_deltas[mid], 4),
+    }
+
+
 def classify(kernels: list[dict]) -> tuple[dict, dict]:
     """Assign every kernel to a class using launch geometry, not name guesses."""
 
@@ -188,6 +222,11 @@ def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("cell")
     ap.add_argument("--out", default=None)
+    ap.add_argument(
+        "--window",
+        action="store_true",
+        help="whole traced window (steady-state cells): no decode boundary filter",
+    )
     args = ap.parse_args()
     cell = pathlib.Path(args.cell)
     rep = cell / "t020-window.nsys-rep"
@@ -202,11 +241,21 @@ def main() -> None:
         (k["start"] for k in kernels if "_fwd_grouped_kernel_stage1" in k["name"]),
         default=None,
     )
-    kept = [k for k in kernels if first_decode is None or k["start"] >= first_decode]
+    if args.window:
+        kept = kernels
+    else:
+        kept = [k for k in kernels if first_decode is None or k["start"] >= first_decode]
     prefill_kernels = len(kernels) - len(kept)
     kernels = kept
     buckets, meta = classify(kernels)
     meta["kernels_dropped_before_decode"] = prefill_kernels
+    period = step_period(kernels)
+    if period:
+        kernel_ms = meta["total_ms"] / meta["steps"]
+        meta["trace_step_period_ms"] = period["step_period_ms"]
+        meta["kernel_ms_per_step"] = round(kernel_ms, 4)
+        meta["in_step_bubble_ms"] = round(period["step_period_ms"] - kernel_ms, 4)
+        meta["step_period_audit"] = period
     out = {
         "cell": cell.name,
         "report": str(rep),
@@ -222,6 +271,14 @@ def main() -> None:
         f"total_ms={meta['total_ms']}"
     )
     print(f"  audit: {json.dumps(meta['audit'])}")
+    if "trace_step_period_ms" in meta:
+        print(
+            f"  step: kernel_sum={meta['kernel_ms_per_step']:.3f} ms "
+            f"trace_period={meta['trace_step_period_ms']:.3f} ms "
+            f"bubble={meta['in_step_bubble_ms']:.3f} ms "
+            f"(anchors={meta['step_period_audit']['anchor_launches']}, "
+            f"median gap {meta['step_period_audit']['anchor_median_gap_ms']} ms)"
+        )
     print(f"{'class':<12}{'ms':>10}{'share%':>9}{'per_step_ms':>13}{'launches':>10}")
     for cls, b in sorted(buckets.items(), key=lambda kv: -kv[1]["ms"]):
         print(

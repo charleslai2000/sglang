@@ -28,6 +28,9 @@ OUTLEN=${OUTLEN:-128}
 NPROMPT=${NPROMPT:-320}
 SERV_OUTLEN=${SERV_OUTLEN:-256}
 BUDGET=${BUDGET:-1200}
+# SERV_DATASET=custom  -> the exact-length fixture shared by every request (all-hot)
+# SERV_DATASET=random  -> 320 distinct random prompts of exactly LEN tokens (cold)
+SERV_DATASET=${SERV_DATASET:-custom}
 
 # Pool envelope per cell (measured requirement in the plan, plus headroom).
 case "$KIND:$LEN" in
@@ -38,6 +41,14 @@ case "$KIND:$LEN" in
   batch:30000)             FULL=999424; SWA=45056;  CHUNK=256;  MF=0.94 ;;
   *) echo "no pool table entry for $KIND:$LEN" >&2; exit 2 ;;
 esac
+# T020.1: the chunk size is the variable under test in the prefill pair, so it can
+# be overridden without touching the pool envelope.
+CHUNK=${CHUNK_OVERRIDE:-$CHUNK}
+# T020.1: capacity is a free variable in the L1-only setting, so a cell may trade
+# FULL capacity for SWA capacity (the sliding pool is what limits how many
+# requests can prefill concurrently while the rest decode).
+FULL=${FULL_OVERRIDE:-$FULL}
+SWA=${SWA_OVERRIDE:-$SWA}
 
 rm -rf "$OUT"; mkdir -p "$OUT"
 exec 9>"$LOCK"
@@ -73,6 +84,7 @@ printf '%q ' "${ARGS[@]}" > "$OUT/launch-argv.txt"; echo >> "$OUT/launch-argv.tx
   printf 'kind=%s input_len=%s tag=%s\n' "$KIND" "$LEN" "$TAG"
   printf 'clients=%s outlen=%s n_prompts=%s budget_s=%s share=%s\n' "$CLIENTS" "$OUTLEN" "$NPROMPT" "$BUDGET" "${SHARE:-0}"
   printf 'pinned_full=%s pinned_swa=%s chunk=%s mem_fraction=%s\n' "$FULL" "$SWA" "$CHUNK" "$MF"
+  printf 'serv_dataset=%s serv_outlen=%s\n' "${SERV_DATASET:-n/a}" "$SERV_OUTLEN"
   printf 'hicache=off (no --enable-hierarchical-cache, no storage backend)\n'
   printf 'humming=1 fa2=1 prefix_budget_mb=128 swa_pool_env=%s\n' "$SWA"
   printf 'git_head=%s\n' "$(git -C "$ROOT" rev-parse HEAD)"
@@ -163,11 +175,16 @@ if [[ $KIND == batch ]]; then
     > "$OUT/client.log" 2>&1 &
 else
   FIX=$DATA/fixtures/prompt-$LEN.jsonl
+  if [[ $SERV_DATASET == random ]]; then
+    DS_ARGS=(--dataset-name random --random-input-len "$LEN" --random-output-len "$SERV_OUTLEN" --random-range-ratio 1.0)
+  else
+    DS_ARGS=(--dataset-name custom --dataset-path "$FIX" --sharegpt-output-len "$SERV_OUTLEN")
+  fi
   ( cd "$ROOT" && exec timeout -k 30 "$BUDGET" "$VENV/bin/python" -m sglang.benchmark.serving \
       --backend sglang --base-url "http://127.0.0.1:$PORT" --model "$MODEL" \
-      --dataset-name custom --dataset-path "$FIX" \
+      "${DS_ARGS[@]}" \
       --num-prompts "$NPROMPT" --request-rate inf --max-concurrency "$CLIENTS" \
-      --sharegpt-output-len "$SERV_OUTLEN" --cache-report --seed 42 ) \
+      --cache-report --seed 42 ) \
     > "$OUT/client.log" 2>&1 &
 fi
 BENCH_PID=$!

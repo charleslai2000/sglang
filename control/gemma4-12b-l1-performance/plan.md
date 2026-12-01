@@ -44,3 +44,16 @@ port decision. Measured headroom says the port should target bytes-per-step, not
 ## Active tasks
 
 - `tasks/T020-l1-performance.md` — ACTIVE.
+
+## T020.1 frontier (2026-12-01)
+
+1. ~~Raw-record verification~~ DONE — 9/9 identity checks, and the client-vs-server
+   decode-rate gap at 30K explained (response path, not kernels).
+2. ~~Cold/all-hot c32 pairs on the E4B driver~~ DONE — rotate 819.20 / cached
+   1,001.24 tok/s, identical at chunk 2,048 and 4,096.
+3. ~~Prefill logits audit + 4,096 chunk~~ DONE — pruning already correct (1–3 rows
+   per prefill forward, 0.2 % of the cell); chunk is honoured and neutral.
+4. ~~Capacity trade + utilisation~~ DONE — FULL→SWA neutral; SM duty 95–99 %,
+   memory controller 74–85 %.
+5. Next lever (not authorised here): fused K-quant LM-head GEMM, 4.82 → 0.83 GB
+   per decode step. Sliding-pool over-subscription crash needs an owner decision.

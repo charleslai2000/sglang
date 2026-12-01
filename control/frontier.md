@@ -375,3 +375,30 @@ One defect fixed: `bench_serving --model <file>.gguf` made the client expand the
 host (~1 GB/s to 19.9 GB, OOM-killed before the first request at 64 prompts, `rc=137`); `check_chat_template`
 now short-circuits `.gguf` with 4 unit tests. No production compute-path defect was proven, so no compute
 change was made. V100 `E057`/`E061` handover remains blocked: `gpushare-v100` refuses TCP on 53003 and 22.
+
+## T020.1-12B-L1-CONVERGENCE — 2026-12-01 (from `f01c293703`)
+
+Convergence pass on the L1 baseline, no code change. Report:
+`control/gemma4-12b-l1-performance/runs/T020.1-CONVERGENCE.md`.
+
+Verified every official number against the client's own raw output (9/9 identity checks) and found that the official
+client's 30K decode number (790.57 tok/s) is a lower bound: the trace implies 821.18 and the server's steady-state
+counter 820.17, with an in-step bubble of ~0, so the difference is the response path rather than the GPU. Steady-state
+c32 on the E4B driver (32 clients, 90 s, rotate/cached): **819.20 / 1,001.24 tok/s**, identical to four significant
+digits at chunk 2,048 and 4,096, with 69.5 / 98.2 % device hit rate, 94.8–96.5 % SM duty and 74.4–85.0 % memory
+controller. The official c32 pair moves 515.57 → 522.94 tok/s cold (+1.4 %) and 1,182.91 → 1,173.83 hot (−0.8 %), and a
+FULL→SWA capacity trade (131,072/40,960 → 81,920/65,536) is neutral while max SWA usage falls 1.00 → 0.62, so the
+sliding pool was never the prefill limiter.
+
+Prefill audit: the logits path already prunes to the completing requests — the cold trace shows prefill head kernels at
+3 rows (softcap grid 768) and 1 row, 0.34 s of a 157 s cell — so there is no full-sequence logits work to remove and
+the full-logprob path was left untouched. Prefill is arithmetic-bound: 327,680 prompt tokens in 59.7 s of Humming GEMM
+(~90 % of the card's int8 peak). GPU time on the all-hot c32 cell is humming 40.5 %, LM head 24.2 %, SWA decode 23.0 %
+at 96.8 % duty; on the cold cell humming 55.0 %, prefill attention 13.4 %, SWA decode 12.6 %, LM head 10.4 %.
+
+Corrected T020's bandwidth error: NCU counters give the head's dequant kernel 25.81 MB read + **60.18 MB written** per
+8,192-row chunk in 114.59 µs, so the LM head's true traffic is **4.82 GB/step at 760 GB/s (90 % of the 841 GB/s copy
+roofline)**, not the 131 GB/s / 5–6× headroom claimed earlier (that counted only the packed Q6_K weights). Documented
+a reproducible crash in the over-subscribed envelope (32 × (1,024+1,024) sliding slots against a 40,960 pool): retraction
+then `cudaErrorIllegalAddress` in `process_batch_result_prefill`; not fixed here because the fix is in the T019.2
+admission/retraction core, and the report states the sizing constraint instead.
