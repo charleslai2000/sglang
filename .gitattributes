@@ -1,0 +1,4 @@
+
+# T019.3 embeds a verbatim `git diff`; its context lines for blank lines are a
+# single space, which a trailing-whitespace check cannot distinguish.
+control/gemma4-12b-qat-gguf-compact/runs/T019.3-CACHE-REUSE-AND-WRITE-AMPLIFICATION.md -whitespace

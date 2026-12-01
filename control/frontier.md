@@ -323,8 +323,25 @@ write_back, chunked prefill 2,048), sequential with a per-cell lock and a fresh 
 tier varying; all completed with zero failures. C-8 40×20 (800/800): l1 46.83, l2 50.15 (+7.1 %),
 l3 63.85 TPS (**+36.4 %**), hit 3.5→7.4→42.5 %, extend forward 4,120→3,828→2,585 s. Long context
 (96 clients × 31.3K, 480/480): l1 36.05, l2 38.22 (+6.0 %), l3 33.01 (**−8.4 %**) — L3's forward time
-equals L2's (3,177.5 vs 3,175.8 s) but 14,453 extent writes (122.9 GB) buy only 86,536 prefetched
-tokens at a working set ~1.75× L1+L2, so wall clock rises 508 s and duty falls to 85.3 %. T010's
+equals L2's (3,177.5 vs 3,175.8 s) but 14,453 extent writes (95.76 GB; the 122.9 GB figure is the
+device→host copy volume) buy only 86,536 prefetched tokens at a working set ~1.75× L1+L2, so wall
+clock rises 508 s and duty falls to 85.3 %. T010's
 96×6/36.5K shape does not fit the 12B 32,767 context, so the adapter keeps its 96-client working set
 at 5 rounds. Closing the long-context L3 gap needs a durable-token backup gate or a slower-backup
 policy, both outside the frozen production configuration. Evidence: `control/gemma4-12b-qat-gguf-compact/runs/T019.2-HYBRID-RESIDENCY.md`.
+
+## T019.3-CACHE-REUSE-AND-WRITE-AMPLIFICATION — 2026-12-01 (from `3127dfc3d1`)
+
+Analysis-only review of the T019.2 tier cells — no service started, no benchmark re-run, no capacity or policy
+change. Report: `control/gemma4-12b-qat-gguf-compact/runs/T019.3-CACHE-REUSE-AND-WRITE-AMPLIFICATION.md`, generated
+by `runs/t0193/{reduce.py,build_report.py}` from `report-data.json`. **Misses are dominated by history L3 never
+held**: of the 5,054,202 unserved reusable C-8 tokens, 2,699,514 (53.4 %) belong to requests whose anchor was
+host-backed but not L3-durable, so the storage query returned zero pages (`revoked:miss` 4,092 / 6,252) and the
+request recomputed; only 12 / 7 recomputes had `final_storage_survivability=l3`. The 122.9 GB quoted for long L3 is
+the device→host copy volume (Full 76.32 + SWA 46.60 GB), not extent writes (95.76 GB written, 46.00 GB recycled,
+into a 34.36 GB store) — T019.2 §5's wording is corrected in place. Write amplification is 2.4–3.5× at L3 and
+2.1–3.7× at the host tier, 80.7 % of C-8 extent bytes are SWA window pages, and C-8's store is written 4.4× its
+capacity. SWA tail-window residency is all-or-nothing per session (C-8 L1+L2+L3 326/760, long 29/384 fully
+resident; only 87 session-rounds in all six cells lost the window alone). KV correctness of cold restore is
+unchanged and exact; the residual gap is fp8 chunk-shape numerics. No fix is chosen — report §7 lists the levers
+(durability coverage vs write volume, promotion capacity, SWA page dominance, rewrite suppression).
