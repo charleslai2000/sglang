@@ -345,3 +345,33 @@ capacity. SWA tail-window residency is all-or-nothing per session (C-8 L1+L2+L3 
 resident; only 87 session-rounds in all six cells lost the window alone). KV correctness of cold restore is
 unchanged and exact; the residual gap is fp8 chunk-shape numerics. No fix is chosen — report §7 lists the levers
 (durability coverage vs write volume, promotion capacity, SWA page dominance, rewrite suppression).
+
+## T020-12B-L1-PERFORMANCE — 2026-12-01 (from `70347b7922`, new Goal)
+
+L1-only compute baseline for the 12B QAT Q4_0 GGUF deployment; the T019 three-tier line is paused and no
+cache mechanism is exercised here (`--enable-hierarchical-cache` absent, `Host: 0 %` cached tokens in every
+serving cell). Capacity was treated as a free variable: serving cells pin 131,072 Full tokens instead of
+1,146,880 (8.3 GB released) at no measurable cost, while the b32/30K cell needs 964,096 Full tokens plus a
+7.4 GB SWA pool and therefore forces chunk 256 — 30K's 1,403 tok/s prefill is that geometry, not the
+production one. Report: `control/gemma4-12b-l1-performance/runs/T020-L1-PERFORMANCE.md`.
+
+Official clients only. Decode b32 at 128 output tokens, distinct contexts: **1K 27.20 ms/step (1,186 tok/s),
+8K 30.64 (1,053), 16K 34.30 (940), 30K 40.80 (791)**; with one shared prompt 1K 24.80 (1,301, +9.7 %) and 30K
+35.96 (897, +13.5 %), i.e. 10–14 % of decode is L2 page-sharing locality. Service c32, 320 requests,
+`--request-rate inf`, 100 % device cache hit: **64→256 1,432 tok/s (TPOT 20.93 ms), 1024→256 1,183 tok/s
+(TPOT 25.52 ms)**, concurrency 31.94.
+
+Decomposition is native CUDA-graph kernel time with a geometry audit (40 SWA + 8 Full attention launches per
+step, launch ratio exactly 5.0, 48 split-K reduces): Humming flat **10.4 ms**, LM head flat **6.3 ms**, SWA
+attention flat **7.6 ms** (window-bounded), Full attention **0.60→3.55→6.90→12.44 ms** for 1K→8K→16K→30K,
+norm/reduce/rope/act/store ≤1.9 ms. Shares at 30K: Full attention 31.9 %, Humming 26.8 %, SWA attention
+19.5 %, LM head 16.2 %, rest 5.6 %. Bandwidth: full attention 605–632 GB/s, SWA 708 GB/s, Humming ~600 GB/s —
+attention and GEMM are both near DRAM saturation, while **LM head runs at 131 GB/s (16 % of peak)**, the only
+bucket with real headroom. Consequence for the TileLang port decision: the remaining prize is bytes per step
+(KV volume or page sharing), not tensor-core math — consistent with T018.1's null result for the non-TC SWA
+decode path.
+
+One defect fixed: `bench_serving --model <file>.gguf` made the client expand the whole GGUF checkpoint on the
+host (~1 GB/s to 19.9 GB, OOM-killed before the first request at 64 prompts, `rc=137`); `check_chat_template`
+now short-circuits `.gguf` with 4 unit tests. No production compute-path defect was proven, so no compute
+change was made. V100 `E057`/`E061` handover remains blocked: `gpushare-v100` refuses TCP on 53003 and 22.

@@ -1,0 +1,46 @@
+# Plan — Gemma4 12B L1-only compute performance
+
+## Established
+
+- Baseline for this goal: `70347b7922` (T019.3 closeout). T019 is paused; nothing in its frozen
+  configuration is changed here.
+- 12B text geometry (`/data/sglang-hicache/gemma4-12b/model/config.json`): 48 layers = **40 SWA**
+  (`swa_head_dim` 256, `swa_num_key_value_heads` 8, `sliding_window` 1024) + **8 Full**
+  (`head_dim` 512, `num_key_value_heads` 1); `attention_k_eq_v` true, so both families store **K
+  only** — 8 Full layers × 512 × 2 B = **8,192 B/token**, 40 SWA layers × 256 × 8 × 2 B =
+  **163,840 B/token** (20×). Vocab 262,144, tied Q6_K head.
+- Consequence for b32: the Full pool must hold 32 × context, and the SWA pool must hold
+  32 × (window + in-flight chunk) because out-of-window slots are freed on insert
+  (`SGLANG_OPT_UNIFIED_CACHE_FREE_OUT_OF_WINDOW_SLOTS`, default on since T019.2 item 1). 32 × 30K
+  Full = 960K tokens = 7.86 GB and 32 × 1,280 SWA = 40,960 tokens = 6.71 GB, so the pinned
+  1,146,880-token Full pool cannot coexist with the 30K cell: capacity is reduced per cell, which
+  this goal authorises.
+- `bench_one_batch` (`sglang.benchmark.one_batch`) builds **one** Extend over the whole prompt: at
+  b32 that is 256K–960K tokens of activations (gate_up output alone is 15.7 GB at 8K), so it can
+  only serve the 1K cell. `bench_one_batch_server` (official, same package) drives a real server
+  with `--batch-size 32 --parallel-batch`, so chunked prefill applies and the decode steps are the
+  real captured graph. Both are used, and the substitution is documented rather than hidden.
+
+## Frontier
+
+1. ~~Prove the per-cell pool envelope and run the four b32 decode cells + two c32 serving cells~~
+   DONE — all six cells clean (plus two shared-prompt sensitivity cells and two reproductions).
+2. ~~Decompose the measured decode Forward by kernel class from the nsys trace of the real graph~~
+   DONE — geometry-audited classes in `runs/T020-L1-PERFORMANCE.md` §3.
+3. ~~Only then decide whether a measured defect justifies a code change~~ DONE — one proven defect
+   (`bench_serving` GGUF host expansion) fixed with tests; no production compute-path defect was
+   proven, so no compute change was made.
+
+Next goal-level step once the host returns: fetch the V100 `E057`/`E061` sources for the TileLang
+port decision. Measured headroom says the port should target bytes-per-step, not tensor cores.
+
+## Blocking
+
+- V100 `E057`/`E061` kernel sources: `gpushare-v100` refuses SSH (`Connection refused`), the local
+  trees hold no `E057`/`E061` artefacts (only `E021`, `S004` under `sglang-V100/.pi/experiments`),
+  and the memory store has no reference. This is an external-resource blocker for that one
+  deliverable; everything else proceeds.
+
+## Active tasks
+
+- `tasks/T020-l1-performance.md` — ACTIVE.
