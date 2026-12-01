@@ -67,3 +67,16 @@ port decision. Measured headroom says the port should target bytes-per-step, not
    steady cached +18.2 %, TTFT/hit unchanged; head GPU time 6.34 → 2.33 ms/step.
 3. Next (not authorised here): vectorised block loads / BK=128 for the remaining
    dequant-bound headroom; that is the only large bucket still below the roofline.
+
+## T020.3 frontier (2026-12-01)
+
+1. ~~Humming TuningConfig sweep on the b32 decode shapes (stream-K, CTAs/SM, stages)~~
+   DONE — disable-stream-K rejected (slower on all six shapes, tile count <= SM count
+   at M=32), `num_ctas_per_sm=2` kept for the `16 < M <= 32` bucket only,
+   `evict_weights_first` absent from humming 0.1.12.
+2. ~~Service A/B~~ DONE — b32 +1.95 %, c32 +1.92 %, steady p50 -1.3 %; Humming per step
+   14.030 -> 13.356 ms, all other classes unchanged.
+3. **L1 performance is frozen here** (per the architect's instruction): b32 1K decode
+   23.01 ms/step / 1,401.7 tok/s, c32 1024->256 1,384.05 tok/s. Remaining wins need a
+   new kernel (M=32-specialised tile, fused projections) or fewer KV bytes per step —
+   not configuration, and not authorised under the L1 line.

@@ -426,3 +426,28 @@ falling from 19.3 % (6.34 ms/step) to 7.7 % + 0.3 % softcap (2.33 ms/step) and N
 falling 84.1 → 75.9 % at higher throughput, which independently confirms the 4.82 GB → 0.83 GB traffic cut. The old
 chunked path is retained and `SGLANG_GGUF_FUSED_Q6K_HEAD=0` restores it exactly (verified by the off-arm of every
 pair); 4 unit tests cover decode equality, fallback, eligibility and the padded short-batch path.
+
+## T020.3-HUMMING-DECODE — 2026-12-01 (from `bfaf19ee72`)
+
+One bounded pass over Humming's own `TuningConfig` for the six GEMM shapes of the b32 decode step; no new kernel,
+no parameter search. Report: `control/gemma4-12b-l1-performance/runs/T020.3-HUMMING-DECODE.md`.
+
+Outcome: **`num_ctas_per_sm=2` for the heuristic bucket `16 < M <= 32` only**, everything else (tile shape, warp
+shape, stream-K, stages) as the heuristic chose, and every other bucket byte-identical so prefill and the
+compiled-kernel count are untouched. On the real shapes at M=32: gate_up 105.8 → 102.6 µs, down_proj 65.7 → 61.8,
+qkv 33.1 → 31.0, o_proj neutral. Service A/B with only `SGLANG_HUMMING_DECODE_TUNING` differing: **b32 1K decode
+1,374.8 → 1,401.7 tok/s (+1.95 %)**, **c32 1024→256 1,357.92 → 1,384.05 (+1.92 %)**, steady cached p50 6.600 →
+6.516 s, rotate 8.47 → 8.36 s; traced Humming per step **14.030 → 13.356 ms** with every other class unchanged.
+Numerics ≤2 bf16 ULP (output rounding of a different CTA split); weights, weight format, KV capacity and kernel
+count unchanged; the override is guarded by Humming's own `max_smem_size` ceiling and defaults on
+(`SGLANG_HUMMING_DECODE_TUNING=""` restores the heuristic).
+
+Two mechanisms were closed with evidence, not silently dropped: **disabling stream-K is slower on all six shapes
+(5–16 %)** — at M=32 the output tile count is 15–120, at or below the 82 SMs, so split-K is precisely what creates
+the parallelism — and **`evict_weights_first` does not exist in humming 0.1.12** (no field in `TuningConfig`, no
+L2 cache-hint plumbing in `csrc/launcher/*`), so upstream #130's third mechanism could not be evaluated at all.
+
+**1,500 TPS was not reached and is not reachable by configuration**: applying each shape's own best config is worth
+≈0.55 ms/step against the 2.2 ms the target needs. The L1 performance line is frozen at b32 1K decode 23.01 ms/step
+(1,401.7 tok/s) — Humming 13.36 ms, SWA decode attention 7.72 ms, fused Q6_K head 2.27 ms — because the remaining
+wins are a different kernel (M=32-specialised tile, fused projections) or fewer KV bytes per step, not tuning.

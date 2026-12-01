@@ -1,6 +1,6 @@
 # T020.3 — Humming SM86 decode tuning
 
-Status: IN PROGRESS · Base `bfaf19ee72` · Report `runs/T020.3-HUMMING-DECODE.md`
+Status: COMPLETE · Base `bfaf19ee72` · Report `runs/T020.3-HUMMING-DECODE.md`
 
 ## Objective
 
@@ -52,3 +52,25 @@ Measurement note: a plain launch loop measures Humming's Python dispatch
 (~100 µs/call), which is larger than most of these kernels, so all numbers below
 are CUDA-graph replays of 16 back-to-back calls — the same execution mode the
 decode path uses.
+
+## Result
+
+* **Mechanism 1 (disable stream-K at large output tiles) rejected**: slower on all six
+  shapes by 5-16 %. At M=32 the output tile count is 15-120, at or below the 82 SMs, so
+  the split-K *is* the parallelism.
+* **Mechanism 2 kept, one field only**: `num_ctas_per_sm=2` in the heuristic's bucket
+  for `16 < M <= 32`, everything else as the heuristic chose. gate_up 105.8 -> 102.6 us
+  (+3.6 %), down_proj 65.7 -> 61.8 (+6.3 %), qkv 33.1 -> 31.0 (+6.7 %), o_proj neutral.
+  Extra pipeline stages are noise once CTAs/SM is 2.
+* **Mechanism 3 unavailable**: humming 0.1.12 has no `evict_weights_first` and no L2
+  cache-hint plumbing in the launcher. Reported, not tested.
+* Service A/B: b32 1K 1,374.8 -> 1,401.7 tok/s (+1.95 %), c32 1024->256 1,357.92 ->
+  1,384.05 (+1.92 %), steady cached p50 6.600 -> 6.516 s, rotate 8.47 -> 8.36 s. Traced
+  Humming per step 14.030 -> 13.356 ms; every other class unchanged.
+* Numerics: <=2 bf16 ULP (output rounding of a different CTA split), weights, weight
+  format, KV capacity and the number of compiled kernels unchanged. Guarded by
+  Humming's own `max_smem_size` ceiling; env default `cta2`, `""` disables.
+* **1,500 TPS not reached** and not reachable by configuration: the whole measured
+  config space is worth ~0.55 ms/step against the 2.2 ms the target needs. The L1 line
+  is frozen at b32 1K 23.01 ms/step (1,401.7 tok/s), Humming 13.36 ms, SWA decode
+  7.72 ms, fused head 2.27 ms.
