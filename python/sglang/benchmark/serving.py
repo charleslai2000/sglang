@@ -1898,6 +1898,15 @@ async def benchmark(
 
 
 def check_chat_template(model_path):
+    # ``model_path`` doubles as the model label for the sglang backend, so a GGUF
+    # deployment naturally passes the .gguf file here. A GGUF file is a
+    # checkpoint, not a tokenizer: ``AutoTokenizer.from_pretrained`` on one makes
+    # transformers read and expand the whole file on the host. Measured on the
+    # 12B Q4_0 checkpoint: host RSS grows at ~2.3 GB/s to 19 GB and the benchmark
+    # client is OOM-killed before the first request (T020). A GGUF file also
+    # carries no chat template of its own, so the answer is False either way.
+    if isinstance(model_path, str) and model_path.lower().endswith(".gguf"):
+        return False
     try:
         tokenizer = AutoTokenizer.from_pretrained(model_path, trust_remote_code=True)
         return "chat_template" in tokenizer.init_kwargs
