@@ -929,6 +929,13 @@ class Envs:
     SGLANG_HUMMING_ONLINE_QUANT_CONFIG = EnvJSON(None)
     SGLANG_HUMMING_INPUT_QUANT_CONFIG = EnvJSON(None)
     SGLANG_HUMMING_USE_F16_ACCUM = EnvBool(False)
+    # T020.3: for the GGUF->Humming GEMMs, override the b32 decode bucket of
+    # Humming's own tuning heuristic. "cta2" keeps everything the heuristic
+    # chose for that bucket (tile, warp, stream-K, stages) but sets
+    # num_ctas_per_sm=2, which measures 1.3-2.0 % better on this model's decode
+    # shapes (see runs/T020.3-HUMMING-DECODE.md). Set to "" to restore the
+    # untouched heuristic.
+    SGLANG_HUMMING_DECODE_TUNING = EnvStr("cta2")
     SGLANG_HUMMING_MOE_GEMM_TYPE = EnvStr("")
     SGLANG_CTWNA16_HUMMING = EnvBool(False)
     # Convert GGUF Q4_0 linear layers to Humming's W4A16 GEMM after loading.

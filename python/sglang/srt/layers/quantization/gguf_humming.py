@@ -33,6 +33,8 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 Q4_0_GROUP = 32
+# Decode batch this model is served at (b32); the tuning override targets that bucket.
+DECODE_M = 32
 Q4_0_BLOCK_BYTES = 18
 Q4_0_TYPE = 2  # gguf.GGMLQuantizationType.Q4_0
 
@@ -390,6 +392,7 @@ def maybe_convert_layer(layer: nn.Module, params_dtype: torch.dtype) -> bool:
     layer.humming_compute_config = '{"use_f16_accum": %s, "gemm_type": "dense"}' % (
         "true" if envs.SGLANG_HUMMING_USE_F16_ACCUM.get() else "false"
     )
+    layer.humming_tuning_config = _decode_tuning_config(layer)
     if getattr(layer, "locks", None) is None:
         layer.register_buffer(
             "locks", torch.zeros(1024, dtype=torch.int32, device=packed.device)
@@ -470,6 +473,59 @@ def _skip(layer: nn.Module, reason: str) -> None:
     logger.info("GGUF->Humming skipped (%s): keeps the native GGUF GEMM", reason)
 
 
+def _decode_tuning_config(layer: nn.Module) -> str | None:
+    """Optional b32 decode override for Humming's own tuning heuristic (T020.3).
+
+    Humming derives tile shape, stream-K and CTAs/SM per (shape, M) from its
+    heuristics. At the decode M of this model every layer lands on 1 CTA/SM,
+    which under-fills the SMs on a 120-tile GEMM, so the bucket that contains
+    M=32 is rebuilt with num_ctas_per_sm=2 and every other bucket is left
+    exactly as the heuristic chose. Returned as a JSON string so the kernel
+    cache key stays a cheap hash rather than a re-serialisation per call.
+    """
+    from sglang.srt.environ import envs
+
+    if envs.SGLANG_HUMMING_DECODE_TUNING.get() != "cta2":
+        return None
+    from humming.tune import get_heuristics_config
+
+    from sglang.srt.layers.quantization import humming as humming_method
+
+    humming_method._lazy_import_humming()
+    meta = humming_method.HummingMethod._get_meta(layer)
+    configs = get_heuristics_config(
+        layer_config=meta,
+        use_f16_accum=envs.SGLANG_HUMMING_USE_F16_ACCUM.get(),
+        gemm_type="dense",
+    )
+    patched = []
+    for lo, hi, config in configs:
+        # The launcher selects a bucket with `lo < shape_m <= hi`, so use the
+        # same half-open rule here and patch exactly one bucket.
+        if lo < DECODE_M <= hi and _fits_two_ctas(meta, config):
+            config = {**config, "num_ctas_per_sm": 2}
+        patched.append([lo, hi, config])
+    return json.dumps(patched)
+
+
+def _fits_two_ctas(meta, config) -> bool:
+    """Apply Humming's own shared-memory ceiling before doubling the CTAs."""
+    try:
+        from humming.config import GemmType
+        from humming.tune import get_heuristics_class
+        from humming.utils.smem import estimate_smem_size_layer
+
+        smem = estimate_smem_size_layer(
+            meta,
+            tuple(config["block_shape"]),
+            GemmType.DENSE,
+            config["num_stages"],
+        )
+        return 2 * smem <= get_heuristics_class().max_smem_size
+    except Exception:  # noqa: BLE001 - leave the heuristic untouched
+        return False
+
+
 def apply_humming(
     layer: nn.Module, x: torch.Tensor, bias: torch.Tensor | None
 ) -> torch.Tensor:
@@ -480,6 +536,7 @@ def apply_humming(
         layer=layer,
         inputs=x.reshape(-1, x.size(-1)),
         compute_config=layer.humming_compute_config,
+        tuning_config=getattr(layer, "humming_tuning_config", None),
     )
     out = output.view(*x.shape[:-1], output.size(-1))
     if bias is not None:

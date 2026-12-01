@@ -60,6 +60,7 @@ export SGLANG_GEMMA4_SWA_POOL_TOKENS="$SWA"
   printf 'pinned_full=%s pinned_swa=%s chunk=%s mem_fraction=%s\n' "$FULL" "$SWA" "$CHUNK" "$MF"
   printf 'driver=%s\n' "${STEADY#$ROOT/}"
   printf 'fused_q6k_head=%s\n' "${SGLANG_GGUF_FUSED_Q6K_HEAD:-<code-default:on>}"
+  printf 'humming_decode_tuning=%s\n' "${SGLANG_HUMMING_DECODE_TUNING-<code-default:cta2>}"
   printf 'hicache=off (no --enable-hierarchical-cache, no storage backend)\n'
   printf 'git_head=%s\n' "$(git -C "$ROOT" rev-parse HEAD)"
   printf 'started=%s\n' "$(date -u +%FT%TZ)"
