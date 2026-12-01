@@ -57,3 +57,13 @@ port decision. Measured headroom says the port should target bytes-per-step, not
    memory controller 74–85 %.
 5. Next lever (not authorised here): fused K-quant LM-head GEMM, 4.82 → 0.83 GB
    per decode step. Sliding-pool over-subscription crash needs an owner decision.
+
+## T020.2 frontier (2026-12-01)
+
+1. ~~Fused Q6_K dequant-GEMM at M=32/N=262144/K=3840~~ DONE — 2.11 ms vs 6.15 ms
+   (2.9×), accuracy at least as good as the path it replaces, graph replay
+   bit-identical, old path retained as fallback.
+2. ~~CUDA-graph integration + standard c32 A/B~~ DONE — b32 +16.1 %, c32 +15.6 %,
+   steady cached +18.2 %, TTFT/hit unchanged; head GPU time 6.34 → 2.33 ms/step.
+3. Next (not authorised here): vectorised block loads / BK=128 for the remaining
+   dequant-bound headroom; that is the only large bucket still below the roofline.

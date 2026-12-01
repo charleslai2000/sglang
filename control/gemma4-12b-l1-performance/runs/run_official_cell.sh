@@ -85,6 +85,7 @@ printf '%q ' "${ARGS[@]}" > "$OUT/launch-argv.txt"; echo >> "$OUT/launch-argv.tx
   printf 'clients=%s outlen=%s n_prompts=%s budget_s=%s share=%s\n' "$CLIENTS" "$OUTLEN" "$NPROMPT" "$BUDGET" "${SHARE:-0}"
   printf 'pinned_full=%s pinned_swa=%s chunk=%s mem_fraction=%s\n' "$FULL" "$SWA" "$CHUNK" "$MF"
   printf 'serv_dataset=%s serv_outlen=%s\n' "${SERV_DATASET:-n/a}" "$SERV_OUTLEN"
+  printf 'fused_q6k_head=%s\n' "${SGLANG_GGUF_FUSED_Q6K_HEAD:-<code-default:on>}"
   printf 'hicache=off (no --enable-hierarchical-cache, no storage backend)\n'
   printf 'humming=1 fa2=1 prefix_budget_mb=128 swa_pool_env=%s\n' "$SWA"
   printf 'git_head=%s\n' "$(git -C "$ROOT" rev-parse HEAD)"

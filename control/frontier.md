@@ -402,3 +402,27 @@ roofline)**, not the 131 GB/s / 5–6× headroom claimed earlier (that counted o
 a reproducible crash in the over-subscribed envelope (32 × (1,024+1,024) sliding slots against a 40,960 pool): retraction
 then `cudaErrorIllegalAddress` in `process_batch_result_prefill`; not fixed here because the fix is in the T019.2
 admission/retraction core, and the report states the sizing constraint instead.
+
+## T020.2-FUSED-Q6K-HEAD — 2026-12-01 (from `2cd93e56b9`)
+
+The tied Q6_K head is now a single fused dequant-GEMM (TileLang, SM86), replacing "dequantise 8,192-row
+chunks into bf16 scratch, then cuBLAS". One CTA owns 64 consecutive vocabulary rows, reads the raw 210-byte
+`block_q6_K`, unpacks it in shared memory, evaluates `d * scales * (q6-32)` in fp32, rounds to bf16 exactly where
+the old path rounded, and accumulates on tensor cores in fp32 — no expanded weights in global memory, no
+requantisation, no int8 activations, no second resident copy. Report:
+`control/gemma4-12b-l1-performance/runs/T020.2-FUSED-Q6K-HEAD.md`.
+
+Kernel at the fixed shape M=32/N=262144/K=3840: **2.11 ms vs 6.15 ms** (2.9×, −66 %), 390 GB/s of packed weight
+read, i.e. dequant/MMA bound rather than DRAM bound (0.83 GB read = 0.98 ms at the 841 GB/s copy roofline). The
+specified tile 32×64×256/4 warps/1 stage was also the fastest of five swept configurations. Accuracy on the real
+head and real activations: 2.5e-3 relative vs an fp32 oracle against the deployed path's 3.3e-3, so the new path is
+the more accurate one; vs the deployed path 1.5e-3 at logits peak 2.28. CUDA-graph capture/replay is bit-identical.
+
+Service A/B with only `SGLANG_GGUF_FUSED_Q6K_HEAD` differing (same code, pools, chunk and load): b32 1K decode
+**1,180.1 → 1,369.7 tok/s (+16.1 %)**, 27.33 → 23.55 ms/step; c32 1024→256 all-hot **1,173.46 → 1,356.25 tok/s
+(+15.6 %)**, TPOT 25.69 → 21.81 ms; steady cached **1,001.24 → 1,183.29 tok/s (+18.2 %)**; steady rotate 819.20 →
+910.22 (+11.1 %). TTFT and cache hit rates are unchanged, so the gain is pure decode head work. nsys shows the head
+falling from 19.3 % (6.34 ms/step) to 7.7 % + 0.3 % softcap (2.33 ms/step) and NVML memory-controller utilisation
+falling 84.1 → 75.9 % at higher throughput, which independently confirms the 4.82 GB → 0.83 GB traffic cut. The old
+chunked path is retained and `SGLANG_GGUF_FUSED_Q6K_HEAD=0` restores it exactly (verified by the off-arm of every
+pair); 4 unit tests cover decode equality, fallback, eligibility and the padded short-batch path.

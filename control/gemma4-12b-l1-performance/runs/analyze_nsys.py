@@ -185,6 +185,10 @@ def classify(kernels: list[dict]) -> tuple[dict, dict]:
             cls = "lm_head"
         elif "softcap_inplace_logits" in low:
             cls = "lm_head"
+        elif "main_kernel" in low:
+            # T020.2 fused Q6_K head: one TileLang launch per forward, one CTA per
+            # 64 vocabulary rows (grid = N/64 = 4096 on the real head).
+            cls = "lm_head_fused"
         elif "ampere_bf16_s16816gemm" in low:
             # No layer GEMM uses cuBLAS in this deployment (all are Humming); the
             # only per-step cuBLAS GEMM is the tied head's chunked projection.
