@@ -330,6 +330,11 @@ def reduce_events(path: pathlib.Path) -> dict:
                 causes[
                     (fields.get("cause"), fields.get("final_storage_survivability"))
                 ] += 1
+                rid = fields.get("rid")
+                if rid:
+                    entry = per_rid.setdefault(rid, {})
+                    entry["survivability"] = fields.get("final_storage_survivability")
+                    entry["recompute_cause"] = fields.get("cause")
     return {
         "counters": dict(counters),
         "extent_bytes": {f"{k[0]}|{k[1]}": v for k, v in extent_bytes.items()},

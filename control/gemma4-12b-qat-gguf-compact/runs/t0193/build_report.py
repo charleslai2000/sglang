@@ -339,6 +339,12 @@ def main() -> None:
     host_c8 = cell("c8-c40-t0192-c8x40-l3")["events"]["recompute_causes"].get("miss|host", 0)
     host_long = cell("long-c96-t0192-long-l3")["events"]["recompute_causes"].get("miss|host", 0)
     l3_c8 = cell("c8-c40-t0192-c8x40-l3")["events"]["recompute_causes"].get("miss|l3", 0)
+    l3_rids = {
+        name: sum(1 for entry in (cell(name)["events"].get("per_rid") or {}).values()
+                  if entry.get("survivability") == "l3")
+        for name in ("c8-c40-t0192-c8x40-l3", "long-c96-t0192-long-l3")
+    }
+    l3_rids = {"c8": l3_rids["c8-c40-t0192-c8x40-l3"], "long": l3_rids["long-c96-t0192-long-l3"]}
     l3_long = cell("long-c96-t0192-long-l3")["events"]["recompute_causes"].get("miss|l3", 0)
     add(
         "1. `prefetch_gate_ok` admits a **write-back anchor that is host-backed but not L3-durable** "
@@ -356,8 +362,9 @@ def main() -> None:
     add(
         f"4. `restore_recompute cause=miss final_storage_survivability=host` ({fmt(host_c8)} / "
         f"{fmt(host_long)}) says the only surviving copy was in **host**, i.e. the L3 persist never covered "
-        f"it. Only {fmt(l3_c8)} / {fmt(l3_long)} recomputes had `final_storage_survivability=l3` — the cases "
-        f"where L3 genuinely held the data and then lost it.\n"
+        f"it. Only {fmt(l3_c8)} / {fmt(l3_long)} recompute events ({fmt(l3_rids['c8'])} / "
+        f"{fmt(l3_rids['long'])} distinct requests) had `final_storage_survivability=l3` — the cases where L3 "
+        f"genuinely held the data and then lost it.\n"
     )
     add(
         "Two independent quota counters bound how much the restore path *could* serve even when storage "
@@ -367,6 +374,60 @@ def main() -> None:
         f"{fmt(cell('long-c96-t0192-long-l3')['events']['states']['READY|none'])}, i.e. the device pool, not "
         "storage availability, gates most promotions.\n"
     )
+
+    add("### 1.4 The four requested buckets, with their measured magnitude\n")
+    add("Two of the four are properties of a *token* (which component of the miss it is) and two are "
+        "properties of a *request or attempt* (why the restore did not supply it), so both dimensions are "
+        "reported rather than forced into one column.\n")
+    add("| requested bucket | how it is measured | C-8 L1+L2+L3 | long L1+L2+L3 |")
+    add("|---|---|---:|---:|")
+    for name in ("c8-c40-t0192-c8x40-l3", "long-c96-t0192-long-l3"):
+        pass
+    c8 = cell("c8-c40-t0192-c8x40-l3")
+    lg = cell("long-c96-t0192-long-l3")
+
+    def surv_tokens(c, kind):
+        rows = [r for r in c["sessions"] if r.get("survivability") == kind]
+        return len(rows), sum(r["gap"] for r in rows)
+
+    def restore_failure(c):
+        attempts = ungranted = 0
+        for key, value in c["events"]["dispositions"].items():
+            _, _, reason = key.partition("|")
+            if reason in ("aux_alloc_failed", "denied_rate_limit", "revoked:insufficient",
+                          "hybrid_discard", "shortfall"):
+                attempts += value["n"]
+                ungranted += value["requested"] - value["granted"]
+        return attempts, ungranted
+
+    c8_l3_rows, c8_l3_tok = surv_tokens(c8, "l3")
+    lg_l3_rows, lg_l3_tok = surv_tokens(lg, "l3")
+    c8_host_rows, c8_host_tok = surv_tokens(c8, "host")
+    lg_host_rows, lg_host_tok = surv_tokens(lg, "host")
+    c8_fail = restore_failure(c8)
+    lg_fail = restore_failure(lg)
+
+    add(f"| **Full 缺失** — full-attention history beyond the window | component split `miss_full` "
+        f"(§1.1) | {fmt(c8['hits']['totals']['miss_full'])} tokens | {fmt(lg['hits']['totals']['miss_full'])} tokens |")
+    add(f"| **SWA 缺失** — the trailing 1,024-token window | component split `miss_window` (§1.1) | "
+        f"{fmt(c8['hits']['totals']['miss_window'])} tokens | {fmt(lg['hits']['totals']['miss_window'])} tokens |")
+    add(f"| **L3 已驱逐** — L3 held it, then lost it | requests with "
+        f"`final_storage_survivability=l3` | {fmt(c8_l3_tok)} tokens over {c8_l3_rows} session-rounds | "
+        f"{fmt(lg_l3_tok)} tokens over {lg_l3_rows} session-rounds |")
+    add(f"| **恢复失败** — restore ran but granted nothing/less | dispositions `aux_alloc_failed`, "
+        f"`denied_rate_limit`, `revoked:insufficient`, `hybrid_discard`, `shortfall` | "
+        f"{fmt(c8_fail[1])} ungranted tokens over {fmt(c8_fail[0])} attempts | "
+        f"{fmt(lg_fail[1])} ungranted tokens over {fmt(lg_fail[0])} attempts |")
+    add(f"| *residual: L3 never held it* (the dominant bucket, not one of the four) | requests with "
+        f"`final_storage_survivability=host` | {fmt(c8_host_tok)} tokens over {c8_host_rows} session-rounds | "
+        f"{fmt(lg_host_tok)} tokens over {lg_host_rows} session-rounds |")
+    add("")
+    add("The survivability rows cover only requests that reached a recompute decision, so they do not sum to "
+        "the miss total; the component split does (C-8 `miss_full` + `miss_window` = the §1.1 reuse miss "
+        "exactly). Both are reported because they answer different questions: how many tokens, and why.\n")
+    add("`revoked:miss` sits outside the 恢复失败 row on purpose: it is not a failed restore, it is a restore "
+        "the storage tier could not answer (zero pages), classified in §1.3 step 2. Counting it as a restore "
+        "failure would misattribute 4,092 / 6,252 attempts to plumbing rather than to durability coverage.\n")
 
     # ------------------------------------------------------------- section 2
     add("## 2. Decomposition of the write volume\n")
