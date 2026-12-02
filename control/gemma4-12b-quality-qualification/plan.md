@@ -2,8 +2,9 @@
 
 ## Outcome
 
-T021 final evidence is collected on frozen tree `9cc7b886cb`. Report:
+**DONE.** T021 final evidence is collected on frozen tree `9cc7b886cb`. Report:
 `control/gemma4-12b-quality-qualification/runs/T021-MODEL-QUALITY.md`.
+Committed and pushed as `1c7a0aedfa` to `origin/3090-24g-hicache`.
 
 ## Established results
 
@@ -40,7 +41,7 @@ decoding (`temperature=0`) with per-task max token budgets.
 3. Short benchmarks on the two SGLang arms, then arm A.
 4. RULER data generation (one shared item set per task × length), then all three arms.
 5. c32 correctness regression on the frozen arm.
-6. Paired analysis with bootstrap CIs; finalize task and frontier state; commit and push report and reproducible harness.
+6. Paired analysis with bootstrap CIs, finalize task/frontier state, commit and push — complete.
 
 ## Rules
 

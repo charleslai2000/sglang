@@ -1,12 +1,3 @@
-## T021-GEMMA4-12B-MODEL-QUALITY — ACTIVE
-
-- T021 model-quality qualification — ACTIVE
-  - frontier: finalize report and reproducible harness, validate evidence and analysis, then commit and push; do not claim broad equivalence or assign MMLU-Pro root cause without evidence
-  - task: `control/gemma4-12b-quality-qualification/tasks/T021-model-quality-qualification.md`
-  - unblock/reopen: none; all measurements complete, documentation and publication remain
-
----
-
 # Frontier
 
 ## gemma4-humming-w4a16

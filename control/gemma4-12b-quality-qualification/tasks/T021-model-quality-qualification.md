@@ -1,6 +1,6 @@
 # T021 — model quality qualification
 
-Status: ACTIVE · Frozen tree `9cc7b886cb` (tag `gemma4-12b-3090-l1-v1.0`)
+Status: DONE · Frozen tree `9cc7b886cb` (tag `gemma4-12b-3090-l1-v1.0`)
 
 ## Requirements
 
@@ -39,4 +39,4 @@ Final evidence and report are assembled. The report finds no blanket equivalence
 
 ## Remaining
 
-Finalize documentation audit, test the changed analysis and probe scripts, then commit and push the report plus reproducible qualification harness. Verify remote push and update status to DONE.
+None. Report and reproducible harness were committed as `1c7a0aedfa` and pushed to `origin/3090-24g-hicache`.
