@@ -1,0 +1,5 @@
+Start planned: 2026-12-02T06:55Z
+Workload: 16 selected T021 MMLU-Pro sequences, llama.cpp token-ID input, c1, FP16 K/V, CUDA backend; greedy decode up to 32 tokens, top-20 logits probability records per step. This is a diagnostic capture, not a benchmark.
+Target/identity: official model `/data/sglang-hicache/gemma4-12b/model/gemma-4-12b-it-qat-q4_0.gguf`; llama.cpp build `/home/ubuntu/workspaces/3rdparty/llama.cpp-t021/build/bin/llama-server`; fixed IDs `/data/sglang-hicache/gemma4-12b/runs/t0211/fixed-inputs.json`; repository HEAD 8c9b451edb and frozen serving source tag 9cc7b886cb.
+Exclusive GPU lock `/tmp/f1-r16b-gpu-exclusive.lock`; wrapper `runs/run_reference.sh` acquires with nonblocking flock and owns/cleans only its llama-server child. Port 32121 checked free; GPU at 1 MiB / 0%; no llama-server/SGLang workload active.
+Start command: `timeout --signal=TERM --kill-after=30s 900s bash control/gemma4-12b-numerical-debug/runs/run_reference.sh` via background task. Durable logs/results: `/data/sglang-hicache/gemma4-12b/runs/t0211/reference/`; expected condition: exit.txt and logits.json for all 16, server stopped, lock released.

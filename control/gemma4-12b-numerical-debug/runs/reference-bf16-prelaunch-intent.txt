@@ -1,0 +1,5 @@
+Start planned: 2026-12-02T06:58Z
+Workload: same 16 fixed token-ID prompts as prior smoke, llama.cpp reference engine, c1/eager/no prefix reuse; both K/V cache explicitly BF16 to match SGLang `--dtype bfloat16 --kv-cache-dtype bfloat16`; greedy teacher-forced 32-token continuation with top-20 per-step probabilities. The earlier FP16-KV smoke artifact is diagnostic-only and will not be compared to SGLang.
+Identity: checkpoint GGUF SHA recorded in per-run manifest; llama.cpp t021 build; frozen SGLang source at tag 9cc7b886cb. Inputs `/data/sglang-hicache/gemma4-12b/runs/t0211/fixed-inputs.json`.
+Lock: `/tmp/f1-r16b-gpu-exclusive.lock`, wrapper uses nonblocking flock and cleans its own server. GPU 1 MiB / 0%; port 32121 checked unused; no model process active.
+Bound: 900 s wrapper timeout, durable output `/data/sglang-hicache/gemma4-12b/runs/t0211/reference-bf16/`; expected all 16 token-ID prompt counts and 32 greedy probabilities each, then service cleanup and lock release.

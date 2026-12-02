@@ -1,0 +1,15 @@
+{
+  "source": "fixed-inputs.json and matched BF16 reference greedy tokens; exact token inputs are taken from each prompt followed by reference tokens[0:n]",
+  "continuations": {
+    "shared_full_length": 16,
+    "tokens_per_case": 32,
+    "note": "Use the first 4 common teacher-forced positions initially (all 16 sequences are oracle/reference matched there); exercise longer shared-prefix lengths after per-case intersection check."
+  },
+  "matrix": [
+    {"arm":"optimized_c","max_running_requests":1,"cuda_graph_backend_decode":"disabled","humming":1,"fused_q6k_head":1,"chunked_lmhead":1,"fa2":1},
+    {"arm":"optimized_c","max_running_requests":32,"cuda_graph_backend_decode":"disabled","humming":1,"fused_q6k_head":1,"chunked_lmhead":1,"fa2":1},
+    {"arm":"optimized_c","max_running_requests":1,"cuda_graph_backend_decode":"full","humming":1,"fused_q6k_head":1,"chunked_lmhead":1,"fa2":1},
+    {"arm":"optimized_c","max_running_requests":32,"cuda_graph_backend_decode":"full","humming":1,"fused_q6k_head":1,"chunked_lmhead":1,"fa2":1}
+  ],
+  "scope": "Read-only fixed sequences, clean fresh processes per cell, c1/c32 eager/graph. No performance scoring and no code changes."
+}

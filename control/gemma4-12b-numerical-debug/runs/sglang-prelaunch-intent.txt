@@ -1,0 +1,5 @@
+Start planned: 2026-12-02T07:00Z
+Workload: SGLang stock GGUF teacher-forced logits for same 16 exact token-ID prompts; c1; eager (`--disable-cuda-graph`); Radix disabled; model weights BF16, KV BF16 (same numerical cache format as llama reference); no optimization switches; return per-position input logprobs/top-20 and greedy continuation.
+Identity: current checked-out T021.1 source HEAD recorded in manifest; frozen release code ref 9cc7b886cb; same model SHA/tokenizer and fixed inputs as reference. Raw output under `/data/sglang-hicache/gemma4-12b/runs/t0211/sglang-bf16/`.
+GPU guard: wrapper nonblocking flock `/tmp/f1-r16b-gpu-exclusive.lock`, port 32122, timeout 1200s from caller, bounded model load and 16 requests; cleanup terminates and reaps only this wrapper's SGLang process. Preflight 1 MiB/0%, prior reference wrapper exited and released lock, no model server running.
+Expected completion: 16 complete inputs, prompt tokens exact, zero cache hits, logits/logprobs captured, server/children stopped and lock released.

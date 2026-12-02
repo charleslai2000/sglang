@@ -1,0 +1,7 @@
+T021.1 read-only probe intent
+Start: 2026-12-02 (pre-GPU preparation)
+Target: frozen checkpoint / T021 shared MMLU-Pro cases; no serving code change or GPU use in this phase.
+Execution identity: repository branch 3090-24g-hicache, baseline tag gemma4-12b-3090-l1-v1.0 at 9cc7b886cb; raw T021 artifacts under /data/sglang-hicache/gemma4-12b/runs/t021/.
+Purpose: create a reproducible 16-case stratified selector and validate item/prompt/outcome provenance offline.
+GPU preflight: nvidia-smi reported 1 MiB and 0% utilization; exclusive lock `/tmp/f1-r16b-gpu-exclusive.lock` exists and must be acquired via flock before any model workload. No workload launched yet.
+Expected completion: selected-16.json validated for 14-subject coverage and all A-correct/B-wrong, with C outcomes retained. Subsequent numeric capture requires its own bounded intent before launch.
