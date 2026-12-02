@@ -1,0 +1,4 @@
+# T021 local variant of lm_eval's gpqa_diamond_cot_zeroshot (dataset source only).
+dataset_name: gpqa_diamond
+include: _gpqa_cot_zeroshot_yaml
+task: gpqa_diamond_cot_zeroshot

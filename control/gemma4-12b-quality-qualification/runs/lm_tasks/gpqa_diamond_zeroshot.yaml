@@ -1,0 +1,5 @@
+# T021 local variant: identical to lm_eval's gpqa_diamond_zeroshot except for the
+# dataset source, which is a public mirror because the canonical repository is gated.
+dataset_name: gpqa_diamond
+include: _gpqa_zeroshot_yaml
+task: gpqa_diamond_zeroshot
