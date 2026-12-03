@@ -1,10 +1,14 @@
 # T021.2 residual protocol and correctness diagnosis
 
-**Status: ACTIVE / acceptance not met.** This report consolidates the official-route paired replay, aligned native controls, prompt/parameter audit, and the per-item classification of all 79 official strict A/C disagreements. It does not replace or alter T021/T021.1 historical results.
+**Disposition: NO-GO for quality acceptance.** This report consolidates the official-route paired replay, a unified chat-route shared-840 comparison, aligned native controls, prompt/parameter audit, and the per-item classification of all 79 official strict A/C disagreements. Neither the unified paired 95% CI nor the protocol-corrected official-route CI clears the prespecified −2 pp non-inferiority margin. No reproducible compute defect was demonstrated; frozen production compute is unchanged. This does not replace or alter T021/T021.1 historical results.
 
 ## Executive result
 
-The fixed official lm-eval 0.4.13 MMLU-Pro replay used the same 840 question/option/answer documents in both arms. A scored **626/840 (74.52%)** and C scored **609/840 (72.50%)**. Paired C−A is **−2.024 percentage points**; deterministic paired bootstrap (30,000 draws, seed 0) 95% CI **[−4.167, 0.000] pp**. The lower bound does not clear the prespecified −2 pp non-inferiority margin. **Non-inferiority is not established; T021.2 remains open.** Exact two-sided McNemar p=0.0712 (48 A-only correct, 31 C-only correct) is not a substitute for the non-inferiority criterion.
+The protocol-corrected official lm-eval 0.4.13 MMLU-Pro replay used the same 840 question/option/answer documents in both arms. A scored **626/840 (74.52%)** and C scored **609/840 (72.50%)**. Paired C−A is **−2.024 percentage points**; deterministic paired bootstrap (30,000 draws, seed 0) 95% CI **[−4.167, 0.000] pp**. The lower bound does not clear the prespecified −2 pp non-inferiority margin.
+
+A separate common `/v1/chat/completions` replay then matched the actual prompt token IDs, order, concurrency (8), temperature, seed, 1,024-token limit, `Question:` stop, and thinking-OFF setting across the 840 cases. A scored **622/840 (74.05%)**; frozen optimized C scored **616/840 (73.33%)**. Paired C−A is **−0.714 pp**, paired bootstrap (30,000 draws, seed 0) 95% CI **[−2.619, +1.190] pp**, with 37 A-only versus 31 C-only correct and exact two-sided McNemar p=0.545. The lower CI bound is below −2 pp, so non-inferiority is **not** established. The CI includes zero; this is not evidence of equivalence. The decision is **NO-GO** under the prespecified acceptance rule; do not expand the remaining benchmark suite absent a compute fix or a changed authorized protocol.
+
+The common chat-route comparison removes the prior transport/stop/concurrency mismatch but does not establish identical engine computation. Both arms consumed identical prompt IDs on all 840 items and server-reported prompt-token usage matched the audit in every response. Histories, output text, finish reasons and official strict scoring are retained. The API responses did not retain raw generated token IDs; C supplied `reasoning_content`, while strict scoring used the same returned `message.content` field for both arms. Exact runtime differences beyond the explicitly matched request controls remain possible. Exact two-sided McNemar tests are descriptive and do not substitute for non-inferiority.
 
 Historical T021 scores remain **A 610/840, C 393/840** and are unchanged. The corrected replay is a distinct T021.2 measurement. No production compute defect has been demonstrated, so no FP32/source RCA or production kernel/model change is justified. The residual official-route gap remains unexplained.
 
@@ -77,6 +81,16 @@ Prior full-vocabulary logits/all-48-layer captures, FP8/BF16 controls, stock-B c
 
 No reproducible computation anomaly has appeared in the official-vs-native classification. The conditional FP32/source-level investigation remains untriggered; a blind new layer/operator oracle would not identify the confounded transport/trajectory issue. **No production fix was made.** Frozen performance code and historical T021/T021.1 evidence remain unchanged.
 
+## Unified common-chat comparison
+
+- Durable result: `/data/sglang-hicache/gemma4-12b/runs/t0212/unified-official-chat-r1/unified-official-chat-r1-analysis.json`.
+- A rows and prompts: `/data/sglang-hicache/gemma4-12b/runs/t0212/unified-official-chat-r1/a-generate/generate.json` and `generate-prompts.jsonl`.
+- C rows and prompts (successful arm): `/data/sglang-hicache/gemma4-12b/runs/t0212/unified-official-chat-r1/c-generate-retry2/generate.json` and `generate-prompts.jsonl`; wrapper exit `0`.
+- Both arms have 840 unique matched keys and the same fixture digest `b714a24b44d883e94c685f75b6d5cfdf0423a62099f22ae11ba6c596ef77bb00`. Per-item prompt-ID arrays are identical, and server usage prompt counts equal audited counts for all 840 rows in each arm.
+- A: 622/840, finish reasons 801 `stop`, 39 `length`; C: 616/840, 797 `stop`, 43 `length`. All length finishes report exactly 1,024 completion tokens.
+- The A generation/scoring artifact is complete (840/840) but its first wrapper ended with rc 127 during cleanup after writing the result; the service was subsequently confirmed absent and the GPU idle. A first C attempt was a launch/tokenizer-import failure and produced no generation rows; its partial run directory is preserved. The successful C retry exited 0 and all services/ports/locks were clean afterward. These attempts are not counted as scoring results.
+- The 3 pre-existing Gemma4 diagnostic source edits only add environment-gated capture hooks (`SGLANG_T0212_LAYER_DUMP_DIR`, `SGLANG_T0212_LOGITS_DUMP_DIR`) and were excluded from the task commit. They do not alter the frozen `9cc7b886cb` source snapshot. The experiment launch commands do not set those variables; no capture output was produced in these run directories. Historical process environments were not archived, so activation status in every earlier run cannot be proven retroactively from the source diffs alone.
+
 ## Acceptance, artifacts, and execution hygiene
 
 | Metric | Result |
@@ -108,8 +122,8 @@ The A scoring completed and all 840 rows/results were saved, but its original wr
 - Existing T021 benchmark suite results remain as originally reported. The prescribed post-gap-closure acceptance rerun was not triggered because the required MMLU-Pro gate has not passed; do not declare overall T021.2 closure.
 - No production compute defect, code repair, or compute RCA has been demonstrated.
 
-**Disposition:** Continue T021.2 in the existing task (do not create a replacement task). A next experiment must isolate one remaining route factor on matched inputs while retaining the official budget/stop semantics, or produce reproducible computation-anomaly evidence. Until then keep the gate open, preserve historical scores and frozen compute, and do not claim equivalence.
+**Disposition:** **NO-GO.** The common-chat paired 95% CI lower bound (−2.619 pp) crosses the −2 pp non-inferiority margin, and the corrected official-route replay also fails its corresponding margin. No reproducible compute defect has been demonstrated. Preserve historical scores and frozen compute; do not claim equivalence or run the remaining suite as an acceptance expansion. Any future attempt to change this disposition requires a new authorized, causally justified protocol/compute investigation.
 
 ## Commit and worktree
 
-This report and reproducible disagreement classifier/stop-list harness are task-owned. The T021.2 closure directory and frontier entry were committed and pushed to `origin/3090-24g-hicache`; pre-existing unrelated modifications to `python/sglang/srt/models/gemma4_{causal,mm,unified}.py` were excluded. The verified current commit is the branch HEAD. The branch remains T021.2 ACTIVE because the −2 pp non-inferiority gate is not met.
+This report and T021.2 task-owned harnesses/control updates are being closed in the current follow-on commit; the separately committed earlier diagnosis remains in history. The three pre-existing modifications to `python/sglang/srt/models/gemma4_{causal,mm,unified}.py` remain excluded. Repository identity and push status are recorded in the closeout.
