@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""T021.2 unified official chat-route shared-840 replay.
+"""T021.2 unified official chat-route evaluation for a frozen per-item fixture.
 
-Run against an already-started A or C service. The frozen lm-eval sample records
-supply the exact 840 per-item chat histories. Tokenization is audited before any
-completion request; generation rows retain request/response and scoring data.
+Run against an already-started A or C service. Each arm independently renders
+and tokenizes its live chat prompt before generation; result records preserve the
+actual prompt IDs, response and official strict scoring outcome.
 """
 
 import argparse
@@ -20,7 +20,25 @@ STOP = ["Question:"]
 PATTERN = re.compile(r"answer is \(?([ABCDEFGHIJ])\)?")
 
 
-def load_cases(root):
+def load_cases(root, frozen_fixture=None):
+    if frozen_fixture:
+        fixture = json.loads(pathlib.Path(frozen_fixture).read_text())
+        cases = []
+        seen = set()
+        for row in fixture["cases"]:
+            key = tuple(row["key"])
+            if key in seen:
+                raise SystemExit(f"duplicate frozen case key: {key}")
+            seen.add(key)
+            cases.append({"key": list(key), "messages": row["messages"], "target": row["target"], "doc": row["doc"]})
+        if len(cases) != 4200:
+            raise SystemExit(f"expected frozen 4200 cases, got {len(cases)}")
+        counts = {}
+        for case in cases:
+            counts[case["key"][0]] = counts.get(case["key"][0], 0) + 1
+        if sorted(counts.values()) != [300] * 14:
+            raise SystemExit(f"frozen fixture subject counts invalid: {counts}")
+        return cases
     out = {}
     for arm in ("a", "c"):
         files = pathlib.Path(
@@ -83,56 +101,48 @@ def main():
     p.add_argument("--out", required=True)
     p.add_argument("--workers", type=int, default=8)
     p.add_argument("--phase", choices=["tokenize", "generate"], required=True)
-    p.add_argument("--prompt-ids", default="/data/sglang-hicache/gemma4-12b/runs/t0212/protocol-aligned-native-v2-shared840-cases.json")
+    p.add_argument("--fixture", default="")
+    p.add_argument("--prompt-ids", default="")
     a = p.parse_args()
-    cases = load_cases(a.cases_root)
+    cases = load_cases(a.cases_root, a.fixture or None)
     out = pathlib.Path(a.out)
     out.parent.mkdir(parents=True, exist_ok=True)
-    print(f"loaded fixed cases arm={a.arm} phase={a.phase} n={len(cases)} workers={a.workers}", flush=True)
+    print(f"loaded frozen cases arm={a.arm} phase={a.phase} n={len(cases)} workers={a.workers}", flush=True)
     s = requests.Session()
     base = a.base_url.rstrip("/")
-    tokenizer = None
-    fixture_prompt_ids = load_native_prompt_ids(a.prompt_ids) if a.prompt_ids else None
-    if a.arm == "c" and fixture_prompt_ids is None:
-        import sys
-
-        sys.path.insert(0, "/home/ubuntu/venvs/sglang-3090/lib/python3.12/site-packages")
-        from transformers import AutoTokenizer
-
-        tokenizer = AutoTokenizer.from_pretrained(
-            "/data/sglang-hicache/gemma4-12b/model", trust_remote_code=True, local_files_only=True
-        )
-    if fixture_prompt_ids is not None and len(fixture_prompt_ids) != len(cases):
-        raise SystemExit("native prompt fixture must contain 840 items")
+    if a.prompt_ids:
+        raise SystemExit("pre-saved prompt IDs are prohibited for independent live-template audit")
     tokenized = []
     for i, case in enumerate(cases):
-        if fixture_prompt_ids is not None:
-            ids = fixture_prompt_ids[(case["key"][0], int(case["key"][1]))]
-            rendered = None
-        elif a.arm == "a":
+        if a.arm == "a":
             applied = s.post(
                 base + "/apply-template",
                 json={"messages": case["messages"], "chat_template_kwargs": {"enable_thinking": False}},
                 timeout=120,
             )
             applied.raise_for_status()
-            prompt = applied.json()["prompt"]
+            rendered = applied.json()["prompt"]
             tok = s.post(
                 base + "/tokenize",
-                json={"content": prompt, "add_special": True, "parse_special": True},
+                json={"content": rendered, "add_special_tokens": False},
                 timeout=120,
             )
             tok.raise_for_status()
             ids = tok.json()["tokens"]
-            rendered = prompt
         else:
-            rendered = tokenizer.apply_chat_template(
-                case["messages"],
-                tokenize=False,
-                add_generation_prompt=True,
-                enable_thinking=False,
+            tok = s.post(
+                base + "/v1/tokenize",
+                json={
+                    "model": "gemma4",
+                    "messages": case["messages"],
+                    "chat_template_kwargs": {"enable_thinking": False},
+                    "add_special_tokens": False,
+                },
+                timeout=120,
             )
-            ids = tokenizer.encode(rendered, add_special_tokens=False)
+            tok.raise_for_status()
+            ids = tok.json()["tokens"]
+            rendered = tok.json().get("prompt")
         if ids and isinstance(ids[0], list):
             if len(ids) != 1:
                 raise SystemExit(f"unexpected token batch at {i}")
@@ -147,7 +157,7 @@ def main():
             }
         )
         if i % 100 == 0:
-            print(f"tokenized {a.arm} {i}/840", flush=True)
+            print(f"tokenized {a.arm} {i}/{len(cases)}", flush=True)
     token_file = out.with_name(f"{out.stem}-prompts.jsonl")
     token_file.write_text(
         "".join(json.dumps(x, ensure_ascii=False) + "\n" for x in tokenized)
@@ -157,13 +167,15 @@ def main():
         "phase": a.phase,
         "base_url": base,
         "n": len(cases),
+        "fixture_path": a.fixture or "shared840-official-samples",
         "workers": a.workers,
         "seed": 0,
         "temperature": 0,
         "max_tokens": 1024,
         "stop": STOP,
+        "official_strict_regex": PATTERN.pattern,
         "thinking": False,
-        "prompt_ids_source": a.prompt_ids or "rendered-from-saved-official-chat-history",
+        "prompt_ids_source": "independently-rendered-and-tokenized-on-each-live-engine",
         "fixture_keys_sha256": hashlib.sha256(
             json.dumps([c["key"] for c in cases], separators=(",", ":")).encode()
         ).hexdigest(),
@@ -202,6 +214,8 @@ def main():
             )
         choice = response["choices"][0]
         text = choice.get("message", {}).get("content") or ""
+        if "completion_tokens" not in response.get("usage", {}):
+            raise RuntimeError(f"missing completion token usage at {case['key']}")
         matches = PATTERN.findall(text)
         extracted = matches[-1] if matches else None
         manifest_row = {
@@ -213,6 +227,8 @@ def main():
             "text": text,
             "strict_match": extracted,
             "strict_correct": extracted == case["target"],
+            "actual_completion_tokens": int(response["usage"]["completion_tokens"]),
+            "returned_token_ids": choice.get("token_ids"),
             "finish_reason": choice.get("finish_reason"),
             "usage": response.get("usage"),
             "elapsed_s": round(time.monotonic() - t0, 3),
@@ -229,12 +245,14 @@ def main():
             row = future.result()
             rows[row["index"]] = row
             if n % 50 == 0:
-                print(f"generated {a.arm} {n}/840", flush=True)
+                print(f"generated {a.arm} {n}/{len(cases)}", flush=True)
+    if any(r is None for r in rows) or len({tuple(r["key"]) for r in rows}) != len(cases):
+        raise SystemExit("incomplete or duplicate generation result rows")
     correct = sum(r["strict_correct"] for r in rows)
     manifest.update(
         {
             "strict_correct": correct,
-            "strict_accuracy": correct / 840,
+            "strict_accuracy": correct / len(cases),
             "finish_reasons": {
                 k: sum(r["finish_reason"] == k for r in rows)
                 for k in sorted({r["finish_reason"] for r in rows})

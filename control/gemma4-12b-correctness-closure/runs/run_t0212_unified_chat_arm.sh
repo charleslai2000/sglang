@@ -8,12 +8,17 @@ TOK=/data/sglang-hicache/gemma4-12b/model
 AOT=/data/sglang-hicache/g2-quasar-runs/20261110T-g2-postrope-e5m2-quality/aot-sm86-package
 LLAMA=/home/ubuntu/workspaces/3rdparty/llama.cpp-t021/build/bin/llama-server
 LOCK=/tmp/f1-r16b-gpu-exclusive.lock
-ARM=${1:?a|c}; PHASE=${2:?tokenize|generate}; RUN=${3:?durable run dir}; PORT=${4:?port}
+ARM=${1:?a|c}; PHASE=${2:?tokenize|generate}; RUN=${3:?durable run dir}; PORT=${4:?port}; FIXTURE=${5:?frozen fixture JSON}
 [[ $ARM == a || $ARM == c ]] || exit 2
 [[ $PHASE == tokenize || $PHASE == generate ]] || exit 2
 mkdir -p "$RUN"; exec > >(tee -a "$RUN/wrapper.log") 2>&1
 printf 'started_utc=%s\narm=%s\nphase=%s\nport=%s\nrun=%s\ntimeout_s=32400\nrepo_head=%s\nmodel_sha256=%s\n' "$(date -u +%FT%TZ)" "$ARM" "$PHASE" "$PORT" "$RUN" "$(git -C "$ROOT" rev-parse HEAD)" "$(sha256sum "$MODEL" | cut -d' ' -f1)" > "$RUN/intent.txt"
-printf 'fixture=official 840 shared items; generation protocol: /v1/chat/completions, 1024 tokens, temperature 0, seed 0, stop Question: only (same A and C), thinking false; concurrency=8; fixed subject/doc_id request order; C frozen production FP8 E5M2/L1 switches.\n' >> "$RUN/intent.txt"
+printf 'fixture_sha256=%s\nfixture=4200 independent items; generation protocol: /v1/chat/completions, 1024 tokens, temperature 0, seed 0, stop Question: only, thinking false; concurrency=8; fixed subject/source-index order; C frozen production FP8 E5M2/L1 switches.\n' "$(sha256sum "$FIXTURE" | cut -d' ' -f1)" >> "$RUN/intent.txt"
+[[ $(sha256sum "$FIXTURE" | cut -d' ' -f1) == "$(awk '$2 == "frozen-fixture.json" {print $1}' "$(dirname "$FIXTURE")/fixture.sha256")" ]] || { echo fixture-hash-manifest-mismatch; exit 5; }
+for hook in SGLANG_T0212_LAYER_DUMP_DIR SGLANG_T0212_LOGITS_DUMP_DIR; do
+  if [[ -n ${!hook:-} ]]; then echo "diagnostic-hook-active=$hook"; exit 6; fi
+done
+printf 'diagnostic_hooks=unset\n' >> "$RUN/intent.txt"
 exec 9>"$LOCK"; flock -n 9 || { echo GPU_LOCK_BUSY; exit 3; }
 if pgrep -af 'llama-server|sglang.launch_server|lm_eval' | grep -v grep; then echo conflicting-model-or-eval-process; exit 4; fi
 service_pid=''
@@ -44,8 +49,12 @@ for _ in $(seq 1 600); do
 done
 [[ $ready == 1 ]] || { echo readiness-timeout; exit 11; }
 echo "ready_utc=$(date -u +%FT%TZ)" >> "$RUN/intent.txt"
+if [[ $ARM == c ]]; then
+  [[ $(grep -c 'KV Cache dtype: fp8_e5m2' "$RUN/server.log") -ge 1 ]] || { echo C_KV_DTYPE_NOT_CONFIRMED; exit 7; }
+  for expected in 'SGLANG_GGUF_HUMMING=1' 'SGLANG_GGUF_FUSED_Q6K_HEAD=1' 'SGLANG_GGUF_CHUNKED_LMHEAD=1' 'SGLANG_FA2_RAGGED_EXTEND=1' 'SGLANG_HUMMING_DECODE_TUNING=cta2'; do printf '%s\n' "$expected" >> "$RUN/frozen-compute-env.txt"; done
+fi
 BASE="http://127.0.0.1:$PORT"
-python3 "$ROOT/control/gemma4-12b-correctness-closure/runs/run_t0212_unified_chat_pair.py" --arm "$ARM" --phase "$PHASE" --base-url "$BASE" --cases-root /data/sglang-hicache/gemma4-12b/runs/t0212 --out "$RUN/$PHASE.json" --workers 8
+python3 "$ROOT/control/gemma4-12b-correctness-closure/runs/run_t0212_unified_chat_pair.py" --arm "$ARM" --phase "$PHASE" --base-url "$BASE" --cases-root /data/sglang-hicache/gemma4-12b/runs/t0212 --fixture "$FIXTURE" --out "$RUN/$PHASE.json" --workers 8
 if [[ $ARM == a ]]; then
   touch "$RUN/client-complete.marker"
   echo 'client completion artifact durable; stopping service'
