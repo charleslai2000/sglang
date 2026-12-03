@@ -25,6 +25,8 @@ def load_cases(root, frozen_fixture=None):
         fixture = json.loads(pathlib.Path(frozen_fixture).read_text())
         cases = []
         seen = set()
+        if not str(fixture["metadata"].get("fewshot_prefix_source", "")).startswith("exact contemporaneous official A lm_eval"):
+            raise SystemExit("fixture lacks verified official A five-shot prefix provenance")
         for row in fixture["cases"]:
             key = tuple(row["key"])
             if key in seen:

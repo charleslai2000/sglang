@@ -15,6 +15,7 @@ mkdir -p "$RUN"; exec > >(tee -a "$RUN/wrapper.log") 2>&1
 printf 'started_utc=%s\narm=%s\nphase=%s\nport=%s\nrun=%s\ntimeout_s=32400\nrepo_head=%s\nmodel_sha256=%s\n' "$(date -u +%FT%TZ)" "$ARM" "$PHASE" "$PORT" "$RUN" "$(git -C "$ROOT" rev-parse HEAD)" "$(sha256sum "$MODEL" | cut -d' ' -f1)" > "$RUN/intent.txt"
 printf 'fixture_sha256=%s\nfixture=4200 independent items; generation protocol: /v1/chat/completions, 1024 tokens, temperature 0, seed 0, stop Question: only, thinking false; concurrency=8; fixed subject/source-index order; C frozen production FP8 E5M2/L1 switches.\n' "$(sha256sum "$FIXTURE" | cut -d' ' -f1)" >> "$RUN/intent.txt"
 [[ $(sha256sum "$FIXTURE" | cut -d' ' -f1) == "$(awk '$2 == "frozen-fixture.json" {print $1}' "$(dirname "$FIXTURE")/fixture.sha256")" ]] || { echo fixture-hash-manifest-mismatch; exit 5; }
+[[ $(grep -c '"fewshot_prefix_source": "exact contemporaneous official A lm_eval' "$(dirname "$FIXTURE")/frozen-fixture.json") == 1 ]] || { echo official-fewshot-prefix-not-frozen; exit 8; }
 for hook in SGLANG_T0212_LAYER_DUMP_DIR SGLANG_T0212_LOGITS_DUMP_DIR; do
   if [[ -n ${!hook:-} ]]; then echo "diagnostic-hook-active=$hook"; exit 6; fi
 done
