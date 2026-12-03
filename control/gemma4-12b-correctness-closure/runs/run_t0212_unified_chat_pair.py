@@ -168,6 +168,7 @@ def main():
         "base_url": base,
         "n": len(cases),
         "fixture_path": a.fixture or "shared840-official-samples",
+        "source_head": __import__("subprocess").check_output(["git", "-C", "/home/ubuntu/workspaces/3rdparty/sglang-hicache", "rev-parse", "HEAD"], text=True).strip(),
         "workers": a.workers,
         "seed": 0,
         "temperature": 0,

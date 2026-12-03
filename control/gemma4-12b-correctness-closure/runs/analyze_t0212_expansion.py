@@ -4,9 +4,12 @@
 import hashlib
 import json
 import pathlib
+import re
 import sys
 
 import numpy as np
+
+OFFICIAL = re.compile(r"answer is \(?([ABCDEFGHIJ])\)?")
 
 ROOT = pathlib.Path(sys.argv[1])
 fixture_path = ROOT / "frozen-fixture.json"
@@ -24,9 +27,6 @@ assert (
     == (ROOT / "protocol.sha256").read_text().split()[0]
 )
 assert len(A["rows"]) == len(C["rows"]) == 4200
-assert A["manifest"]["strict_correct"] == sum(r["strict_correct"] for r in A["rows"])
-assert C["manifest"]["strict_correct"] == sum(r["strict_correct"] for r in C["rows"])
-
 
 def key(row):
     return tuple(row["key"])
@@ -42,8 +42,12 @@ per_subject = {}
 for s in subjects:
     keys = sorted(k for k in am if k[0] == s)
     assert len(keys) == 300
-    aa = np.array([bool(am[k]["strict_correct"]) for k in keys], dtype=np.float64)
-    cc = np.array([bool(cm[k]["strict_correct"]) for k in keys], dtype=np.float64)
+    def official_correct(row):
+        match = OFFICIAL.search(row["text"])
+        extracted = match.group(1) if match else None
+        return extracted == row["target"]
+    aa = np.array([official_correct(am[k]) for k in keys], dtype=np.float64)
+    cc = np.array([official_correct(cm[k]) for k in keys], dtype=np.float64)
     paired[s] = (aa, cc)
     per_subject[s] = {
         "n": 300,
