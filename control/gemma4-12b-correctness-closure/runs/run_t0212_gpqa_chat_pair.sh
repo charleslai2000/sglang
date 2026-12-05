@@ -24,7 +24,6 @@ if pgrep -af 'llama-server|sglang.launch_server|lm_eval' | grep -v grep; then ec
 
 run_arm() {
   local arm=$1 port=$2 run=$RUN/$1 service_pid='' rc=0
-  local saved_service_pid saved_arm saved_run
   mkdir -p "$run"
   echo "arm=$arm start=$(date -u +%FT%TZ) port=$port head=$(git -C "$ROOT" rev-parse HEAD)" | tee "$run/intent.txt"
   if [[ $arm == a ]]; then
@@ -50,7 +49,7 @@ run_arm() {
   fi
   cleanup() {
     rc=$?; trap - EXIT INT TERM
-    trap - EXIT INT TERM
+    local saved_service_pid=$1 saved_arm=$2 saved_run=$3
     kill -TERM -- -"$saved_service_pid" 2>/dev/null || true
     for _ in $(seq 1 30); do kill -0 "$saved_service_pid" 2>/dev/null || break; sleep 1; done
     if kill -0 "$saved_service_pid" 2>/dev/null; then kill -KILL -- -"$saved_service_pid" 2>/dev/null || true; fi
@@ -58,8 +57,7 @@ run_arm() {
     echo "$rc" > "$saved_run/exit.txt"
     echo "cleanup_utc=$(date -u +%FT%TZ) arm=$saved_arm rc=$rc" | tee -a "$RUN/orchestrator.log"
   }
-  saved_service_pid=$service_pid saved_arm=$arm saved_run=$run
-  trap cleanup EXIT INT TERM
+  trap "cleanup '$service_pid' '$arm' '$run'" EXIT INT TERM
   local ready=0
   for _ in $(seq 1 600); do
     if curl -fsS "http://127.0.0.1:$port/health" > "$run/health.json" 2>/dev/null; then ready=1; break; fi
