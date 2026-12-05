@@ -16,6 +16,7 @@ LOCK=/tmp/f1-r16b-gpu-exclusive.lock
 [[ -z $(git -C "$ROOT" status --porcelain) ]] || { echo 'isolated stock worktree not clean'; exit 19; }
 [[ $(sha256sum "$MODEL" | cut -d' ' -f1) == 93567e57a8fe10b23569b9d9ec38cd005deedf71e29477c421a4b83f418a538b ]]
 for arm in a b c; do [[ ! -e "$RUN/$arm/generate.json" ]] || { echo "refusing overwrite $arm"; exit 20; }; done
+if [[ -d "$RUN/invalid-attempt-unbounded" ]]; then echo preserved-invalid-attempt=true; fi
 mkdir -p "$RUN"; exec > >(tee -a "$RUN/orchestrator.log") 2>&1
 echo "start_utc=$(date -u +%FT%TZ) source=$ROOT head=$(git -C "$ROOT" rev-parse HEAD) model_sha256=$(sha256sum "$MODEL" | cut -d' ' -f1)" >> "$RUN/launch-manifest.txt"
 exec 9>"$LOCK"; flock -n 9 || { echo GPU_LOCK_BUSY; exit 3; }
@@ -27,7 +28,7 @@ run_arm() {
   echo "arm=$arm start=$(date -u +%FT%TZ) port=$port head=$(git -C "$ROOT" rev-parse HEAD)" | tee "$run/intent.txt"
   if [[ $arm == a ]]; then
     CMD=("$LLAMA" -m "$MODEL" --jinja --reasoning off -c 262144 -np 16 -ngl 99 --cache-type-k f16 --cache-type-v f16 --host 127.0.0.1 --port "$port" --seed 0 --metrics --no-warmup)
-    echo 'A generation budget is enforced by chat request max_tokens=1024; no competing server cap.' > "$run/generation-config.txt"
+    echo 'A request max_tokens=1024 is explicit and verified by client transport.' > "$run/generation-config.txt"
     printf 'argv=%q ' "${CMD[@]}" > "$run/launch-argv.txt"; echo >> "$run/launch-argv.txt"
     setsid timeout --signal=TERM --kill-after=30s 14400 "${CMD[@]}" > "$run/server.log" 2>&1 & pid=$!
   else

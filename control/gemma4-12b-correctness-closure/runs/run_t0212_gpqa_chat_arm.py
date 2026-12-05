@@ -268,7 +268,7 @@ def main():
         "workers": WORKERS,
         "seed": 0,
         "temperature": 0,
-        "max_tokens": 1024,
+        "generation_budget_tokens": 1024,
         "stop": STOP,
         "thinking": False,
         "scorer": "installed lm_eval MultiChoiceRegexFilter: pattern (\\([A-Z]\\)), group_select=-1, ignore_case=True, ignore_punctuation=True; exact-match case/punctuation-insensitive",
