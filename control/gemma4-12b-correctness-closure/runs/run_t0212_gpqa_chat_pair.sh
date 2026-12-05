@@ -77,7 +77,7 @@ run_arm() {
   return 0
 }
 
-(run_arm a "$a")
-(run_arm b "$b")
-(run_arm c "$c")
+(set -E; run_arm a "$a")
+(set -E; run_arm b "$b")
+(set -E; run_arm c "$c")
 echo "all_arms_complete_utc=$(date -u +%FT%TZ)"
