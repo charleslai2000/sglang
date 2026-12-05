@@ -51,7 +51,7 @@ done
 [[ $ready == 1 ]] || { echo readiness-timeout; exit 11; }
 echo "ready_utc=$(date -u +%FT%TZ)" >> "$RUN/intent.txt"
 if [[ $ARM == c ]]; then
-  [[ $(grep -c 'KV Cache dtype: fp8_e5m2' "$RUN/server.log") -ge 1 ]] || { echo C_KV_DTYPE_NOT_CONFIRMED; exit 7; }
+  grep -Eq 'KV Cache dtype: fp8_e5m2|dtype: torch\.float8_e5m2' "$RUN/server.log" || { echo C_KV_DTYPE_NOT_CONFIRMED; exit 7; }
   for expected in 'SGLANG_GGUF_HUMMING=1' 'SGLANG_GGUF_FUSED_Q6K_HEAD=1' 'SGLANG_GGUF_CHUNKED_LMHEAD=1' 'SGLANG_FA2_RAGGED_EXTEND=1' 'SGLANG_HUMMING_DECODE_TUNING=cta2'; do printf '%s\n' "$expected" >> "$RUN/frozen-compute-env.txt"; done
 fi
 BASE="http://127.0.0.1:$PORT"

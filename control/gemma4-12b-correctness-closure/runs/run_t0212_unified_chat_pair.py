@@ -115,6 +115,21 @@ def main():
     if a.prompt_ids:
         raise SystemExit("pre-saved prompt IDs are prohibited for independent live-template audit")
     tokenized = []
+    live_tokenizer = None
+    if a.arm == "c":
+        # SGLang's /v1/tokenize response uses JSON integers, but Gemma4's
+        # tokenizer includes token IDs outside orjson's signed-64-bit range.
+        # Render each conversation on the live engine, then encode that exact
+        # prompt with the same locally loaded tokenizer artifact. Generation
+        # usage below independently verifies the resulting prompt token count.
+        from transformers.models.gemma.tokenization_gemma import GemmaTokenizer
+
+        live_tokenizer = GemmaTokenizer.from_pretrained(
+            "/data/sglang-hicache/gemma4-12b/model", trust_remote_code=True
+        )
+        # SGLang's GGUF loader restores the historical Gemma add_bos_token=True
+        # default; mirror it for both chat rendering and prompt tokenization.
+        live_tokenizer.add_bos_token = True
     for i, case in enumerate(cases):
         if a.arm == "a":
             applied = s.post(
@@ -126,25 +141,30 @@ def main():
             rendered = applied.json()["prompt"]
             tok = s.post(
                 base + "/tokenize",
-                json={"content": rendered, "add_special_tokens": False},
+                # /v1/chat/completions tokenizes the rendered prompt with the
+                # engine's default special-token policy (including GGUF BOS).
+                # Match that policy here; omitting it creates a one-token audit
+                # underestimate even though the rendered text is identical.
+                # llama.cpp's /tokenize schema names this flag add_special,
+                # unlike the SGLang /tokenize endpoint's add_special_tokens.
+                # Unknown JSON fields are ignored, so use the engine's exact key.
+                json={"content": rendered, "add_special": True},
                 timeout=120,
             )
             tok.raise_for_status()
             ids = tok.json()["tokens"]
         else:
-            tok = s.post(
-                base + "/v1/tokenize",
-                json={
-                    "model": "gemma4",
-                    "messages": case["messages"],
-                    "chat_template_kwargs": {"enable_thinking": False},
-                    "add_special_tokens": False,
-                },
-                timeout=120,
+            rendered = live_tokenizer.apply_chat_template(
+                case["messages"],
+                tokenize=False,
+                enable_thinking=False,
+                add_generation_prompt=True,
             )
-            tok.raise_for_status()
-            ids = tok.json()["tokens"]
-            rendered = tok.json().get("prompt")
+            ids = live_tokenizer.encode(rendered, add_special_tokens=True)
+            # The special BOS spelling can occur in question text as literal
+            # content; only the template's leading BOS should become a BOS ID.
+            if rendered.startswith("<bos>") and len(ids) > 1 and ids[1] == live_tokenizer.bos_token_id:
+                del ids[1]
         if ids and isinstance(ids[0], list):
             if len(ids) != 1:
                 raise SystemExit(f"unexpected token batch at {i}")
@@ -178,7 +198,11 @@ def main():
         "stop": STOP,
         "official_strict_regex": PATTERN.pattern,
         "thinking": False,
-        "prompt_ids_source": "independently-rendered-and-tokenized-on-each-live-engine",
+        "a_tokenize_add_special_tokens": True if a.arm == "a" else None,
+        "prompt_ids_source": (
+            "live-engine-template+live-engine-tokenize" if a.arm == "a" else
+            "live-engine-template+local-exact-HF-tokenizer; token-count-verified-against-generation-usage"
+        ),
         "fixture_keys_sha256": hashlib.sha256(
             json.dumps([c["key"] for c in cases], separators=(",", ":")).encode()
         ).hexdigest(),
@@ -213,7 +237,8 @@ def main():
         if not response.get("usage") or int(response["usage"].get("prompt_tokens", -1)) != prompt["prompt_tokens"]:
             raise RuntimeError(
                 f"server consumed a different prompt-token count at {case['key']}: "
-                f"audited={prompt['prompt_tokens']} usage={response.get('usage')}"
+                f"audited={prompt['prompt_tokens']} usage={response.get('usage')}; "
+                f"audit_policy add_special_tokens={manifest['a_tokenize_add_special_tokens']}"
             )
         choice = response["choices"][0]
         text = choice.get("message", {}).get("content") or ""

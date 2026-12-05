@@ -1,10 +1,10 @@
 # Frontier
 
 ## gemma4-12b-correctness-closure
-- T021.2 final independent MMLU-Pro expansion — ACTIVE
-  - frontier: frozen seed-20261203 fixture of 4,200 unseen test rows (300/14 subjects) and stratified paired bootstrap protocol are hashed; A arm is independently rendering prompts/token IDs and generating under the exclusive GPU lock. Complete A/C sequentially, verify live prompt-ID parity and frozen C/hooks, then apply strict −2 pp CI rule; only PASS triggers remaining benchmarks.
+- T021.2 fixed quality suite — DONE; independent expansion gate PASS; remaining three-arm suite completed
+  - frontier: A/B/C remainder analyzed from preserved outputs; C-only authorized scope respected. The expansion's −2 pp lower-bound gate passes, but shared-840 MMLU-Pro has a distinct large A–C gap. Other paired results and exclusions are in the report. No equivalence claim, historical score changes, or production compute/configuration changes.
   - task: control/gemma4-12b-correctness-closure/tasks/T0212-full-logit-closure.md
-  - unblock/reopen: user explicitly reopened T021.2 uncertainty expansion; no further expansion or RCA if CI fails.
+  - evidence: control/gemma4-12b-correctness-closure/runs/T0212-INDEPENDENT-CONFIRMATION-EXPANSION.md; raw outputs `/data/sglang-hicache/gemma4-12b/runs/t0212/expansion-20261203/remaining-suite-r1/`.
 
 ## gemma4-humming-w4a16
 - T012 Humming W4A16 GEMM — DONE (weight/correctness PASS; C-8 L1-only +12.71%; three-tier +8.90%; scoped opt-in retained)
