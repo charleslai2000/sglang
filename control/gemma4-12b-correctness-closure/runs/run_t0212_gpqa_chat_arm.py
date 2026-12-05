@@ -210,9 +210,9 @@ def main():
         case = cases[i]
         req = {
             "model": "gemma4",
+            "max_tokens": 1024,
             "messages": case["messages"],
             "temperature": 0,
-            "max_tokens": 1024,
             "stop": STOP,
             "seed": 0,
             "stream": False,
@@ -262,6 +262,7 @@ def main():
     correct = sum(r["strict_correct"] for r in rows)
     manifest = {
         "arm": a.arm,
+        "max_tokens": 1024,
         "protocol": "T021.2 common chat-completions GPQA Diamond; exact saved A messages",
         "n": 198,
         "workers": WORKERS,

@@ -27,6 +27,7 @@ run_arm() {
   echo "arm=$arm start=$(date -u +%FT%TZ) port=$port head=$(git -C "$ROOT" rev-parse HEAD)" | tee "$run/intent.txt"
   if [[ $arm == a ]]; then
     CMD=("$LLAMA" -m "$MODEL" --jinja --reasoning off -c 262144 -np 16 -ngl 99 --cache-type-k f16 --cache-type-v f16 --host 127.0.0.1 --port "$port" --seed 0 --metrics --no-warmup)
+    echo 'A generation budget is enforced by chat request max_tokens=1024; no competing server cap.' > "$run/generation-config.txt"
     printf 'argv=%q ' "${CMD[@]}" > "$run/launch-argv.txt"; echo >> "$run/launch-argv.txt"
     setsid timeout --signal=TERM --kill-after=30s 14400 "${CMD[@]}" > "$run/server.log" 2>&1 & pid=$!
   else
