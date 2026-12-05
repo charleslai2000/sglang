@@ -23,14 +23,14 @@ exec 9>"$LOCK"; flock -n 9 || { echo GPU_LOCK_BUSY; exit 3; }
 if pgrep -af 'llama-server|sglang.launch_server|lm_eval' | grep -v grep; then echo conflicting-model-service; exit 4; fi
 
 run_arm() {
-  local arm=$1 port=$2 run=$RUN/$1 pid='' rc=0
+  local arm=$1 port=$2 run=$RUN/$1 service_pid='' rc=0
   mkdir -p "$run"
   echo "arm=$arm start=$(date -u +%FT%TZ) port=$port head=$(git -C "$ROOT" rev-parse HEAD)" | tee "$run/intent.txt"
   if [[ $arm == a ]]; then
     CMD=("$LLAMA" -m "$MODEL" --jinja --reasoning off -c 262144 -np 16 -ngl 99 --cache-type-k f16 --cache-type-v f16 --host 127.0.0.1 --port "$port" --seed 0 --metrics --no-warmup)
     echo 'A request max_tokens=1024 is explicit and verified by client transport.' > "$run/generation-config.txt"
     printf 'argv=%q ' "${CMD[@]}" > "$run/launch-argv.txt"; echo >> "$run/launch-argv.txt"
-    setsid timeout --signal=TERM --kill-after=30s 14400 "${CMD[@]}" > "$run/server.log" 2>&1 & pid=$!
+    setsid timeout --signal=TERM --kill-after=30s 14400 "${CMD[@]}" > "$run/server.log" 2>&1 & service_pid=$!
   else
     export PYTHONNOUSERSITE=1
     export PYTHONPATH="$AOT:$ROOT/python:$VENV/lib/python3.12/site-packages:$ROOT/python/sglang/kernels/aot/python"
@@ -45,14 +45,14 @@ run_arm() {
     CMD=("$VENV/bin/python" -u -m sglang.launch_server --model-path "$MODEL" --tokenizer-path "$TOK" --host 127.0.0.1 --port "$port" --context-length 32768 --max-running-requests 32 --max-total-tokens 131072 --mem-fraction-static .96 --kv-cache-dtype fp8_e5m2 --attention-backend triton --cuda-graph-backend-decode full --cuda-graph-max-bs-decode 32 --disable-prefill-cuda-graph --chunked-prefill-size 4096 --log-level info)
     printf 'argv=%q ' "${CMD[@]}" > "$run/launch-argv.txt"; echo >> "$run/launch-argv.txt"
     env | sort | grep -E '^(SGLANG_(GGUF|FA2|HUMMING|CTWNA16|GEMMA4)|PYTORCH_CUDA_ALLOC_CONF|PYTHONPATH)=' > "$run/compute-env.txt"
-    setsid timeout --signal=TERM --kill-after=30s 14400 "${CMD[@]}" > "$run/server.log" 2>&1 & pid=$!
+    setsid timeout --signal=TERM --kill-after=30s 14400 "${CMD[@]}" > "$run/server.log" 2>&1 & service_pid=$!
   fi
   cleanup() {
     rc=$?; trap - EXIT INT TERM
-    kill -TERM -- -"$pid" 2>/dev/null || true
-    for _ in $(seq 1 30); do kill -0 "$pid" 2>/dev/null || break; sleep 1; done
-    if kill -0 "$pid" 2>/dev/null; then kill -KILL -- -"$pid" 2>/dev/null || true; fi
-    wait "$pid" 2>/dev/null || true
+    kill -TERM -- -"$service_pid" 2>/dev/null || true
+    for _ in $(seq 1 30); do kill -0 "$service_pid" 2>/dev/null || break; sleep 1; done
+    if kill -0 "$service_pid" 2>/dev/null; then kill -KILL -- -"$service_pid" 2>/dev/null || true; fi
+    wait "$service_pid" 2>/dev/null || true
     echo "$rc" > "$run/exit.txt"
     echo "cleanup_utc=$(date -u +%FT%TZ) arm=$arm rc=$rc" | tee -a "$RUN/orchestrator.log"
   }
@@ -60,7 +60,7 @@ run_arm() {
   local ready=0
   for _ in $(seq 1 600); do
     if curl -fsS "http://127.0.0.1:$port/health" > "$run/health.json" 2>/dev/null; then ready=1; break; fi
-    kill -0 "$pid" 2>/dev/null || { echo "arm=$arm server-exited-before-ready"; return 10; }
+    kill -0 "$service_pid" 2>/dev/null || { echo "arm=$arm server-exited-before-ready"; return 10; }
     sleep 2
   done
   [[ $ready == 1 ]] || { echo "arm=$arm readiness-timeout"; return 11; }
