@@ -49,12 +49,13 @@ run_arm() {
   fi
   cleanup() {
     rc=$?; trap - EXIT INT TERM
-    kill -TERM -- -"$service_pid" 2>/dev/null || true
-    for _ in $(seq 1 30); do kill -0 "$service_pid" 2>/dev/null || break; sleep 1; done
-    if kill -0 "$service_pid" 2>/dev/null; then kill -KILL -- -"$service_pid" 2>/dev/null || true; fi
-    wait "$service_pid" 2>/dev/null || true
-    echo "$rc" > "$run/exit.txt"
-    echo "cleanup_utc=$(date -u +%FT%TZ) arm=$arm rc=$rc" | tee -a "$RUN/orchestrator.log"
+    local saved_service_pid=$service_pid saved_arm=$arm saved_run=$run
+    kill -TERM -- -"$saved_service_pid" 2>/dev/null || true
+    for _ in $(seq 1 30); do kill -0 "$saved_service_pid" 2>/dev/null || break; sleep 1; done
+    if kill -0 "$saved_service_pid" 2>/dev/null; then kill -KILL -- -"$saved_service_pid" 2>/dev/null || true; fi
+    wait "$saved_service_pid" 2>/dev/null || true
+    echo "$rc" > "$saved_run/exit.txt"
+    echo "cleanup_utc=$(date -u +%FT%TZ) arm=$saved_arm rc=$rc" | tee -a "$RUN/orchestrator.log"
   }
   trap cleanup EXIT INT TERM
   local ready=0
