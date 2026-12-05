@@ -1,6 +1,6 @@
 # T021.2 — Gemma4 12B MMLU-Pro final expansion acceptance
 
-Status: DONE — independent expansion gate PASS; authorized remaining suite completed and analyzed
+Status: DONE — independent expansion gate PASS; protocol audit and authorized aligned GPQA supplement complete
 
 ## Work area
 
@@ -27,7 +27,7 @@ Frozen source `9cc7b886cb`, tag `gemma4-12b-3090-l1-v1.0`; model `/data/sglang-h
 
 The frozen 4,200-item independent expansion completed. A=3,043/4,200 (72.4524%); C=3,052/4,200 (72.6667%); equal-subject paired C−A=+0.190476 pp, 95% stratified paired bootstrap CI [−0.714286,+1.071429] pp (30,000 replicates, seed 0). The lower endpoint is strictly greater than −2.00 pp; the prespecified gate PASSes. A/C live prompt IDs match 4,200/4,200 and both usage-token audits match 4,200/4,200. This remains independent evidence, not equivalence; historical T021 and prior shared-840 results remain distinct.
 
-The authorized remaining suite is complete. Using only valid A/B artifacts and the C-only authorized run, MMLU-Pro strict scores are A 603/840, B 414/840, C 395/840; paired C−A −24.76 pp [−28.21,−21.31]. GPQA: A 116/198, B 108/198, C 97/198; paired C−A −9.60 pp [−16.16,−3.03]. IFEval prompt-level strict: A 475/541, B 468/541, C 475/541; C−A +0.00 pp [−1.85,+1.85]. MC2 mean per-question: A .6117, B .6089, C .6138; C−A +0.21 pp [+0.02,+0.41]. RULER: all nine authorized cells 40/40 per arm, zero request errors; pooled item score A .9383, B .9372, C .9272; C−A −1.11 pp [−1.89,−.39]. Paired percentile intervals use 30,000 resamples and seed 0. No all-suite equivalence/non-inferiority criterion was declared. Full tables, scoring provenance, exceptions and limitations: `runs/T0212-INDEPENDENT-CONFIRMATION-EXPANSION.md`; reproducible analyzer: `runs/analyze_t0212_remaining_suite.py`; raw data: `/data/sglang-hicache/gemma4-12b/runs/t0212/expansion-20261203/remaining-suite-r1/`.
+The original authorized remainder is complete and preserved. Its MMLU-Pro A/B/C and GPQA A/B/C contrasts are protocol-confounded observations, not common-protocol quality estimates. The separately authorized aligned replays are: MMLU-Pro shared-840 common-chat A/B/C 622/840, 616/840, 616/840 (B−A −0.714 pp [−2.738,+1.310], B−C 0.000 pp [−2.024,+2.024]); GPQA common-chat on the same fixed 198 items A/B/C 109/198, 103/198, 115/198 (C−A +3.030 pp [−2.525,+8.586], B−A −3.030 pp [−9.091,+3.030], C−B +6.061 pp [0.000,+12.121]). Each aligned arm matched prompt IDs itemwise; the GPQA explicit budget, stop, route, concurrency, and scorer are recorded in the report. IFEval prompt-level strict remains 475/541, 468/541, 475/541; MC2 means .6117, .6089, .6138; RULER pooled scores .9383, .9372, .9272 (n=360 each); those three benchmarks were audited offline only and not rerun. Paired aligned intervals use 30,000 resamples and seed 0. No all-suite equivalence/non-inferiority criterion was declared. Full tables, scoring provenance, exceptions and limitations: `runs/T0212-INDEPENDENT-CONFIRMATION-EXPANSION.md`; reproducible analyzer: `runs/analyze_t0212_remaining_suite.py`; raw data: `/data/sglang-hicache/gemma4-12b/runs/t0212/expansion-20261203/remaining-suite-r1/`.
 
 C ran only the authorized 840 MMLU-Pro, 198 GPQA, 541 IFEval, 360 paired RULER, and 817 MC2 scope. A/B were not rerun. Earlier A duplicate attempts were excluded in favor of the later valid long2 outputs; invalid short-profile RULER requests remain preserved/excluded. The GPQA per-item scorer selects the later filtered record in the duplicated serialized sample stream and reconciles its totals to aggregate results. No production compute/configuration or historical scores were changed. C shutdown completed with zero outstanding requests; after cleanup services/ports were closed, GPU idle, lock free. Three pre-existing diagnostic Gemma edits were untouched and excluded from commits.
 
@@ -36,4 +36,4 @@ C ran only the authorized 840 MMLU-Pro, 198 GPQA, 541 IFEval, 360 paired RULER, 
 - [x] Freeze 4,200-item independent fixture/protocol; run A and C; verify prompt/usage parity; compute frozen −2 pp gate (PASS).
 - [x] Reuse completed A/B remainder outputs, run only authorized C scope, validate complete samples/errors, and close service/GPU/lock.
 - [x] Produce complete paired A/B/C suite analysis and update report/control state.
-- [ ] Commit and push task-owned changes, excluding pre-existing diagnostic source edits.
+- [x] Update the consolidated report, task state and commit/push task-owned controls and report; leave pre-existing diagnostic source edits excluded.

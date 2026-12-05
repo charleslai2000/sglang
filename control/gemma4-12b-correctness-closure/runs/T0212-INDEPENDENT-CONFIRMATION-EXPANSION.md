@@ -79,7 +79,47 @@ IFEval, TruthfulQA MC2, and RULER were checked offline only, per scope; no rerun
 - Keep the 4,200-item independent MMLU-Pro non-inferiority result separate; it is not implicated by the remaining-suite lm_eval bug and its prespecified gate remains PASS.
 - Retain original remaining-suite scores and paired tables unchanged as a record of the actual runs, but label the MMLU-Pro and GPQA A/B/C contrasts protocol-confounded. They do not establish model quality degradation, non-inferiority, equivalence, or a corrected score.
 - Do not rerun A/C, the 4,200-item gate, GPQA, IFEval, MC2 or RULER. The bounded B-only MMLU-Pro run must verify all 840 prompts/token IDs and request settings against reused live A/C records and preserve B's original e57afa2289 stock-compute identity. Do not score incomplete or failed attempts. If complete, it supplies a descriptive paired A/B/C common-chat result, not a new acceptance threshold.
-- For GPQA, the long prompt's outcome is wrong in all arms and does not establish truncation causality. No rerun is performed because the A-vs-B/C endpoint and stop mismatch cannot be repaired by a score-only change under this bounded scope.
+- The offline audit alone could not repair GPQA's A-vs-B/C endpoint and stop mismatch. The separately authorized aligned GPQA run recorded below supersedes that no-rerun disposition; it does not overwrite original observations or establish truncation causality.
 - No production source/configuration, benchmark dataset, scorer, acceptance rule, or historical score was changed. The offline audit used no GPU. Original samples and any selective B-only result remain distinct.
 
-**Final disposition:** expansion gate PASS is specific to its frozen independent fixture; original remaining-suite MMLU-Pro and GPQA contrasts remain protocol-confounded and descriptive only. The separate common-chat shared-840 A/B/C MMLU-Pro replay is now complete and internally prompt/request aligned (A=622, B=616, C=616), but is descriptive and does not replace historical results or satisfy a new acceptance gate. IFEval/MC2/RULER remain offline-audited observations. Do not claim overall T021.2 suite equivalence or cross-benchmark non-inferiority.
+**Final disposition:** see the superseding closure and aligned-GPQA results below. The original remaining-suite MMLU-Pro and GPQA scores remain historical protocol-confounded observations; the shared-840 common-chat MMLU-Pro comparison and aligned 198-item GPQA comparison are distinct descriptive replays. The independent 4,200-item MMLU-Pro expansion alone passes its frozen −2 pp gate. IFEval, TruthfulQA MC2, and RULER remain offline-audited observations. No overall suite equivalence or cross-benchmark non-inferiority is established.
+
+
+## Superseding closure: aligned GPQA Diamond A/B/C (2026-12-05)
+
+The authorized correction to the GPQA protocol audit is complete on the same frozen 198 GPQA Diamond items. The original remaining-suite GPQA scores above remain unchanged historical observations (A=116/198, B=108/198, C=97/198); the separate common-chat replay below is the aligned comparison and does not replace or pool those runs.
+
+### Protocol and validity
+
+- Each arm replayed the exact saved A chat message for each of the same 198 items, in the preserved item order, via `/v1/chat/completions`; Thinking OFF, temperature 0, seed 0, explicit `max_tokens=1024`, stop `</s>`, 16 workers. Scoring used the installed lm_eval `MultiChoiceRegexFilter` (`(\([A-Z]\))`, `group_select=-1`, ignore case/punctuation) and exact match to the preserved target.
+- A's live llama.cpp Jinja render and `/tokenize` (`add_special=true`) generated the reference prompt IDs. Both B and C locally rendered with the deployed Gemma tokenizer and matched those exact token-ID arrays item-by-item, 198/198. All arms report identical fixture-key SHA256 `4d7b4ee1deabc4b7b5efd1b1568846baee8f3c6703d9c6036236b382cb03f279`. Prompt-ID audit SHA256: A `d5d39db03655a9aeea03a03f2665fe6c61c1a4de98b303408494c6d4190d6011`; B and C `b5a8318a00e87a5724f120f41c6a0ffd79b98164e4bc7376233df5f325e91b7d`.
+- Core request settings match. B/C use the same frozen stock B and optimized C identities/configuration as the authorized T021.2 arms; both report `fp8_e5m2` KV. The runners also send `return_tokens=true` for instrumentation, which does not affect generation/scoring. The three live generations have 198/198 rows each, no request gaps, and all service wrappers recorded exit 0. Original B completion-route samples were not modified.
+- The explicit 1,024-token cap is part of the corrected protocol; an initial omitted-cap attempt and several complete responses whose cleanup trap failed are preserved under `gpqa-common-chat/invalid-attempt-unbounded/` and `partial-initial-a*` and excluded. Only the successful clean-wrapper A/B/C run is scored here. Its bounded serialized runner and per-arm client are `runs/run_t0212_gpqa_chat_pair.sh` and `runs/run_t0212_gpqa_chat_arm.py`; original artifacts are external at `/data/sglang-hicache/gemma4-12b/runs/t0212/expansion-20261203/remaining-suite-r1/gpqa-common-chat/{a,b,c}/`.
+
+### Aligned GPQA results
+
+| Arm | Correct / 198 | Accuracy | Finish: stop / length |
+|---|---:|---:|---:|
+| A | 109/198 | 55.05% | 144 / 54 |
+| B | 103/198 | 52.02% | 129 / 69 |
+| C | 115/198 | 58.08% | 135 / 63 |
+
+Paired item bootstrap: 30,000 resamples, seed 0, percentile 95% intervals. C−A = **+3.030 pp [−2.525,+8.586]** (19 C-only correct; 13 A-only; 96 both correct, 70 both wrong). B−A = **−3.030 pp [−9.091,+3.030]** (17 B-only; 23 A-only; 86 both correct, 72 both wrong). C−B = **+6.061 pp [0.000,+12.121]** (26 C-only; 14 B-only; 89 both correct, 69 both wrong). These are descriptive paired comparisons, not a predeclared equivalence/non-inferiority test. Prompt/stop/budget alignment repairs the protocol mismatch but does not identify a causal reason for any score difference; in particular, no truncation causality is claimed.
+
+### Five-benchmark disposition
+
+| Benchmark | Final evidence available | Interpretation |
+|---|---|---|
+| MMLU-Pro shared 840 | Common-chat A=622/840, B=616/840, C=616/840; B−A −0.714 pp [−2.738,+1.310], B−C 0.000 pp [−2.024,+2.024] | Descriptive aligned replay; distinct from the 4,200-item gate and historical completion-route scores. |
+| GPQA Diamond 198 | Common-chat A=109/198, B=103/198, C=115/198; paired C−A +3.030 pp [−2.525,+8.586] | Descriptive aligned replay above; original scores preserved as historical. |
+| IFEval 541 | Original A/B/C 475/541, 468/541, 475/541 | Offline audit only; no common-protocol rerun or new causal claim. |
+| TruthfulQA MC2 817 | Original mean A/B/C 0.6117, 0.6089, 0.6138 | Offline audit only; no rerun. |
+| RULER, nine paired cells | Original pooled item score A/B/C 0.9383/0.9372/0.9272 (n=360 per arm) | Offline audit only; no rerun. |
+
+The frozen independent MMLU-Pro expansion remains separate and passes its prespecified −2 pp gate: A=3,043/4,200, C=3,052/4,200, equal-subject C−A=+0.190476 pp, 95% CI [−0.714286,+1.071429]. This is the only predeclared non-inferiority conclusion. Five-benchmark coverage does not imply five aligned experiments: only shared-840 MMLU-Pro and GPQA received common-chat replays; IFEval, MC2 and RULER were deliberately left offline-only.
+
+### Closure and limitations
+
+All authorized evaluation tasks are complete without rerunning the 4,200-item test, original A/C MMLU-Pro, or IFEval/MC2/RULER. No fixture, scorer, acceptance threshold, production code/configuration, frozen optimization, historical result, or original route sample was changed. The original MMLU-Pro/GPQA remaining-suite contrasts remain protocol-confounded historical data; the separate aligned common-chat replays are descriptive and are not pooled with them. No overall suite equivalence or cross-benchmark non-inferiority is established.
+
+Final wrapper exit was 0 at `2026-12-05T17:29:56Z`; ports 31921–31923 were closed, GPU was 0% / 1 MiB, and `/tmp/f1-r16b-gpu-exclusive.lock` was free. Task-control commits are pushed to `3090-24g-hicache`; three pre-existing diagnostic edits in `python/sglang/srt/models/gemma4_causal.py`, `gemma4_mm.py`, and `gemma4_unified.py` remain untouched and uncommitted.

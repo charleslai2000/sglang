@@ -1,10 +1,10 @@
 # Frontier
 
 ## gemma4-12b-correctness-closure
-- T021.2 fixed quality suite — DONE; independent expansion gate PASS; remaining three-arm suite completed
-  - frontier: A/B/C remainder analyzed from preserved outputs; C-only authorized scope respected. The expansion's −2 pp lower-bound gate passes, but shared-840 MMLU-Pro has a distinct large A–C gap. Other paired results and exclusions are in the report. No equivalence claim, historical score changes, or production compute/configuration changes.
+- T021.2 fixed quality suite — DONE; independent 4,200-item MMLU-Pro gate PASS; aligned shared-840 MMLU-Pro and 198-item GPQA replays complete
+  - frontier: Original remaining-suite MMLU-Pro/GPQA contrasts are preserved as protocol-confounded historical observations. The two aligned common-chat replays are descriptive; IFEval, MC2 and RULER remain offline-only. No suite-wide equivalence or cross-benchmark non-inferiority claim. Report includes complete protocol, paired CIs, limitations, remote commit, worktree and GPU state.
   - task: control/gemma4-12b-correctness-closure/tasks/T0212-full-logit-closure.md
-  - evidence: control/gemma4-12b-correctness-closure/runs/T0212-INDEPENDENT-CONFIRMATION-EXPANSION.md; raw outputs `/data/sglang-hicache/gemma4-12b/runs/t0212/expansion-20261203/remaining-suite-r1/`.
+  - evidence: control/gemma4-12b-correctness-closure/runs/T0212-INDEPENDENT-CONFIRMATION-EXPANSION.md; GPQA artifacts `/data/sglang-hicache/gemma4-12b/runs/t0212/expansion-20261203/remaining-suite-r1/gpqa-common-chat/`.
 
 ## gemma4-humming-w4a16
 - T012 Humming W4A16 GEMM — DONE (weight/correctness PASS; C-8 L1-only +12.71%; three-tier +8.90%; scoped opt-in retained)
