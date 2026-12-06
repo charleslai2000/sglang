@@ -17,7 +17,7 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--model-dir", default="/data/sglang-hicache/gemma4-12b/model")
     parser.add_argument("--device", default="cuda")
-    parser.add_argument("--report", default="")
+    parser.add_argument("--report", default="control/sglang-1.0-gemma4-12b-l1-migration/runs/gemma4-gguf-embedding-oracle-result.json")
     args = parser.parse_args()
     path = f"{args.model_dir}/gemma-4-12b-it-qat-q4_0.gguf"
     reader = gguf.GGUFReader(path)
