@@ -9,7 +9,8 @@
 - v1.0 has built-in `fp8_e5m2` and platform KV dtype registration; the release does not register built-in Extent in `StorageBackendFactory` per exact-source audit (verify source before future use).
 - v1.0 includes Gemma4 causal/multimodal/unified model support. The carried `gemma4_text` GGUF name map and fail-closed 667-tensor coverage validator exist on the current branch; revalidation and tests passed as recorded below.
 - The isolated venv `/home/ubuntu/venvs/sglang-v1.0-m02` is installed; PyTorch 2.14.1+cu130, Transformers 5.19.0, FlashInfer 0.7.4, Humming 0.1.18, TileLang 0.1.12 and sglang-kernel 0.4.11 are present. `pytest` is absent; the existing `unittest`-compatible regression was run directly. RTX 3090 SM86 detected.
-- Generic v1.0 GGUF Q4_0/Q6_K route lacks the accepted Humming conversion/CTA2, fused Q6_K LM head, and FA2 ragged extend/prefix-budget path.
+- Frozen `config.json` sets `num_kv_shared_layers=0`; user disposition is to retain official independent Full/SWA pools and not port old cross-layer aliasing. Bounded live GGUF load+inference wrapper: `runs/run-v1-load.sh`. The global GPU lock is occupied despite idle RTX3090, so no duplicate workload will be launched.
+- Generic v1.0 GGUF Q4_0/Q6_K route lacks accepted Humming conversion/CTA2, fused Q6_K LM head, and FA2 ragged extend/prefix-budget path.
 - Old HiCache worktree has three pre-existing Gemma diagnostic source changes; leave unchanged.
 
 ## Frozen references
