@@ -12,6 +12,7 @@ mkdir -p "$OUT"
 exec 9>"$LOCK"
 if ! flock -n 9; then echo "GPU lock is busy: $LOCK" >&2; exit 75; fi
 printf 'start=%s\n' "$(date -Is)" | tee "$OUT/run.txt"
+printf 'out_dir=%s\n' "$OUT" | tee -a "$OUT/run.txt"
 printf 'lock=%s\n' "$LOCK" | tee -a "$OUT/run.txt"
 printf 'gpu_snapshot=%s\n' "$(nvidia-smi --query-gpu=uuid,memory.used,memory.free,utilization.gpu --format=csv,noheader | tr '\n' ';')" | tee -a "$OUT/run.txt"
 printf 'port_snapshot=%s\n' "$(ss -ltnp | grep -E ':(300|301|302)[0-9][0-9] ' || true)" | tee -a "$OUT/run.txt"

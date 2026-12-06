@@ -1,0 +1,7 @@
+start=2026-12-06T16:45:28+00:00
+lock=/tmp/f1-r16b-gpu-exclusive.lock
+gpu=GPU-2e3ed202-3655-d919-0a64-259209bc6587, 1 MiB, 24124 MiB, 0 %
+port=30222
+command=run-v1-load.sh PORT=30222
+task=bg_fd955670da2e7492
+actual_output_dir=load-20261206T164533Z
