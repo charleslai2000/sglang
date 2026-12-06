@@ -30,18 +30,19 @@ def make_config(layer_types, num_hidden_layers=None, attention_k_eq_v=False):
 
 
 class TestGemma4GGUFNameMap(CustomTestCase):
-    def test_map_omits_only_shared_v_projection_on_full_layers(self):
+    def test_map_omits_shared_v_only_when_config_declares_tying(self):
+        layer_types = ["sliding_attention", "full_attention"]
         mapping = build_gemma4_name_map(
-            make_config(
-                ["sliding_attention", "full_attention"], attention_k_eq_v=True
-            )
+            make_config(layer_types, attention_k_eq_v=True)
         )
+        untied_mapping = build_gemma4_name_map(make_config(layer_types))
 
         self.assertEqual(
             mapping["blk.0.attn_v.weight"],
             "model.layers.0.self_attn.v_proj.weight",
         )
         self.assertNotIn("blk.1.attn_v.weight", mapping)
+        self.assertIn("blk.1.attn_v.weight", untied_mapping)
         self.assertEqual(
             mapping["blk.1.attn_k.weight"],
             "model.layers.1.self_attn.k_proj.weight",
