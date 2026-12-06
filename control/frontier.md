@@ -1,5 +1,10 @@
 # Frontier
 
+## sglang-v1-migration
+- T001 M01 SGLang v1.0.0 migration research — DONE
+  - frontier: Read-only report and recommendation are complete; commit `182de2c8005bad604af605ef6551aa152732e9a3` is pushed and synced. Await architecture review; no migration implementation or regression workload is authorized by this study.
+  - task: control/sglang-v1-migration/tasks/T001-m01-v1-migration-research.md
+
 ## gemma4-12b-correctness-closure
 - T021.2 fixed quality suite — DONE; independent 4,200-item MMLU-Pro gate PASS; aligned shared-840 MMLU-Pro and 198-item GPQA replays complete
   - frontier: Original remaining-suite MMLU-Pro/GPQA contrasts are preserved as protocol-confounded historical observations. The two aligned common-chat replays are descriptive; IFEval, MC2 and RULER remain offline-only. No suite-wide equivalence or cross-benchmark non-inferiority claim. Report includes complete protocol, paired CIs, limitations, remote commit, worktree and GPU state.
