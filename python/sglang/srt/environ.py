@@ -1370,6 +1370,10 @@ class Envs:
     SGLANG_HUMMING_INPUT_QUANT_CONFIG = EnvJSON(None)
     SGLANG_HUMMING_USE_F16_ACCUM = EnvBool(False)
     SGLANG_HUMMING_MOE_GEMM_TYPE = EnvStr("")
+    # Convert eligible loaded GGUF Q4_0 linear weights to Humming W4A16.
+    SGLANG_GGUF_HUMMING = EnvBool(False)
+    # Use Humming CTA2 decode tuning for converted GGUF linear layers.
+    SGLANG_HUMMING_DECODE_TUNING = EnvStr("")
 
     # ===================================================================
     # FlashInfer, FlashMLA, and TRT-LLM

@@ -464,6 +464,17 @@ class GGUFLinearMethod(LinearMethodBase):
         # For MergedColumnParallelLinear and QKVParallelLinear, we need to
         # materialize the padded weight parameter for CUDA Graph compatibility.
         self._create_padded_weight_param(layer)
+        if _is_cuda:
+            # Keep Humming optional and load it only after the GGUF payload and
+            # merged-shard offsets are fully materialized. Unsupported layers
+            # remain on the exact native GGUF route.
+            from sglang.srt.layers.quantization.gguf_humming import (
+                maybe_convert_layer,
+                record_module_memory,
+            )
+
+            converted = maybe_convert_layer(layer, self.params_dtype)
+            record_module_memory(layer, converted)
 
     def _create_padded_weight_param(self, layer: torch.nn.Module):
         """Create padded weight parameter for GGUF MergedLinear layer."""
@@ -509,6 +520,11 @@ class GGUFLinearMethod(LinearMethodBase):
         x: torch.Tensor,
         bias: torch.Tensor | None = None,
     ) -> torch.Tensor:
+        if getattr(layer, "is_humming_converted", False):
+            from sglang.srt.layers.quantization.gguf_humming import apply_humming
+
+            return apply_humming(layer, x, bias)
+
         shard_id = layer.qweight.shard_id
 
         if shard_id:
