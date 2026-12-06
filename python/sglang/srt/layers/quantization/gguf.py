@@ -131,6 +131,8 @@ class GGUFConfig(QuantizationConfig):
         from sglang.srt.layers.moe.fused_moe_triton import FusedMoE
         from sglang.srt.layers.vocab_parallel_embedding import VocabParallelEmbedding
 
+        if getattr(layer, "gguf_embedding_forward", False):
+            return GGUFEmbeddingMethod(self)
         if isinstance(layer, LinearBase):
             if is_layer_skipped_gguf(prefix, self.modules_to_not_convert):
                 return UnquantizedLinearMethod()
@@ -437,6 +439,8 @@ class GGUFLinearMethod(LinearMethodBase):
         )
         set_weight_attrs(qweight, extra_weight_attrs)
         layer.register_parameter("qweight", qweight)
+        if getattr(layer, "gguf_embedding_forward", False):
+            layer.qweight.tensor_shape = tensor_shape
 
         qweight_type = Parameter(
             torch.empty(len(output_partition_sizes), dtype=torch.uint8),
@@ -461,6 +465,18 @@ class GGUFLinearMethod(LinearMethodBase):
             raise ValueError(
                 f"Unsupported GGUF quantization type {qweight_type} in layer {layer}."
             )
+        # Gemma4 GGUF vocab modules retain the packed tensor for lookup and the
+        # tied LM head. Record their storage without converting Q6_K to Humming.
+        from sglang.srt.layers.vocab_parallel_embedding import VocabParallelEmbedding
+
+        if isinstance(layer, VocabParallelEmbedding):
+            if _is_cuda:
+                from sglang.srt.layers.quantization.gguf_humming import (
+                    record_module_memory,
+                )
+
+                record_module_memory(layer, False)
+            return
         # For MergedColumnParallelLinear and QKVParallelLinear, we need to
         # materialize the padded weight parameter for CUDA Graph compatibility.
         self._create_padded_weight_param(layer)
@@ -524,6 +540,18 @@ class GGUFLinearMethod(LinearMethodBase):
             from sglang.srt.layers.quantization.gguf_humming import apply_humming
 
             return apply_humming(layer, x, bias)
+
+        # Gemma4 TP=1 aliases its quantized vocabulary module as lm_head.
+        # Its weight/type are qweight/qweight_type, not a dense `.weight`.
+        from sglang.srt.layers.vocab_parallel_embedding import VocabParallelEmbedding
+
+        if isinstance(layer, VocabParallelEmbedding):
+            qtype = layer.qweight_type.weight_type
+            if x.shape[0] == 0:
+                return torch.empty(
+                    (x.shape[0], layer.num_embeddings), dtype=x.dtype, device=x.device
+                )
+            return fused_mul_mat_gguf(x, layer.qweight, qtype)
 
         shard_id = layer.qweight.shard_id
 
@@ -664,6 +692,27 @@ class GGUFEmbeddingMethod(GGUFLinearMethod):
         quant_config: The GGUF quantization config.
     """
 
+    def create_weights(
+        self,
+        layer: torch.nn.Module,
+        input_size_per_partition: int,
+        output_partition_sizes: list[int],
+        input_size: int,
+        output_size: int,
+        params_dtype: torch.dtype,
+        **extra_weight_attrs,
+    ):
+        super().create_weights(
+            layer,
+            input_size_per_partition,
+            output_partition_sizes,
+            input_size,
+            output_size,
+            params_dtype,
+            **extra_weight_attrs,
+        )
+        layer.qweight.tensor_shape = (output_size, input_size)
+
     def embedding(self, layer: torch.nn.Module, x: torch.Tensor) -> torch.Tensor:
         qweight = layer.qweight
         qweight_type = layer.qweight_type.weight_type
@@ -767,9 +816,10 @@ class GGUFLinearAscendMethod(LinearMethodBase):
             raise ValueError(
                 f"Unsupported GGUF quantization type {WeightType(qweight_type)} in layer."
             )
-        self._create_padded_weight_param(layer)
-        # Pre-dequantize weights for faster inference
-        self._pre_dequantize_weights(layer)
+        # Keep the packed payload/type intact for the embedding lookup. TP=1
+        # Gemma4 ties this module as its LM head and logits dispatches through
+        # the GGUF embedding method; generic linear post-processing would turn
+        # the table into a dense matrix and discard the GGML quantization type.
 
     def _create_padded_weight_param(self, layer: torch.nn.Module):
         """Create padded weight parameter for GGUF MergedLinear layer."""

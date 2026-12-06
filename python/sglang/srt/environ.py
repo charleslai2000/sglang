@@ -1370,8 +1370,12 @@ class Envs:
     SGLANG_HUMMING_INPUT_QUANT_CONFIG = EnvJSON(None)
     SGLANG_HUMMING_USE_F16_ACCUM = EnvBool(False)
     SGLANG_HUMMING_MOE_GEMM_TYPE = EnvStr("")
+    # Gemma4 SWA token floor, used with the official Full/SWA pool split.
+    SGLANG_GEMMA4_SWA_POOL_TOKENS = EnvInt(0)
     # Convert eligible loaded GGUF Q4_0 linear weights to Humming W4A16.
     SGLANG_GGUF_HUMMING = EnvBool(False)
+    # Rows per temporary tile when converting a GGUF matrix to Humming.
+    SGLANG_GGUF_HUMMING_CHUNK_ROWS = EnvInt(512)
     # Use Humming CTA2 decode tuning for converted GGUF linear layers.
     SGLANG_HUMMING_DECODE_TUNING = EnvStr("")
 

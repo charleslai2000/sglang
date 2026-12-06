@@ -1,0 +1,8 @@
+start=2026-12-06T11:18:33+00:00
+lock=/tmp/f1-r16b-gpu-exclusive.lock
+gpu_snapshot=GPU-2e3ed202-3655-d919-0a64-259209bc6587, 1 MiB, 24124 MiB, 0 %;
+port_snapshot=
+command=python -m sglang.launch_server --model-path /data/sglang-hicache/gemma4-12b/model/gemma-4-12b-it-qat-q4_0.gguf --tokenizer-path /data/sglang-hicache/gemma4-12b/model --served-model-name gemma4-12b --host 127.0.0.1 --port 30221 --tp-size 1 --device cuda --kv-cache-dtype fp8_e5m2 --attention-backend triton --mem-fraction-static 0.96 --max-total-tokens 1146880 --context-length 32768 --max-running-requests 32 --swa-full-tokens-ratio 0.8 --chunked-prefill-size 2048 --disable-prefill-cuda-graph --trust-remote-code --load-format gguf
+server_pid=626958
+client_rc=124
+end=2026-12-06T11:21:04+00:00

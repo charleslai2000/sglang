@@ -96,7 +96,6 @@ def get_attention_sliding_window_size(config):
 
 
 Gemma4MLP = Gemma3MLP
-Gemma4TextScaledWordEmbedding = Gemma3TextScaledWordEmbedding
 
 
 def load_tied_lm_head(
@@ -872,6 +871,73 @@ class Gemma4DecoderLayer(nn.Module):
         return hidden_states
 
 
+def _is_gguf_quant(quant_config) -> bool:
+    return quant_config is not None and quant_config.get_name() == "gguf"
+
+
+class Gemma4GGUFTextEmbedding(VocabParallelEmbedding):
+    """Quantized Gemma4 embedding that preserves GGUF lookup and tied head."""
+
+    def __init__(
+        self, num_embeddings: int, embedding_dim: int, embed_scale: float,
+        quant_config, prefix: str,
+    ) -> None:
+        super().__init__(
+            num_embeddings,
+            embedding_dim,
+            quant_config=quant_config,
+            prefix=prefix,
+            enable_tp=False,
+        )
+        # Keep GGUF's logical (rows, K) metadata; payload bytes are packed and
+        # must not be interpreted as a dense vocabulary matrix.
+        if hasattr(self, "qweight"):
+            self.qweight.tensor_shape = (num_embeddings, embedding_dim)
+        self.embed_scale = embed_scale
+
+    def forward(self, input_ids: torch.Tensor) -> torch.Tensor:
+        return super().forward(input_ids) * self.embed_scale
+
+
+class Gemma4TextScaledWordEmbedding(Gemma3TextScaledWordEmbedding):
+    """Gemma4 embedding wrapper that consumes packed GGUF vocab tables."""
+
+    gguf_embedding_forward = True
+
+    @staticmethod
+    def load_gguf_weight(param, loaded_weight):
+        from torch.nn.parameter import UninitializedParameter
+
+        if getattr(param, "is_gguf_weight_type", False):
+            param.weight_type = loaded_weight.item()
+            if isinstance(param, UninitializedParameter):
+                param.materialize((1,), dtype=loaded_weight.dtype)
+            param.data.copy_(loaded_weight.reshape_as(param))
+            return
+        if isinstance(param, UninitializedParameter):
+            param.materialize(tuple(loaded_weight.shape), dtype=loaded_weight.dtype)
+        param.data.copy_(loaded_weight)
+
+    def forward(self, input_ids: torch.Tensor):
+        from sglang.srt.layers.quantization.gguf import (
+            GGUFEmbeddingMethod,
+            apply_gguf_embedding,
+        )
+
+        if isinstance(self.quant_method, GGUFEmbeddingMethod):
+            qweight = self.qweight
+            qtype = self.qweight_type.weight_type
+            output = apply_gguf_embedding(
+                input_ids,
+                qweight,
+                qtype,
+                self.embedding_dim,
+                dtype=self.quant_method.params_dtype,
+            )
+            return output * self.embed_scale
+        return super().forward(input_ids)
+
+
 class Gemma4TextModel(PreTrainedModel):
     def __init__(
         self,
@@ -923,12 +989,21 @@ class Gemma4TextModel(PreTrainedModel):
                 )
 
         if self.pp_group.is_first_rank:
-            self.embed_tokens = Gemma4TextScaledWordEmbedding(
-                config.vocab_size,
-                config.hidden_size,
-                self.padding_idx,
-                embed_scale=self.config.hidden_size**0.5,  # embedded normalizer
-            )
+            if _is_gguf_quant(quant_config):
+                self.embed_tokens = Gemma4GGUFTextEmbedding(
+                    config.vocab_size,
+                    config.hidden_size,
+                    embed_scale=self.config.hidden_size**0.5,
+                    quant_config=quant_config,
+                    prefix=add_prefix("embed_tokens", prefix),
+                )
+            else:
+                self.embed_tokens = Gemma4TextScaledWordEmbedding(
+                    config.vocab_size,
+                    config.hidden_size,
+                    self.padding_idx,
+                    embed_scale=self.config.hidden_size**0.5,
+                )
         else:
             self.embed_tokens = PPMissingLayer()
 
@@ -1481,6 +1556,20 @@ class Gemma4ForCausalLM(PreTrainedModel):
         for name, loaded_weight in weights:
             name = name.replace("model.language_model.", "model.")
 
+            # GGUF rewrites quantized destination names to qweight/qweight_type.
+            # Gemma4's TP=1 tied LM head aliases the embedding module, so retain
+            # the logical embedding prefix and load its packed tensors directly.
+            if name.startswith("model.embed_tokens.") and name.endswith(
+                (".qweight", ".qweight_type")
+            ):
+                param = params_dict.get(name)
+                if param is None:
+                    continue
+                weight_loader = getattr(param, "weight_loader", default_weight_loader)
+                weight_loader(param, loaded_weight)
+                loaded_params.add(name)
+                continue
+
             # HF has router.per_expert_scale and experts.* on the decoder layer;
             # remap into our moe.* subtree since Gemma4MoE owns both.
             name = name.replace(".router.per_expert_scale", ".moe.per_expert_scale")
@@ -1599,6 +1688,17 @@ class Gemma4ForCausalLM(PreTrainedModel):
                         )
                         weight_loader(param, loaded_weight)
                         loaded_params.add(name)
+        # The tied TP=1 GGUF vocabulary module consumes packed qweight names
+        # rather than a dense `.weight`; count the complete packed pair as the
+        # initialized logical embedding parameter.
+        if (
+            self.pp_group.world_size == 1
+            and self.config.tie_word_embeddings
+            and "model.embed_tokens.qweight" in loaded_params
+            and "model.embed_tokens.qweight_type" in loaded_params
+        ):
+            loaded_params.add("model.embed_tokens.weight")
+
         unloaded_params = params_dict.keys() - loaded_params
         if unloaded_params:
             param_names = set(dict(self.named_parameters()).keys())
