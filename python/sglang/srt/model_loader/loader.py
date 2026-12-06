@@ -3111,13 +3111,20 @@ class GGUFModelLoader(BaseModelLoader):
                 "Please install gguf via `pip install gguf` to use gguf quantizer."
             ) from err
 
-        from sglang.srt.model_loader.gguf_name_maps import GGUF_HF_NAME_MAP_BUILDERS
+        from sglang.srt.model_loader.gguf_name_maps import (
+            GGUF_HF_NAME_MAP_BUILDERS,
+            GGUF_HF_NAME_MAP_VALIDATORS,
+        )
 
         config = model_config.hf_config
         model_type = config.model_type
         name_map_builder = GGUF_HF_NAME_MAP_BUILDERS.get(model_type)
         if name_map_builder is not None:
-            return name_map_builder(config)
+            name_map = name_map_builder(config)
+            validator = GGUF_HF_NAME_MAP_VALIDATORS.get(model_type)
+            if validator is not None:
+                validator(model_config.model_path, name_map, config)
+            return name_map
 
         # hack: ggufs have a different name than transformers
         if model_type == "cohere":

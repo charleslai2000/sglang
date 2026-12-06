@@ -64,9 +64,88 @@ def build_muse_glimmer_name_map(config: PretrainedConfig) -> Dict[str, str]:
     return name_map
 
 
+_GEMMA4_GLOBAL_TENSORS = {
+    "token_embd.weight": "model.embed_tokens.weight",
+    "output_norm.weight": "model.norm.weight",
+    # Present only when the checkpoint does not tie the LM head.
+    "output.weight": "lm_head.weight",
+}
+
+_GEMMA4_LAYER_TENSORS = {
+    "attn_norm.weight": "input_layernorm.weight",
+    "post_attention_norm.weight": "post_attention_layernorm.weight",
+    "ffn_norm.weight": "pre_feedforward_layernorm.weight",
+    "post_ffw_norm.weight": "post_feedforward_layernorm.weight",
+    "attn_q.weight": "self_attn.q_proj.weight",
+    "attn_k.weight": "self_attn.k_proj.weight",
+    "attn_v.weight": "self_attn.v_proj.weight",
+    "attn_output.weight": "self_attn.o_proj.weight",
+    "attn_q_norm.weight": "self_attn.q_norm.weight",
+    "attn_k_norm.weight": "self_attn.k_norm.weight",
+    "ffn_gate.weight": "mlp.gate_proj.weight",
+    "ffn_up.weight": "mlp.up_proj.weight",
+    "ffn_down.weight": "mlp.down_proj.weight",
+    "layer_output_scale.weight": "layer_scalar",
+}
+
+_GEMMA4_SKIPPED_TENSORS = {"rope_freqs.weight"}
+
+
+def build_gemma4_name_map(config: PretrainedConfig) -> Dict[str, str]:
+    """Build the GGUF-to-HF map for SGLang's Gemma4 text model.
+
+    The QAT target shares K/V projection weights on full-attention layers:
+    their GGUF tensors omit V, and the Gemma4 model loader duplicates K into
+    both fused-QKV shards. Sliding-window layers retain independent K and V.
+    """
+    layer_types = list(getattr(config, "layer_types", ()) or ())
+    num_layers = int(config.num_hidden_layers)
+    if len(layer_types) != num_layers:
+        raise ValueError(
+            f"Gemma4 GGUF mapping requires {num_layers} layer_types, got {len(layer_types)}"
+        )
+    name_map = dict(_GEMMA4_GLOBAL_TENSORS)
+    for layer in range(num_layers):
+        shared_kv = getattr(config, "attention_k_eq_v", False)
+        full_attention = layer_types[layer] == "full_attention"
+        for gguf_suffix, hf_suffix in _GEMMA4_LAYER_TENSORS.items():
+            if gguf_suffix == "attn_v.weight" and shared_kv and full_attention:
+                continue
+            name_map[f"blk.{layer}.{gguf_suffix}"] = (
+                f"model.layers.{layer}.{hf_suffix}"
+            )
+    return name_map
+
+
+def validate_gemma4_gguf_coverage(
+    gguf_path: str, name_map: Dict[str, str], config: PretrainedConfig
+) -> None:
+    """Reject target GGUF tensors without model consumers or required tensors."""
+    import gguf
+
+    reader = gguf.GGUFReader(gguf_path)
+    tensor_names = {tensor.name for tensor in reader.tensors}
+    unmapped = tensor_names - set(name_map) - _GEMMA4_SKIPPED_TENSORS
+    if unmapped:
+        preview = ", ".join(repr(name) for name in sorted(unmapped)[:8])
+        raise RuntimeError(
+            f"Gemma4 GGUF has {len(unmapped)} tensors with no model consumer: {preview}"
+        )
+    missing = set(name_map) - tensor_names - {"output.weight"}
+    if missing:
+        preview = ", ".join(repr(name) for name in sorted(missing)[:8])
+        raise RuntimeError(
+            f"Gemma4 GGUF is missing {len(missing)} required tensors: {preview}"
+        )
+
+
 # Keyed by HF ``config.model_type`` (loader.py looks it up with that), which is
-# not the GGUF ``general.architecture`` that GGUF_NATIVE_CONFIG_BUILDERS uses:
-# llama.cpp spells the arch "muse-glimmer" while the HF config says "muse_glimmer".
+# distinct from GGUF ``general.architecture`` (``gemma4`` vs ``gemma4_text``).
 GGUF_HF_NAME_MAP_BUILDERS: Dict[str, Callable[[PretrainedConfig], Dict[str, str]]] = {
+    "gemma4_text": build_gemma4_name_map,
     "muse_glimmer": build_muse_glimmer_name_map,
 }
+
+GGUF_HF_NAME_MAP_VALIDATORS: Dict[
+    str, Callable[[str, Dict[str, str], PretrainedConfig], None]
+] = {"gemma4_text": validate_gemma4_gguf_coverage}
