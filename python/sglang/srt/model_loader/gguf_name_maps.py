@@ -94,9 +94,10 @@ _GEMMA4_SKIPPED_TENSORS = {"rope_freqs.weight"}
 def build_gemma4_name_map(config: PretrainedConfig) -> Dict[str, str]:
     """Build the GGUF-to-HF map for SGLang's Gemma4 text model.
 
-    The QAT target shares K/V projection weights on full-attention layers:
-    their GGUF tensors omit V, and the Gemma4 model loader duplicates K into
-    both fused-QKV shards. Sliding-window layers retain independent K and V.
+    When the config declares ``attention_k_eq_v``, full-attention layers share
+    K/V projection weights: their GGUF tensors omit V and the Gemma4 loader
+    duplicates K into both fused-QKV shards. Sliding-window layers retain
+    independent K and V.
     """
     layer_types = list(getattr(config, "layer_types", ()) or ())
     num_layers = int(config.num_hidden_layers)
@@ -125,13 +126,17 @@ def validate_gemma4_gguf_coverage(
 
     reader = gguf.GGUFReader(gguf_path)
     tensor_names = {tensor.name for tensor in reader.tensors}
+    skipped = tensor_names & _GEMMA4_SKIPPED_TENSORS
+    if skipped - {"rope_freqs.weight"}:
+        raise RuntimeError(f"Unexpected Gemma4 GGUF metadata tensors: {sorted(skipped)}")
     unmapped = tensor_names - set(name_map) - _GEMMA4_SKIPPED_TENSORS
     if unmapped:
         preview = ", ".join(repr(name) for name in sorted(unmapped)[:8])
         raise RuntimeError(
             f"Gemma4 GGUF has {len(unmapped)} tensors with no model consumer: {preview}"
         )
-    missing = set(name_map) - tensor_names - {"output.weight"}
+    allowed_absent = {"output.weight"} if config.tie_word_embeddings else set()
+    missing = set(name_map) - tensor_names - allowed_absent
     if missing:
         preview = ", ".join(repr(name) for name in sorted(missing)[:8])
         raise RuntimeError(

@@ -81,6 +81,10 @@ class TestGemma4GGUFNameMap(CustomTestCase):
         mapping = build_gemma4_name_map(config)
         self.assertEqual(len(mapping), 667)
         validate_gemma4_gguf_coverage(str(GGUF_PATH), mapping, config)
+        self.assertEqual(config.num_hidden_layers, 48)
+        self.assertEqual(
+            set(config.layer_types), {"full_attention", "sliding_attention"}
+        )
         self.assertEqual(raw_config["model_type"], config.model_type)
 
         # Exercise the actual loader dispatch without allocating model weights.
@@ -89,6 +93,17 @@ class TestGemma4GGUFNameMap(CustomTestCase):
         loader = object.__new__(GGUFModelLoader)
         model_config = SimpleNamespace(hf_config=config, model_path=str(GGUF_PATH))
         self.assertEqual(loader._get_gguf_weights_map(model_config), mapping)
+
+    def test_coverage_rejects_missing_untied_output_tensor(self):
+        if not GGUF_PATH.is_file():
+            self.skipTest("local frozen Gemma4 GGUF is unavailable")
+        config = AutoConfig.from_pretrained(
+            MODEL_DIR, trust_remote_code=True, local_files_only=True
+        )
+        mapping = build_gemma4_name_map(config)
+        config.tie_word_embeddings = False
+        with self.assertRaisesRegex(RuntimeError, "missing 1 required tensors"):
+            validate_gemma4_gguf_coverage(str(GGUF_PATH), mapping, config)
 
     def test_coverage_rejects_unmapped_tensor(self):
         try:
