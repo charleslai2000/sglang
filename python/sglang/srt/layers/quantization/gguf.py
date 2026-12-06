@@ -402,15 +402,27 @@ def apply_gguf_embedding(
         x_flat = x.flatten()
         assert hidden_size == qweight.shape[1] // type_size * block_size
         quant = torch.index_select(qweight, dim=0, index=x_flat)
-        # The released CUDA dequant kernel's multi-row Q6_K path corrupts rows
-        # after the first; decode selected rows independently until the kernel
-        # is fixed. This is a one-time lookup path, not the tied LM-head GEMM.
-        dequant_rows = [
-            ggml_dequantize(quant[i : i + 1], qweight_type, hidden_size, 1, dtype)
-            for i in range(quant.shape[0])
-        ]
-        dequant = torch.cat(dequant_rows, dim=1)
-        return dequant.to(dtype).transpose(0, 1).contiguous().view(*x.shape, hidden_size)
+        if qweight_type == WeightType.Q6_K and quant.is_cuda:
+            # The bundled CUDA Q6_K kernel corrupts multi-row batches. Decode
+            # each selected token separately; the gguf CPU oracle agrees with
+            # single-row CUDA to 1.1e-4 max FP32 absolute error.
+            dequant_rows = [
+                ggml_dequantize(
+                    quant[i : i + 1], qweight_type, hidden_size, 1, dtype
+                )
+                for i in range(quant.shape[0])
+            ]
+            dequant = torch.cat(dequant_rows, dim=1)
+            return (
+                dequant.to(dtype)
+                .transpose(0, 1)
+                .contiguous()
+                .view(*x.shape, hidden_size)
+            )
+        dequant = ggml_dequantize(
+            quant, qweight_type, hidden_size, x_flat.shape[0], dtype
+        )
+        return dequant.view(*x.shape, hidden_size)
     else:
         qweight_type = WeightType(qweight_type)
         raise NotImplementedError(f"Unsupported GGUF quantization type: {qweight_type}")

@@ -1,19 +1,36 @@
 {
   "tensor": "token_embd.weight",
   "qtype": "Q6_K",
-  "packed_shape": [262144, 3150],
-  "logical_shape": [262144, 3840],
-  "selected_embedding_ids": [0, 1, 2, 42, 256, 1024, 4096, 8192, 16384, 32768, 65535, 262143],
+  "packed_shape": [
+    262144,
+    3150
+  ],
+  "logical_shape": [
+    262144,
+    3840
+  ],
+  "embedding_ids": [
+    0,
+    1,
+    2,
+    42,
+    256,
+    1024,
+    4096,
+    8192,
+    16384,
+    32768,
+    65535,
+    262143
+  ],
   "embedding_scale": 61.96773353931867,
   "embedding_max_abs_error_vs_bf16_oracle": 0.03125,
-  "lm_head_shape": [3, 262144],
+  "lm_head_shape": [
+    3,
+    262144
+  ],
   "lm_head_selected_rows_max_abs_error": 0.0029250383377075195,
-  "embedding_and_head_storage_ptr_same": true,
-  "output_scaling": "none; compared raw hidden @ dequantized tied rows",
-  "independent_matrix_dequant_check": {
-    "rows": 6,
-    "max_abs_error_fp32": 0.00010681152,
-    "mean_abs_error_fp32": 0.0000018882669
-  },
-  "observation": "bundled CUDA ggml_dequantize Q6_K is incorrect for batched N>1. Single-row calls agree with the gguf CPU reference."
+  "lm_head_storage_ptr": 130972511109120,
+  "embedding_storage_ptr": 130972511109120,
+  "output_scaling": "none; compared raw hidden @ dequantized tied rows"
 }
