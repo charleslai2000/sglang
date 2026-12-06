@@ -1,0 +1,9 @@
+# M02 independent v1.0 environment bootstrap intent
+
+Start: 2026-12-06 UTC, before dependency install. Owner: this M02 session. Active uv task `bg_f75c61ec85a23a5e`, started 2026-12-06; wrapper timeout 5400 s. First editable build failed on missing CMake while compiling `turbojpeg-sys`; CMake 4.5.1 was installed only in the isolated venv, then the bounded install was relaunched. Second attempt currently compiling official Rust extensions; monitor process and disk, expected completion is successful pinned installation.
+
+Target: `/home/ubuntu/venvs/sglang-v1.0-m02`, Python 3.12.3, fresh venv, separate from `/home/ubuntu/venvs/sglang-3090`; source is this clone at `168f85b3a1d85935da845cef2dd7fdd777329db1` plus its pushed M02 branch. CUDA toolkit is `/usr/local/cuda-12.9`, nvcc 12.9.86; host driver 580.178.04. User forbids driver or old environment changes.
+
+Action: resolve/install the official v1.0.0 full runtime dependencies from the release `python/pyproject.toml` in the fresh environment, adding this checkout editable only after dependencies install. Use exact release pins (notably torch 2.14.1, FlashInfer cu13 0.7.4, Humming cu13 0.1.18, TileLang 0.1.12, sglang-kernel 0.4.11). Initial verification is CPU-side import/version and CUDA extension availability only; no model load or GPU kernel until an explicitly bounded, lock-protected check is recorded. Disk before start: 47 GiB free. Check free space during the install and stop/install cleanup only its own process on failure; preserve pip/uv cache and logs.
+
+Command identity: `uv pip install --python /home/ubuntu/venvs/sglang-v1.0-m02/bin/python -e /home/ubuntu/workspaces/3rdparty/sglang-1.0/python` (official project dependency metadata); bounded 5400 s. Expected completion: successful dependency resolution, torch CUDA package and SGLang import/version recorded, no old environment changes.
