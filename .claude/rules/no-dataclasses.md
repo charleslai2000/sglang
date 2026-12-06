@@ -6,18 +6,17 @@ paths:
 # Use `msgspec.Struct`, not `@dataclass`
 
 Define data containers as `msgspec.Struct`. Do not add new
-`dataclasses.dataclass` (or `attrs`) — they weaken strict type checking and
-don't translate cleanly for multi-language support (e.g. the planned Rust migration).
+`dataclasses.dataclass` or `attrs` containers; they weaken strict type checking
+and do not translate cleanly to multi-language support.
 
 ```python
 import msgspec
 
-class LoadSnapshot(msgspec.Struct):   # prefer frozen= and omit_defaults=; kw_only= as needed
+class LoadSnapshot(msgspec.Struct):
     dp_rank: int = 0
-    tokens: list[int] = []            # mutable defaults are safe
+    tokens: list[int] = []
 ```
 
-- Methods / `@classmethod` constructors go on the `Struct`; see
-  `python/sglang/srt/managers/load_snapshot.py`.
-- New code only. Existing `@dataclass` is grandfathered — migrate opportunistically
-  while editing the file, not in drive-by sweeps.
+Methods and class constructors belong on the Struct when needed. This applies to
+new code; existing dataclasses are grandfathered and may be migrated while the
+file is already being edited, not in drive-by sweeps.
