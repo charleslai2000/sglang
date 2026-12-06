@@ -1,0 +1,23 @@
+# M02 missing-feature / source-delta audit — 2026-12-06
+
+## Already present on v1.0 target (do not port twice)
+
+- Gemma4 layer config and `layer_types` splitting, and `attention_k_eq_v` projection-weight sharing on Full-attention layers, are present.
+- `gemma4_text` GGUF map and coverage gate are already on this branch (`f304967cf7` plus follow-ups); the five existing unittest methods passed on the frozen 667-tensor artifact.
+- The production acceptance target is Full=1,146,880 and SWA=40,960 (allocated 40,993 after page alignment), FP8 E5M2. T016 logs separately report K/V buffer sizes of 4.38 GB each on Full and 3.13 GB each on SWA. Thus Full K/V *weights* are shared for the relevant projections, but runtime cache K and V remain separately allocated/owned.
+
+## Concrete v1.0 Gemma4 shared-KV gap
+
+Inspection of `Gemma4Attention` shows the relevant `num_kv_shared_layers` sharing contract is missing in the v1 model: all 48 `layer_types` are constructed as attention modules; `save_kv_cache` is false only for `is_kv_shared_layer`, which depends on `num_kv_shared_layers`, and no Full/SWA owner alias mapping exists in `ModelLayerInfo`, `SWAKVPool`, or `get_hybrid_layer_ids`. The frozen config has `num_kv_shared_layers=0`, so the earlier config-level conclusion about physical owners was wrong. Historical T016 evidence reports the 40/8 layer geometry and K/V bytes but does not establish that the 8 Full layers share physical cache slots; actual alloc log labels describe physical pool layer counts but are insufficient to prove aliasing. Do not transplant the old owner implementation without a source-level trace from the accepted version proving it was active for this exact checkpoint. Before editing, inspect the old `ModelConfig`, layer setup, pool sizing, allocator/radix mapping and per-layer `RadixAttention.layer_id` initialization together. Resolve whether the report’s `physical_full_layers=8` means eight separate owners or eight logical layers with owner-sharing hidden elsewhere. This is a blocker to confidently asserting the accepted owner contract, but other independent implementation work can continue.
+
+## Missing accepted paths and narrow adaptations
+
+1. **Q4_0 Humming W4A16**: target `GGUFLinearMethod.process_weights_after_loading()` validates qtype/pads merged shards; `.apply()` always goes through native `fused_mul_mat_gguf`. Historical adaptation has `gguf_humming.py` plus these seams. Port only conversion and apply dispatch, preserve native fallback per unsupported shard/layer, keep Humming imports lazy. Add canonical `SGLANG_GGUF_HUMMING` in `Envs` per `env-var-conventions` (frozen production has it enabled). Humming's existing W4A16 schema helper in `humming.py` is a candidate for bit-transform+repack: inspect exact scale handling before adapting. Need unit/synthetic coverage, real checkpoint GPU oracle and CUDA Graph capture/replay.
+2. **Humming CTA2**: independently trace the installed Humming API and accepted `SGLANG_HUMMING_DECODE_TUNING=cta2` hook. It is a compute selector, not GGUF mapping.
+3. **Tied Q6_K head optimization**: target `GGUFEmbeddingMethod.embedding()` always uses `apply_gguf_embedding()`. Accepted T018.2 path is chunked Q6_K dequant + BF16 GEMM (8,192 rows, M=16..64); T020.2 fused Q6_K head is also an accepted production optimization. Neither exists in target `gguf.py`. Inspect both accepted paths and their exact qualification evidence before choosing integration order; preserve native fallback and independent GGML oracle.
+4. **FA2 BF16 ragged extend**: target Triton attention has no flag/adapter. Historical implementation is opt-in, Full-only, BF16, with one plan per forward and bounded prefix workspace. Inspect installed FlashInfer 0.7.4 API and historical blockers/fallback, adapt narrowly and keep Triton authoritative. Do not infer native FP8 FA2 support.
+5. **SWA pool floor/capacity**: target `HybridSWAPoolConfigurator` derives SWA from `swa_full_tokens_ratio` and has no historical Gemma floor env. v1.0 already has `SWARequestCapPoolConfigurator`, only applicable when radix is disabled; this is not an equivalent solution. Determine exact required owner geometry and capacity math before adding any model-specific override. Must preserve 1,146,880 Full and 40,960 SWA without hidden reduction.
+
+## Not yet verified
+
+No model load, pool allocation, inference, graph capture/replay, targeted quality fixture or performance workload was run. The exclusive GPU lock was observed free and the GPU idle; no operation was launched. Historical acceptance is reference evidence, not a v1.0 pass. The per-layer Full/SWA owner mismatch is the next source investigation, followed by isolated CPU tests and minimal code changes before GPU qualification.
