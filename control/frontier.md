@@ -2,8 +2,13 @@
 
 ## sglang-v1-migration
 - T001 M01 SGLang v1.0.0 migration research — DONE
-  - frontier: Read-only report and recommendation are complete; commit `182de2c8005bad604af605ef6551aa152732e9a3` is pushed and synced. Await architecture review; no migration implementation or regression workload is authorized by this study.
+  - frontier: Read-only report and recommendation are complete; commit `c9db6ed7b4b40e9e94e1fc181c0ecbb483c9a202` is pushed and synced. Await architecture review; no migration implementation or regression workload is authorized by this study.
   - task: control/sglang-v1-migration/tasks/T001-m01-v1-migration-research.md
+
+## sglang-1.0-gemma4-12b-l1-migration
+- M02 Gemma4 12B L1 migration — ACTIVE
+  - frontier: Independent repo `/home/ubuntu/workspaces/3rdparty/sglang-1.0` created; full-history official `168f85b3` clean baseline pushed to new `main`; working branch `m02/gemma4-12b-l1` pushed. Corrected source findings: v1.0 has registered KV dtype support and no built-in Extent registration; v1.0 lacks Python Gemma4ForCausalLM/gemma4_text model registration required by the target config. Full official editable dependency install is building Rust sglang-server in isolated `/home/ubuntu/venvs/sglang-v1.0-m02` (36 GiB free; GPU idle). Old HiCache worktree and three diagnostic diffs unchanged.
+  - task: control/sglang-v1-migration/M02-T001-gemma4-12b-l1-migration.md
 
 ## gemma4-12b-correctness-closure
 - T021.2 fixed quality suite — DONE; independent 4,200-item MMLU-Pro gate PASS; aligned shared-840 MMLU-Pro and 198-item GPQA replays complete
