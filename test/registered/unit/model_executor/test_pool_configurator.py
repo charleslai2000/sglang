@@ -6,6 +6,7 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 from sglang.srt.configs.model_config import AttentionArch
+from sglang.srt.model_executor.pool_configurator import HybridSWAPoolConfigurator
 from sglang.srt.mem_cache.page_interleave import (
     compute_page_shard_scratch_bytes,
     make_page_shard_spec,
@@ -1733,6 +1734,43 @@ class TestSWAPoolFloor(CustomTestCase):
             max_tokens=32768, ratio=0.1, page_size=256, window=128
         )
         self.assertEqual(config.swa_max_total_num_tokens, 3072)
+
+    def test_gemma4_swa_floor_is_independent_of_ratio(self):
+        from sglang.srt.environ import envs
+
+        mr = _make_model_runner(
+            self,
+            is_hybrid_swa=True,
+            full_attention_layer_ids=list(range(8)),
+            swa_attention_layer_ids=list(range(8, 48)),
+            swa_num_kv_heads=8,
+            page_size=1,
+            swa_full_tokens_ratio=0.8,
+            sliding_window_size=4096,
+            disable_radix_cache=True,
+        )
+        mr.model_config.hf_config.architectures = ["Gemma4ForCausalLM"]
+        mr.spec_algorithm.is_dflash.return_value = True
+        with (
+            mock_cpu_env(),
+            patch.dict("os.environ", {"SGLANG_GEMMA4_SWA_POOL_TOKENS": "40960"}),
+            get_schedule().override(chunked_prefill_size=4096, max_running_requests=32),
+        ):
+            from sglang.srt.model_executor.pool_configurator import (
+                create_memory_pool_configurator,
+            )
+
+            cfg = create_memory_pool_configurator(mr)
+            result = cfg.calculate_pool_sizes_from_max_tokens(1146880, 1)
+            target_budget = (
+                1146880 * cfg._full_cell_bytes() + 40960 * cfg._swa_cell_bytes()
+            )
+            budget_result = cfg.calculate_pool_sizes(target_budget, 1)
+        self.assertIsInstance(cfg, HybridSWAPoolConfigurator)
+        self.assertEqual(result.full_max_total_num_tokens, 1146880)
+        self.assertEqual(result.swa_max_total_num_tokens, 40960)
+        self.assertEqual(budget_result.swa_max_total_num_tokens, 40960)
+        self.assertEqual(budget_result.full_max_total_num_tokens, 1146880)
 
     def _dsv4_sizes(self, max_tokens, page_size, unified=False):
         """Exercise the DSV4 size arithmetic without a full V4 model fixture:

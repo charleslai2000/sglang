@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 from typing import TYPE_CHECKING
 
 import torch
@@ -15,6 +16,7 @@ logger = logging.getLogger(__name__)
 Q4_0_TYPE = 2
 GROUP_SIZE = 32
 BLOCK_BYTES = 18
+_RECORDED_STORAGE_PTRS: set[tuple[str, int]] = set()
 
 
 def _ordered_shards(layer: nn.Module) -> list[str | None]:
@@ -26,6 +28,12 @@ def _ordered_shards(layer: nn.Module) -> list[str | None]:
     if all(isinstance(item, int) for item in shard_ids):
         return sorted(shard_ids)
     return list(shard_ids)
+
+
+def _convert_chunk_rows() -> int:
+    from sglang.srt.environ import envs
+
+    return max(1, int(envs.SGLANG_GGUF_HUMMING_CHUNK_ROWS.get()))
 
 
 def _decode(qweight: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
@@ -42,10 +50,27 @@ def _decode(qweight: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
     return values, scales.reshape(qweight.shape[0], -1)
 
 
+def _pack_weight_humming(values: torch.Tensor) -> torch.Tensor:
+    from humming import ops
+
+    # GGML Q4_0 stores unsigned nibbles in [0, 15] with the implicit zero
+    # point 8. Humming's uint4 linear schema also uses (q - 8), but its packed
+    # int32 representation encodes signed two's-complement nibbles; xor 0x88
+    # per byte matches Humming's built-in W4A16 checkpoint conversion.
+    signed_nibbles = values - 8
+    return ops.pack_weight(signed_nibbles.contiguous(), 4)
+
+
 def maybe_convert_layer(layer: nn.Module, params_dtype: torch.dtype) -> bool:
     from sglang.srt.environ import envs
 
     if not envs.SGLANG_GGUF_HUMMING.get():
+        return False
+    # The GGUF vocabulary embedding owns the tied LM-head table. Keep its
+    # non-Q4_K payload packed for lookup and logits; convert Q4_0 projections only.
+    from sglang.srt.layers.vocab_parallel_embedding import VocabParallelEmbedding
+
+    if isinstance(layer, VocabParallelEmbedding):
         return False
     if getattr(layer, "is_humming_converted", False):
         return True
@@ -59,7 +84,7 @@ def maybe_convert_layer(layer: nn.Module, params_dtype: torch.dtype) -> bool:
         if shards == [None]
         else [int(qtype.shard_weight_type[s]) for s in shards]
     )
-    if any(value != Q4_0_TYPE for value in types):
+    if not types or any(value != Q4_0_TYPE for value in types):
         return False
     if shards == [None]:
         spans = [(0, qweight.shape[0], qweight.shape[1])]
@@ -67,7 +92,7 @@ def maybe_convert_layer(layer: nn.Module, params_dtype: torch.dtype) -> bool:
         spans = [tuple(layer.qweight.shard_offset_map[s]) for s in shards]
     if len({int(cols) for _, _, cols in spans}) != 1:
         return False
-    n, byte_cols = qweight.shape
+    n = int(qweight.shape[0])
     logical_k = int(spans[0][2]) // BLOCK_BYTES * GROUP_SIZE
     if logical_k == 0 or int(spans[0][2]) % BLOCK_BYTES:
         return False
@@ -75,30 +100,40 @@ def maybe_convert_layer(layer: nn.Module, params_dtype: torch.dtype) -> bool:
     from sglang.srt.layers.quantization import humming as humming_method
 
     humming_method._lazy_import_humming()
-    from humming import dtypes, ops
+    from humming import dtypes
     from humming.config.enum import WeightScaleType
     from humming.schema.humming import HummingWeightSchema
 
-    packed_parts = []
-    scale_parts = []
-    # Convert row chunks to bound the unpacked int32 intermediate.
-    chunk_rows = 512
-    for start in range(0, n, chunk_rows):
-        values, scales = _decode(
-            qweight[start : start + chunk_rows, : int(spans[0][2])]
-        )
-        packed_parts.append(ops.pack_weight(values.contiguous(), 4))
-        scale_parts.append(scales)
-    packed = torch.cat(packed_parts, dim=0)
-    scales = torch.cat(scale_parts, dim=0).to(params_dtype)
+    packed = torch.empty((n, logical_k // 8), dtype=torch.int32, device=qweight.device)
+    scales = torch.empty(
+        (n, logical_k // GROUP_SIZE), dtype=torch.float16, device=qweight.device
+    )
+    chunk_rows = _convert_chunk_rows()
+    try:
+        for row_start, row_end, byte_cols in spans:
+            # Convert bounded row tiles independently; temporary decoded int32
+            # values are released before moving to the next tile.
+            for start in range(row_start, row_end, chunk_rows):
+                stop = min(start + chunk_rows, row_end)
+                tile = qweight[start:stop, : int(byte_cols)]
+                values, block_scales = _decode(tile)
+                packed[start:stop, : logical_k // 8] = _pack_weight_humming(values)
+                scales[start:stop] = block_scales
+                del tile, values, block_scales
+    except Exception:
+        del packed, scales
+        raise
+    scales = scales.to(params_dtype)
     if packed.shape != (n, logical_k // 8) or scales.shape != (
         n,
         logical_k // GROUP_SIZE,
     ):
         raise ValueError("Converted Q4_0 payload has unexpected Humming geometry")
 
-    # Drop source payload before installing transformed weights to avoid keeping
-    # both representations resident for the rest of the server lifetime.
+    # Fused shards with different logical K cannot share one packed dense matrix.
+    if shards != [None] and len({int(cols) for _, _, cols in spans}) != 1:
+        del packed, scales
+        return False
     del layer._parameters["qweight"]
     del layer._parameters["qweight_type"]
     layer.weight = torch.nn.Parameter(packed, requires_grad=False)
@@ -167,23 +202,36 @@ def maybe_convert_layer(layer: nn.Module, params_dtype: torch.dtype) -> bool:
 
 
 def record_module_memory(layer: nn.Module, converted: bool) -> None:
-    """Optional per-layer post-load resident-size accounting."""
-    import os
-
     target = os.environ.get("SGLANG_GGUF_HUMMING_MEM")
     if not target:
         return
-    parts = {
-        name: parameter.numel() * parameter.element_size()
-        for name, parameter in layer.named_parameters(recurse=False)
-    }
+    parts = {}
+    storage_keys = {}
+    for name, parameter in layer.named_parameters(recurse=False):
+        if not torch.is_tensor(parameter):
+            continue
+        storage = parameter.untyped_storage()
+        storage_key = (str(parameter.device), int(storage.data_ptr()))
+        storage_keys[name] = storage_key
+        parts[name] = {
+            "tensor_bytes": int(parameter.numel() * parameter.element_size()),
+            "storage_bytes": int(storage.nbytes()),
+            "storage_ptr": int(storage.data_ptr()),
+            "shape": list(parameter.shape),
+            "dtype": str(parameter.dtype),
+        }
+    unique_storage_bytes = 0
+    for name, storage_key in storage_keys.items():
+        if storage_key not in _RECORDED_STORAGE_PTRS:
+            _RECORDED_STORAGE_PTRS.add(storage_key)
+            unique_storage_bytes += parts[name]["storage_bytes"]
     with open(target, "a") as handle:
         handle.write(
             json.dumps(
                 {
                     "layer": getattr(layer, "prefix", "?"),
                     "converted": converted,
-                    "bytes": sum(parts.values()),
+                    "unique_storage_bytes": unique_storage_bytes,
                     "parts": parts,
                 }
             )

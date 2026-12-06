@@ -386,10 +386,20 @@ class VocabParallelEmbedding(torch.nn.Module):
         output_dim = getattr(param, "output_dim", None)
         packed_dim = getattr(param, "packed_dim", None)
 
-        # If the parameter is a gguf weight, then load it directly.
+        # GGUF payload rows are packed bytes, so their first dimension is the
+        # logical vocabulary but their row width is not the embedding width.
+        # The Gemma4 tied-table route currently supports this direct load at
+        # TP=1; generic vocabulary slicing would corrupt the packed geometry.
         if getattr(param, "is_gguf_weight_type", None):
-            param.data.copy_(loaded_weight)
+            param.data.copy_(loaded_weight.reshape_as(param))
             param.weight_type = loaded_weight.item()
+            return
+        elif getattr(param, "is_gguf_weight", None):
+            if self.tp_size != 1:
+                raise NotImplementedError("GGUF vocabulary payload requires TP=1")
+            if isinstance(param, UninitializedParameter):
+                param.materialize(tuple(loaded_weight.shape), dtype=loaded_weight.dtype)
+            param.data.copy_(loaded_weight)
             return
         elif isinstance(param, UninitializedParameter):
             shape = list(loaded_weight.shape)

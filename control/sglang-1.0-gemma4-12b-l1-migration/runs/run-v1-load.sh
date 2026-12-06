@@ -15,25 +15,31 @@ printf 'start=%s\n' "$(date -Is)" | tee "$OUT/run.txt"
 printf 'lock=%s\n' "$LOCK" | tee -a "$OUT/run.txt"
 printf 'gpu_snapshot=%s\n' "$(nvidia-smi --query-gpu=uuid,memory.used,memory.free,utilization.gpu --format=csv,noheader | tr '\n' ';')" | tee -a "$OUT/run.txt"
 printf 'port_snapshot=%s\n' "$(ss -ltnp | grep -E ':(300|301|302)[0-9][0-9] ' || true)" | tee -a "$OUT/run.txt"
-printf 'command=python -m sglang.launch_server --model-path %s --tokenizer-path %s --served-model-name gemma4-12b --host 127.0.0.1 --port %s --tp-size 1 --device cuda --kv-cache-dtype fp8_e5m2 --attention-backend triton --mem-fraction-static 0.90 --max-total-tokens 32768 --chunked-prefill-size 4096 --trust-remote-code --load-format gguf\n' "$GGUF" "$MODEL" "$PORT" | tee -a "$OUT/run.txt"
+printf 'command=python -m sglang.launch_server --model-path %s --tokenizer-path %s --served-model-name gemma4-12b --host 127.0.0.1 --port %s --tp-size 1 --device cuda --kv-cache-dtype fp8_e5m2 --attention-backend triton --mem-fraction-static 0.96 --max-total-tokens 1146880 --context-length 32768 --max-running-requests 32 --swa-full-tokens-ratio 0.8 --chunked-prefill-size 2048 --disable-prefill-cuda-graph --trust-remote-code --load-format gguf\n' "$GGUF" "$MODEL" "$PORT" | tee -a "$OUT/run.txt"
 cd "$ROOT"
 export PYTHONPATH="$ROOT/python${PYTHONPATH:+:$PYTHONPATH}"
-export SGLANG_GGUF_HUMMING=0
+export PYTORCH_CUDA_ALLOC_CONF=${PYTORCH_CUDA_ALLOC_CONF:-expandable_segments:True}
+export LD_LIBRARY_PATH="/home/ubuntu/venvs/sglang-v1.0-m02/lib/python3.12/site-packages/nvidia/cu13/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+export SGLANG_GEMMA4_SWA_POOL_TOKENS=40960
+export SGLANG_GGUF_HUMMING=${SGLANG_GGUF_HUMMING:-0}
+export SGLANG_GGUF_HUMMING_MEM="$OUT/module-storage.jsonl"
+export SGLANG_GGUF_HUMMING_MEM_SNAPSHOT=1
 export SGLANG_FA2_RAGGED_EXTEND=0
 set +e
-timeout --signal=TERM --kill-after=20s 900s "$VENV/bin/python" -m sglang.launch_server \
+timeout --signal=TERM --kill-after=30s 1800s "$VENV/bin/python" -m sglang.launch_server \
   --model-path "$GGUF" --tokenizer-path "$MODEL" --served-model-name gemma4-12b \
   --host 127.0.0.1 --port "$PORT" --tp-size 1 --device cuda \
   --kv-cache-dtype fp8_e5m2 --attention-backend triton \
-  --mem-fraction-static 0.90 --max-total-tokens 32768 --chunked-prefill-size 4096 \
+  --mem-fraction-static 0.96 --max-total-tokens 1146880 --context-length 32768 --max-running-requests 32 \
+  --swa-full-tokens-ratio 0.8 --chunked-prefill-size 2048 --disable-prefill-cuda-graph \
   --trust-remote-code --load-format gguf --skip-server-warmup >"$OUT/server.log" 2>&1 &
 server_pid=$!
 printf 'server_pid=%s\n' "$server_pid" | tee -a "$OUT/run.txt"
 cleanup() { kill -TERM -- -"$server_pid" 2>/dev/null || kill -TERM "$server_pid" 2>/dev/null; wait "$server_pid" 2>/dev/null; }
 trap cleanup EXIT INT TERM
-# Bounded readiness poll (120s) for this finite client action.
+# Bounded readiness poll (600s) for the local GGUF mmap/load and this finite client action.
 ready=0
-for i in $(seq 1 120); do
+for i in $(seq 1 600); do
   if curl -fsS "http://127.0.0.1:$PORT/health_generate" >"$OUT/health.json" 2>/dev/null; then ready=1; break; fi
   if ! kill -0 "$server_pid" 2>/dev/null; then break
   fi

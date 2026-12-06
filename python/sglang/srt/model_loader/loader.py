@@ -3168,7 +3168,9 @@ class GGUFModelLoader(BaseModelLoader):
 
         local_model_path = self._prepare_weights(model_config.model_path)
         gguf_weights_map = self._get_gguf_weights_map(model_config)
-        # we can only know if tie word embeddings after mapping weights
+        # Preserve the GGUF name-map's logical weight names here: the iterator
+        # rewrites quantized destinations to qweight/qweight_type later. A
+        # missing output.weight means the GGUF stores a tied embedding/head.
         if "lm_head.weight" in get_gguf_extra_tensor_names(
             local_model_path, gguf_weights_map
         ):

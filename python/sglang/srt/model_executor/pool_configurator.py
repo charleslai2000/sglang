@@ -798,6 +798,10 @@ class HybridSWAPoolConfigurator(MemoryPoolConfigurator):
 
         self._swa_full_tokens_ratio = get_schedule().swa_full_tokens_ratio
         self._sliding_window_size = kvc.sliding_window_size
+        self._gemma_swa_floor = 0
+        architectures = getattr(model_config.hf_config, "architectures", ()) or ()
+        if any("Gemma4" in architecture for architecture in architectures):
+            self._gemma_swa_floor = int(envs.SGLANG_GEMMA4_SWA_POOL_TOKENS.get())
         self._page_size = kvc.page_size
         self._enable_unified_memory = get_memory().enable_unified_memory
 
@@ -941,8 +945,12 @@ class HybridSWAPoolConfigurator(MemoryPoolConfigurator):
             self._cell_size = (
                 self._full_cell_bytes()
                 + self._swa_per_token * self._draft_swa_full_layers_num
-                + self._swa_full_tokens_ratio * self._swa_cell_bytes()
                 + self._draft_cell_size
+                + (
+                    0
+                    if self._gemma_swa_floor > 0
+                    else self._swa_full_tokens_ratio * self._swa_cell_bytes()
+                )
             )
 
     def _draft_pool_bytes_per_token(self) -> int:
@@ -1021,7 +1029,14 @@ class HybridSWAPoolConfigurator(MemoryPoolConfigurator):
 
         # Hybrid: full_tokens = max_total_num_tokens, swa_tokens = full_tokens * ratio
         full_tokens = align_page_size(max_total_num_tokens)
-        swa_tokens = align_page_size(int(full_tokens * self._swa_full_tokens_ratio))
+        ratio_swa_tokens = align_page_size(
+            int(full_tokens * self._swa_full_tokens_ratio)
+        )
+        swa_tokens = (
+            max(ratio_swa_tokens, align_page_size(self._gemma_swa_floor))
+            if self._gemma_swa_floor <= 0
+            else align_page_size(self._gemma_swa_floor)
+        )
 
         if not self._enable_unified_memory:
             self.validate_swa_pool_size(
@@ -1056,7 +1071,14 @@ class HybridSWAPoolConfigurator(MemoryPoolConfigurator):
                 available_bytes, page_size
             )
         else:
-            max_total_num_tokens = int(available_bytes // self._cell_size)
+            if self._gemma_swa_floor > 0 and self._full_layers_num > 0:
+                fixed_swa_tokens = ceil_align(self._gemma_swa_floor, page_size)
+                fixed_swa_bytes = fixed_swa_tokens * self._swa_cell_bytes()
+                max_total_num_tokens = int(
+                    max(available_bytes - fixed_swa_bytes, 0) // self._cell_size
+                )
+            else:
+                max_total_num_tokens = int(available_bytes // self._cell_size)
         return self._solve_pool_sizes(max_total_num_tokens, page_size)
 
     def calculate_pool_sizes_from_max_tokens(
@@ -1140,7 +1162,12 @@ class SWARequestCapPoolConfigurator(HybridSWAPoolConfigurator):
         self, available_bytes: int, page_size: int
     ) -> MemoryPoolConfig:
         # SWA pool sized tightly from the cap; the rest of the budget goes to full.
-        swa_tokens = ceil_align(self._swa_cap, page_size)
+        swa_tokens = max(
+            ceil_align(self._swa_cap, page_size),
+            ceil_align(self._gemma_swa_floor, page_size),
+        )
+        if self._gemma_swa_floor > 0:
+            swa_tokens = ceil_align(self._gemma_swa_floor, page_size)
         fixed_swa_bytes = swa_tokens * self._swa_cell_bytes()
         if self._enable_unified_memory and self._draft_pool_bytes_per_token() > 0:
             full_tokens = self._max_unified_full_tokens(
@@ -1169,7 +1196,7 @@ class SWARequestCapPoolConfigurator(HybridSWAPoolConfigurator):
         self, max_total_num_tokens: int, page_size: int
     ) -> MemoryPoolConfig:
         # Constrained max_total goes to the full pool; SWA stays at its cap.
-        swa_tokens = ceil_align(self._swa_cap, page_size)
+        swa_tokens = max(ceil_align(self._swa_cap, page_size), self._gemma_swa_floor)
         full_tokens = (max_total_num_tokens // page_size) * page_size
         return self._make_pool_config(
             full_tokens, min(swa_tokens, max_total_num_tokens)
@@ -1900,6 +1927,12 @@ def create_memory_pool_configurator(
             return Ernie5_5PoolConfigurator(kvc)
         return DSV4PoolConfigurator(kvc)
     if kvc.is_hybrid_swa:
+        architectures = getattr(kvc.model_config.hf_config, "architectures", ()) or ()
+        if (
+            any("Gemma4" in architecture for architecture in architectures)
+            and envs.SGLANG_GEMMA4_SWA_POOL_TOKENS.get() > 0
+        ):
+            return HybridSWAPoolConfigurator(kvc)
         if SWARequestCapPoolConfigurator.is_applicable(kvc):
             return SWARequestCapPoolConfigurator(kvc)
         return HybridSWAPoolConfigurator(kvc)
