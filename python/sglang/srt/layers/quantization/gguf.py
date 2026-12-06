@@ -202,23 +202,21 @@ def ggml_moe_get_block_size(qweight_type: int) -> int:
 def dequantize_gguf_weight(
     qweight: torch.Tensor, qweight_type: int, dtype: torch.dtype
 ) -> torch.Tensor:
-    """Dequantize packed GGUF matrix rows to [N, K]."""
+    """Dequantize a packed GGUF matrix using its inferred logical shape."""
     block_size, type_size = gguf.GGML_QUANT_SIZES[qweight_type]
-    n, packed_k = qweight.shape
-    k = packed_k // type_size * block_size
+    shape = (qweight.shape[0], qweight.shape[1] // type_size * block_size)
     if qweight_type == WeightType.Q6_K and qweight.is_cuda:
-        # The bundled CUDA Q6_K kernel mishandles N>1 (verified against gguf's
-        # independent CPU decoder). Decode row chunks of one, then restore the
-        # matrix layout expected by GEMM.
-        rows = [
-            ggml_dequantize(qweight[i : i + 1], qweight_type, k, 1, dtype)
-            .transpose(0, 1)
-            .contiguous()
-            for i in range(n)
-        ]
+        # The bundled CUDA Q6_K dequant kernel has a different output layout
+        # from the generic GGUF operator contract. Its returned [K,N] tile can
+        # be viewed as [N,K], matching the model's packed matrix convention.
+        rows = []
+        for i in range(qweight.shape[0]):
+            row = ggml_dequantize(
+                qweight[i : i + 1], qweight_type, shape[1], 1, dtype
+            )
+            rows.append(row.view(1, shape[1]))
         return torch.cat(rows, dim=0)
-    decoded = ggml_dequantize(qweight, qweight_type, k, n, dtype)
-    return decoded.transpose(0, 1).contiguous()
+    return ggml_dequantize(qweight, qweight_type, *shape, dtype)
 
 
 def fused_mul_mat_gguf(
