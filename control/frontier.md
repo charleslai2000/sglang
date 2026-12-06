@@ -7,7 +7,7 @@
 
 ## sglang-1.0-gemma4-12b-l1-migration
 - M02 Gemma4 12B L1 migration — ACTIVE
-  - frontier: Independent repo `/home/ubuntu/workspaces/3rdparty/sglang-1.0` created; full-history official `168f85b3` clean baseline pushed to new `main`; working branch `m02/gemma4-12b-l1` pushed. Corrected source findings: v1.0 has registered KV dtype support and no built-in Extent registration; v1.0 lacks Python Gemma4ForCausalLM/gemma4_text model registration required by the target config. Full official editable dependency install is building Rust sglang-server in isolated `/home/ubuntu/venvs/sglang-v1.0-m02` (36 GiB free; GPU idle). Old HiCache worktree and three diagnostic diffs unchanged.
+  - frontier: Independent repo `/home/ubuntu/workspaces/3rdparty/sglang-1.0` at official v1.0.0 full-history baseline; pushed working branch `m02/gemma4-12b-l1`. Full official editable environment installed in `/home/ubuntu/venvs/sglang-v1.0-m02`: torch 2.14.1+cu130, FlashInfer 0.7.4, Humming 0.1.18, TileLang 0.1.12, sglang-kernel 0.4.11; CUDA detects RTX 3090 SM86. Source correction: v1.0 includes Gemma4 causal model/config implementation; pinned GGUF supports GEMMA4 and Transformers loads exact `gemma4_text` config, but v1.0 GGUF map registry lacks the target-specific Gemma4 map/coverage validator present in old repo. Map/model diffs under audit; no model or GPU run yet. Old HiCache worktree and three diagnostic diffs unchanged.
   - task: control/sglang-v1-migration/M02-T001-gemma4-12b-l1-migration.md
 
 ## gemma4-12b-correctness-closure
