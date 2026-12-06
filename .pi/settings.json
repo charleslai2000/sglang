@@ -1,0 +1,43 @@
+{
+  "lsp": {
+    "enabled": true,
+    "servers": {
+      "rust-analyzer": {
+        "command": "/home/ubuntu/.cargo/bin/rust-analyzer",
+        "args": [],
+        "env": {
+          "RUSTUP_TOOLCHAIN": "1.92-x86_64-unknown-linux-gnu"
+        }
+      },
+      "clangd": {
+        "command": "/usr/bin/clangd-18",
+        "args": [
+          "--background-index",
+          "--compile-commands-dir=/home/ubuntu/workspaces/3rdparty/sglang-1.0/.pi/compile-db",
+          "--index-file=/home/ubuntu/workspaces/3rdparty/sglang-1.0/.pi/clangd/index.idx"
+        ],
+        "rootMarkers": [
+          ".git"
+        ]
+      },
+      "pyright": {
+        "command": "/home/ubuntu/.local/node-v22.23.2-linux-x64/bin/pyright-langserver",
+        "args": [
+          "--stdio"
+        ],
+        "rootMarkers": [
+          ".pi/pyrightconfig.json",
+          "pyproject.toml",
+          "setup.py",
+          "requirements.txt",
+          "pyrightconfig.json",
+          ".git"
+        ]
+      },
+      "markdown": {
+        "command": "/home/ubuntu/.cargo/bin/markdown-oxide",
+        "args": []
+      }
+    }
+  }
+}

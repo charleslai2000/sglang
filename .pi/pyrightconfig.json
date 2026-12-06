@@ -1,0 +1,22 @@
+{
+  "include": [
+    "python",
+    "tools",
+    "scripts",
+    "test",
+    "benchmark",
+    "examples"
+  ],
+  "exclude": [
+    "**/__pycache__",
+    "**/.pytest_cache",
+    "**/build"
+  ],
+  "venvPath": "/home/ubuntu/venvs",
+  "venv": "sglang-v1.0-m02",
+  "extraPaths": [
+    "python"
+  ],
+  "pythonVersion": "3.12",
+  "typeCheckingMode": "basic"
+}
