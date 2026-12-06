@@ -1432,6 +1432,14 @@ class Gemma4ForCausalLM(PreTrainedModel):
         self.post_init()
 
     def tie_weights(self, *args, **kwargs):
+        if (
+            self.pp_group.world_size == 1
+            and isinstance(self.model.embed_tokens, Gemma4GGUFTextEmbedding)
+        ):
+            # GGUF owns the shared packed tensor as qweight/qweight_type; HF
+            # cannot alias a nonexistent dense .weight and tie_weights is not
+            # needed because lm_head is the exact same module object.
+            return
         # HF's PreTrainedModel.tie_weights uses ``_tied_weights_keys`` to bind
         # ``lm_head.weight`` to ``model.embed_tokens.weight``.  Under PP those
         # tensors live on different ranks (embed on first, head on last) and
