@@ -1288,11 +1288,12 @@ class Gemma4TextModel(PreTrainedModel):
             probe_enabled = False
             if input_ids is not None and input_ids.numel() <= 4096:
                 from sglang.srt.layers.quantization.gguf_runtime_probe import (
-                    enabled,
+                    request_allowed,
                     save_tensor,
                 )
 
-                probe_enabled = enabled() and not torch.cuda.is_current_stream_capturing()
+                request_ids = forward_batch.rids or []
+                probe_enabled = request_allowed(request_ids) and not torch.cuda.is_current_stream_capturing()
                 lengths = None
                 prefixes = None
                 if probe_enabled:
@@ -1585,11 +1586,11 @@ class Gemma4ForCausalLM(PreTrainedModel):
             and logits_output.next_token_logits is not None
         ):
             from sglang.srt.layers.quantization.gguf_runtime_probe import (
-                enabled,
+                request_allowed,
                 save_tensor,
             )
 
-            if enabled() and not torch.cuda.is_current_stream_capturing():
+            if request_allowed(forward_batch.rids or []) and not torch.cuda.is_current_stream_capturing():
                 logits = logits_output.next_token_logits
                 save_tensor("next-token-logits", logits)
                 save_tensor(
