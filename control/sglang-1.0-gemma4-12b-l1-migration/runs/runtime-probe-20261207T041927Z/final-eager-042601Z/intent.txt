@@ -1,0 +1,6 @@
+intent=one frozen config service, one deterministic 8-token generation, eager runtime probe; hard timeout 1800s
+start=2026-12-07T04:26:01+00:00
+lock=/tmp/f1-r16b-gpu-exclusive.lock
+port=30224
+exit=75
+end=2026-12-07T04:26:01+00:00

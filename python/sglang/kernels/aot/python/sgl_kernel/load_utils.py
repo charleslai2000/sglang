@@ -57,7 +57,16 @@ def _load_architecture_specific_ops():
     logger.debug(f"[sgl_kernel] sgl_kernel directory: {sgl_kernel_dir}")
 
     # Determine which version to load based on GPU architecture
-    if compute_capability == 90:
+    forced_ops_path = os.environ.get("SGLANG_KERNEL_COMMON_OPS_PATH")
+    if forced_ops_path is not None:
+        forced_ops_path = Path(forced_ops_path)
+        if not forced_ops_path.is_file():
+            raise FileNotFoundError(
+                f"SGLANG_KERNEL_COMMON_OPS_PATH does not exist: {forced_ops_path}"
+            )
+        ops_subdir = forced_ops_path.parent.name
+        variant_name = f"explicit kernel binary {forced_ops_path}"
+    elif compute_capability == 90:
         ops_subdir = "sm90"
         variant_name = "SM90 (Hopper/H100 with fast math optimization)"
     elif compute_capability is not None:
@@ -70,7 +79,11 @@ def _load_architecture_specific_ops():
     # Look for the compiled module with any valid extension
 
     ops_pattern = str(sgl_kernel_dir / ops_subdir / "common_ops.*")
-    raw_matching_files = glob.glob(ops_pattern)
+    raw_matching_files = (
+        [str(forced_ops_path)]
+        if forced_ops_path is not None
+        else glob.glob(ops_pattern)
+    )
     matching_files = _filter_compiled_extensions(raw_matching_files)
 
     logger.debug(f"[sgl_kernel] Attempting to load {variant_name}")
@@ -105,11 +118,20 @@ def _load_architecture_specific_ops():
             logger.debug(
                 f"[sgl_kernel] ✗ Failed to load from {ops_path}: {type(e).__name__}: {e}"
             )
+            if forced_ops_path is not None:
+                raise ImportError(
+                    f"Failed to load explicit common_ops binary {forced_ops_path}"
+                ) from e
             # Continue to fallback
     else:
         logger.debug(
             f"[sgl_kernel] ✗ Architecture-specific library not found matching pattern: {ops_pattern}"
         )
+
+    if forced_ops_path is not None:
+        raise ImportError(
+            f"Failed to load explicit common_ops binary {forced_ops_path}"
+        ) from (previous_import_errors[-1] if previous_import_errors else None)
 
     # Try alternative directory (in case installation structure differs)
     alt_pattern = str(sgl_kernel_dir / "common_ops.*")

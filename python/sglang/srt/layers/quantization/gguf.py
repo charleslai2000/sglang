@@ -233,8 +233,19 @@ def fused_mul_mat_gguf(
     # there is no need to call any kernel for fp16/bf16
     if qweight_type in UNQUANTIZED_TYPES:
         return x @ qweight.T
+    # Qualification oracle is opt-in and bypasses MMVQ/MMQ only for dense
+    # linear operators. It provides exact checkpoint dequant + FP32 GEMM.
+    from sglang.srt.layers.quantization.gguf_exact import (
+        assert_not_capturing,
+        enabled,
+        exact_linear,
+    )
+
+    if enabled():
+        assert_not_capturing()
+        y = exact_linear(qweight, qweight_type, x)
     # enable MMVQ in contiguous batching with batch_size=1
-    if x.shape[0] <= mmvq_safe and qweight_type in MMVQ_QUANT_TYPES:
+    elif x.shape[0] <= mmvq_safe and qweight_type in MMVQ_QUANT_TYPES:
         y = ggml_mul_mat_vec_a8(qweight, x, qweight_type, qweight.shape[0])
     # Use MMQ Kernel if it's available (standard + k-quants)
     elif qweight_type in MMQ_QUANT_TYPES:
@@ -413,12 +424,30 @@ def apply_gguf_embedding(
                 for i in range(quant.shape[0])
             ]
             dequant = torch.cat(dequant_rows, dim=1)
-            return (
+            output = (
                 dequant.to(dtype)
                 .transpose(0, 1)
                 .contiguous()
                 .view(*x.shape, hidden_size)
             )
+            if (
+                x.numel()
+                and x.numel() // x.element_size() <= 4096
+                and not torch.cuda.is_current_stream_capturing()
+            ):
+                from sglang.srt.layers.quantization.gguf_runtime_probe import (
+                    save_tensor,
+                )
+
+                save_tensor(
+                    "embedding-output",
+                    output,
+                    metadata={
+                        "ids": x.detach().cpu().reshape(-1).tolist(),
+                        "qtype": int(qweight_type),
+                    },
+                )
+            return output
         dequant = ggml_dequantize(
             quant, qweight_type, hidden_size, x_flat.shape[0], dtype
         )

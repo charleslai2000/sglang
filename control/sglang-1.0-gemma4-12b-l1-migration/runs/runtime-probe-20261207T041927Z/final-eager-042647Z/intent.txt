@@ -1,0 +1,5 @@
+intent=wrapper-owned GPU lock; one frozen config service, eager numerical capture; hard timeout 1850s
+start=2026-12-07T04:26:47+00:00
+port=30225
+exit=0
+end=2026-12-07T04:29:55+00:00

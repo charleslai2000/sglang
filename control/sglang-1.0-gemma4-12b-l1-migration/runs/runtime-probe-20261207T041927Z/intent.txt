@@ -1,0 +1,7 @@
+intent=bounded SM86 real-model eager numerical probe; no graph capture in this pass
+start=2026-12-07T04:19:27+00:00
+lock=/tmp/f1-r16b-gpu-exclusive.lock
+retry_intent=single bounded eager SM86 probe after checking no lock holder/service/port/GPU workload
+retry_start=2026-12-07T04:21:27+00:00
+retry_exit=75
+retry_end=2026-12-07T04:21:27+00:00

@@ -1,0 +1,10 @@
+start=2026-12-07T04:26:47+00:00
+out_dir=/home/ubuntu/workspaces/3rdparty/sglang-1.0/control/sglang-1.0-gemma4-12b-l1-migration/runs/load-20261207T042647Z
+lock=/tmp/f1-r16b-gpu-exclusive.lock
+gpu_snapshot=GPU-2e3ed202-3655-d919-0a64-259209bc6587, 1 MiB, 24124 MiB, 0 %;
+port_snapshot=
+command=python -m sglang.launch_server --model-path /data/sglang-hicache/gemma4-12b/model/gemma-4-12b-it-qat-q4_0.gguf --tokenizer-path /data/sglang-hicache/gemma4-12b/model --served-model-name gemma4-12b --host 127.0.0.1 --port 30225 --tp-size 1 --device cuda --kv-cache-dtype fp8_e5m2 --attention-backend triton --mem-fraction-static 0.96 --max-total-tokens 1146880 --context-length 32768 --max-running-requests 32 --swa-full-tokens-ratio 0.8 --chunked-prefill-size 2048 --disable-prefill-cuda-graph --trust-remote-code --load-format gguf
+kernel_binary=/home/ubuntu/workspaces/3rdparty/.s3-build/sgl-kernel-v1m02-sm86-gguf/sm86/common_ops.so
+server_pid=659769
+client_rc=0
+end=2026-12-07T04:29:49+00:00

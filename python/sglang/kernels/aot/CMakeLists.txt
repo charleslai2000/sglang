@@ -284,6 +284,26 @@ set(SOURCES
     "${repo-flashinfer_SOURCE_DIR}/csrc/renorm.cu"
 )
 
+# Optional lean GGUF-only build for legacy CUDA architectures. This output is
+# explicitly diagnostic and does not replace the published common_ops wheel.
+option(SGL_KERNEL_BUILD_SM86_GGUF_ONLY "Build GGUF common ops only for SM86" OFF)
+if (SGL_KERNEL_BUILD_SM86_GGUF_ONLY)
+    set(SOURCES
+        "csrc/quantization/gguf/gguf_extension.cc"
+        "csrc/quantization/gguf/gguf_kernel.cu"
+    )
+    set(SGL_KERNEL_CUDA_FLAGS
+        "-DNDEBUG"
+        "-DOPERATOR_NAMESPACE=sgl-kernel"
+        "-O3"
+        "-Xcompiler=-fPIC"
+        "-std=c++${SGL_KERNEL_CXX_STANDARD}"
+        "--expt-relaxed-constexpr"
+        "--expt-extended-lambda"
+        "--threads=${SGL_KERNEL_COMPILE_THREADS}"
+    )
+endif()
+
 set(INCLUDES
     ${repo-cutlass_SOURCE_DIR}/include
     ${repo-cutlass_SOURCE_DIR}/tools/util/include
@@ -309,17 +329,31 @@ set_target_properties(common_ops_sm90_build PROPERTIES
 
 # =========================== Common SM100+ Build ============================= #
 # Build SM100+ library with precise math (same namespace, different directory)
-Python_add_library(common_ops_sm100_build MODULE USE_SABI ${SKBUILD_SABI_VERSION} WITH_SOABI ${SOURCES})
+if (SGL_KERNEL_BUILD_SM86_GGUF_ONLY)
+    add_library(common_ops_sm100_build MODULE ${SOURCES})
+else()
+    Python_add_library(common_ops_sm100_build MODULE USE_SABI ${SKBUILD_SABI_VERSION} WITH_SOABI ${SOURCES})
+endif()
 
 target_compile_options(common_ops_sm100_build PRIVATE
     $<$<COMPILE_LANGUAGE:CUDA>:${SGL_KERNEL_CUDA_FLAGS}>
 )
 target_include_directories(common_ops_sm100_build PRIVATE ${INCLUDES})
+if (SGL_KERNEL_BUILD_SM86_GGUF_ONLY)
+    target_include_directories(common_ops_sm100_build PRIVATE /usr/include/python3.12)
+endif()
 # Set output name and separate build directory to avoid conflicts
 set_target_properties(common_ops_sm100_build PROPERTIES
     OUTPUT_NAME "common_ops"
+    PREFIX ""
+    SUFFIX ".so"
     LIBRARY_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/sm100"
 )
+if (SGL_KERNEL_BUILD_SM86_GGUF_ONLY)
+    set_target_properties(common_ops_sm100_build PROPERTIES
+        LIBRARY_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/sm86"
+    )
+endif()
 
 find_package(Python3 COMPONENTS Interpreter REQUIRED)
 execute_process(
@@ -337,8 +371,13 @@ else()
     set(CMAKE_CUDA_FLAGS "${CMAKE_CUDA_FLAGS} -D_GLIBCXX_USE_CXX11_ABI=1")
 endif()
 
-target_link_libraries(common_ops_sm90_build PRIVATE ${TORCH_LIBRARIES} c10 cuda cublas cublasLt)
-target_link_libraries(common_ops_sm100_build PRIVATE ${TORCH_LIBRARIES} c10 cuda cublas cublasLt)
+if (SGL_KERNEL_BUILD_SM86_GGUF_ONLY)
+    target_link_libraries(common_ops_sm90_build PRIVATE ${TORCH_LIBRARIES} c10 cuda)
+    target_link_libraries(common_ops_sm100_build PRIVATE ${TORCH_LIBRARIES} c10 cuda)
+else()
+    target_link_libraries(common_ops_sm90_build PRIVATE ${TORCH_LIBRARIES} c10 cuda cublas cublasLt)
+    target_link_libraries(common_ops_sm100_build PRIVATE ${TORCH_LIBRARIES} c10 cuda cublas cublasLt)
+endif()
 
 # Install to different subdirectories
 # CMake will find the built libraries in their respective LIBRARY_OUTPUT_DIRECTORY locations
