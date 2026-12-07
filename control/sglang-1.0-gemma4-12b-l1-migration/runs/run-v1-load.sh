@@ -18,10 +18,14 @@ printf 'gpu_snapshot=%s\n' "$(nvidia-smi --query-gpu=uuid,memory.used,memory.fre
 printf 'port_snapshot=%s\n' "$(ss -ltnp | grep -E ':(300|301|302)[0-9][0-9] ' || true)" | tee -a "$OUT/run.txt"
 printf 'command=python -m sglang.launch_server --model-path %s --tokenizer-path %s --served-model-name gemma4-12b --host 127.0.0.1 --port %s --tp-size 1 --device cuda --kv-cache-dtype fp8_e5m2 --attention-backend triton --mem-fraction-static 0.96 --max-total-tokens 1146880 --context-length 32768 --max-running-requests 32 --swa-full-tokens-ratio 0.8 --chunked-prefill-size 2048 --disable-prefill-cuda-graph --trust-remote-code --load-format gguf\n' "$GGUF" "$MODEL" "$PORT" | tee -a "$OUT/run.txt"
 cd "$ROOT"
-export PYTHONPATH="$ROOT/python${PYTHONPATH:+:$PYTHONPATH}"
+export PYTHONPATH="$ROOT/python/sglang/kernels/aot/python:$ROOT/python${PYTHONPATH:+:$PYTHONPATH}"
 export PYTORCH_CUDA_ALLOC_CONF=${PYTORCH_CUDA_ALLOC_CONF:-expandable_segments:True}
 export LD_LIBRARY_PATH="/home/ubuntu/venvs/sglang-v1.0-m02/lib/python3.12/site-packages/nvidia/cu13/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 export SGLANG_GEMMA4_SWA_POOL_TOKENS=40960
+if [[ -n "${SGLANG_KERNEL_COMMON_OPS_PATH:-}" ]]; then
+  printf 'kernel_binary=%s\n' "$SGLANG_KERNEL_COMMON_OPS_PATH" | tee -a "$OUT/run.txt"
+  test -f "$SGLANG_KERNEL_COMMON_OPS_PATH"
+fi
 export SGLANG_GGUF_HUMMING=${SGLANG_GGUF_HUMMING:-0}
 export SGLANG_GGUF_HUMMING_MEM="$OUT/module-storage.jsonl"
 export SGLANG_GGUF_HUMMING_MEM_SNAPSHOT=1

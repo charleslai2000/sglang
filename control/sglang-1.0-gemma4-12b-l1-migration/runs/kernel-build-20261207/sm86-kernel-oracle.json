@@ -1,0 +1,29 @@
+{
+  "library": "/home/ubuntu/workspaces/3rdparty/.s3-build/sgl-kernel-v1m02-sm86-gguf/sm86/common_ops.so",
+  "sha256": "4e8c8618a2762756f56352a4827a662120008ac2662952b3b56e80d9f633f9e0",
+  "torch": "2.14.1+cu130",
+  "cuda_runtime": "13.0",
+  "device": "NVIDIA GeForce RTX 3090",
+  "capability": [
+    8,
+    6
+  ],
+  "tests": [
+    {
+      "qtype": "Q4_0",
+      "shape": [
+        3,
+        64
+      ],
+      "max_abs": 4.57763671875e-05
+    },
+    {
+      "qtype": "Q6_K",
+      "shape": [
+        3,
+        256
+      ],
+      "max_abs": 0.0
+    }
+  ]
+}

@@ -13,6 +13,7 @@
 # ==============================================================================
 
 import logging
+import os
 import re
 from typing import Iterable, List, Optional, Set, Tuple, Union
 
@@ -1283,6 +1284,63 @@ class Gemma4TextModel(PreTrainedModel):
                 if input_ids is None:
                     raise ValueError("input_ids or input_embeds is required")
                 input_embeds = self.embed_tokens(input_ids)
+            probe_indices = None
+            probe_enabled = False
+            if input_ids is not None and input_ids.numel() <= 4096:
+                from sglang.srt.layers.quantization.gguf_runtime_probe import (
+                    enabled,
+                    save_tensor,
+                )
+
+                probe_enabled = enabled() and not torch.cuda.is_current_stream_capturing()
+                lengths = None
+                prefixes = None
+                if probe_enabled:
+                    if forward_batch.forward_mode.is_extend():
+                        lengths = forward_batch.extend_seq_lens_cpu
+                        prefixes = forward_batch.extend_prefix_lens_cpu
+                        if lengths is None or prefixes is None:
+                            probe_slice = slice(None)
+                            probe_indices = None
+                        else:
+                            real_tokens = sum(lengths)
+                            probe_slice = slice(0, real_tokens)
+                            probe_indices = torch.tensor(
+                                [sum(lengths[:i + 1]) - 1 for i in range(len(lengths))],
+                                device=input_ids.device,
+                            )
+                    else:
+                        real_tokens = forward_batch.num_token_non_padded
+                        if real_tokens is not None:
+                            real_tokens = int(real_tokens.item())
+                            probe_slice = slice(0, real_tokens)
+                            probe_indices = torch.arange(
+                                real_tokens, device=input_ids.device
+                            )
+                        else:
+                            probe_slice = slice(None)
+                            probe_indices = None
+                    save_tensor(
+                        "input-ids",
+                        input_ids[probe_slice],
+                        metadata={"shape": list(input_ids[probe_slice].shape), "mode": str(forward_batch.forward_mode)},
+                    )
+                    save_tensor("positions", positions[probe_slice])
+                    save_tensor("embedding-scaled", input_embeds[probe_slice])
+                    if forward_batch.forward_mode.is_extend() and lengths is not None:
+                        save_tensor(
+                            "request-ranges",
+                            torch.tensor(
+                                list(
+                                    zip(
+                                        forward_batch.rids or [],
+                                        prefixes,
+                                        lengths,
+                                    )
+                                ),
+                                dtype=torch.int64,
+                            ),
+                        )
             # Prefill graphs supply embeddings and IDs for the per-layer table.
             if per_layer_inputs is None and input_ids is not None:
                 per_layer_inputs = self.get_per_layer_inputs(input_ids)
@@ -1314,6 +1372,14 @@ class Gemma4TextModel(PreTrainedModel):
                 per_layer_input = per_layer_inputs[:, layer_idx, :]
             else:
                 per_layer_input = None
+            if input_ids is not None and input_ids.numel() <= 4096:
+                if probe_enabled and probe_indices is not None:
+                    from sglang.srt.layers.quantization.gguf_runtime_probe import save_tensor
+
+                    save_tensor(
+                        f"layer-{layer_idx:02d}-input",
+                        hidden_states.index_select(0, probe_indices),
+                    )
             hidden_states = self.layers[layer_idx](
                 positions=positions,
                 hidden_states=hidden_states,
@@ -1324,6 +1390,15 @@ class Gemma4TextModel(PreTrainedModel):
                 else None,
                 **kwargs,
             )
+            if input_ids is not None and input_ids.numel() <= 4096:
+                if probe_enabled and probe_indices is not None:
+                    from sglang.srt.layers.quantization.gguf_runtime_probe import save_tensor
+
+                    save_tensor(
+                        f"layer-{layer_idx:02d}-output",
+                        hidden_states.index_select(0, probe_indices),
+                        metadata={"layer": layer_idx, "mode": str(forward_batch.forward_mode)},
+                    )
 
         if not self.pp_group.is_last_rank:
             # Each layer writes the whole stream at its FFN exit, so it goes as
@@ -1346,6 +1421,10 @@ class Gemma4TextModel(PreTrainedModel):
         hidden_states = residual_batch.final_norm(
             hidden_states, forward_batch, self.norm
         )
+        if input_ids is not None and input_ids.numel() <= 4096:
+            if probe_enabled and probe_indices is not None:
+                from sglang.srt.layers.quantization.gguf_runtime_probe import save_tensor
+                save_tensor("final-norm", hidden_states.index_select(0, probe_indices))
 
         if len(aux_hidden_states) == 0:
             return hidden_states
@@ -1498,9 +1577,29 @@ class Gemma4ForCausalLM(PreTrainedModel):
         if self.capture_aux_hidden_states:
             hidden_states, aux_hidden_states = hidden_states
 
-        return self.logits_processor(
+        logits_output = self.logits_processor(
             input_ids, hidden_states, self.lm_head, forward_batch, aux_hidden_states
         )
+        if (
+            input_ids is not None
+            and input_ids.numel() <= 4096
+            and logits_output.next_token_logits is not None
+        ):
+            from sglang.srt.layers.quantization.gguf_runtime_probe import (
+                enabled,
+                save_tensor,
+            )
+
+            if enabled() and not torch.cuda.is_current_stream_capturing():
+                logits = logits_output.next_token_logits
+                save_tensor("next-token-logits", logits)
+                save_tensor(
+                    "next-token-summary",
+                    torch.tensor(
+                        [int(logits.argmax(dim=-1)[-1].item())], dtype=torch.int64
+                    ),
+                )
+        return logits_output
 
     def _get_k_eq_v_layers(self) -> set:
         """Return set of layer indices where attention_k_eq_v applies (full-attention layers)."""
@@ -1511,6 +1610,28 @@ class Gemma4ForCausalLM(PreTrainedModel):
         }
 
     def load_weights(self, weights: Iterable[Tuple[str, torch.Tensor]]):
+        if os.environ.get("SGLANG_GGUF_RUNTIME_PROBE_DIR"):
+            from sglang.srt.layers.quantization.gguf_runtime_probe import save_tensor
+
+            embedding = self.model.embed_tokens
+            if hasattr(embedding, "qweight"):
+                save_tensor(
+                    "loaded-embedding-packed", embedding.qweight.detach(),
+                    metadata={"qtype": int(embedding.qweight_type.weight_type), "shape": list(embedding.qweight.shape)},
+                )
+            linear_inventory = []
+            for name, module in self.named_modules():
+                if hasattr(module, "qweight_type") and hasattr(module.qweight_type, "weight_type"):
+                    linear_inventory.append(
+                        {"name": name, "qtype": int(module.qweight_type.weight_type),
+                         "shape": list(module.qweight.shape) if hasattr(module, "qweight") else None,
+                         "shard_ids": list(getattr(module.qweight, "shard_id", []) or []) if hasattr(module, "qweight") else []}
+                    )
+            save_tensor(
+                "loaded-gguf-inventory",
+                torch.tensor([len(linear_inventory)], dtype=torch.int64),
+                metadata={"modules": linear_inventory},
+            )
         stacked_params_mapping = [
             # (param_name, shard_name, shard_id)
             ("qkv_proj", "q_proj", "q"),
