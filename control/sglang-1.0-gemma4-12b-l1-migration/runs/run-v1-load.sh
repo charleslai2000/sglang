@@ -54,7 +54,7 @@ for i in $(seq 1 600); do
 done
 if (( ready )); then
   curl -fsS "http://127.0.0.1:$PORT/generate" -H 'Content-Type: application/json' \
-    -d '{"text":"The capital of France is","sampling_params":{"max_new_tokens":8,"temperature":0}}' \
+    -d '{"input_ids":[818,5279,529,7001,563],"sampling_params":{"max_new_tokens":1,"temperature":0},"return_logprob":true,"logprob_start_len":0}' \
     >"$OUT/completion.json" 2>"$OUT/client.err"
   client_rc=$?
 else
