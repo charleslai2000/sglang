@@ -1302,6 +1302,7 @@ class Gemma4TextModel(PreTrainedModel):
                         if lengths is None or prefixes is None:
                             probe_slice = slice(None)
                             probe_indices = None
+                            probe_ranges = []
                         else:
                             real_tokens = sum(lengths)
                             probe_slice = slice(0, real_tokens)
@@ -1309,6 +1310,12 @@ class Gemma4TextModel(PreTrainedModel):
                                 [sum(lengths[:i + 1]) - 1 for i in range(len(lengths))],
                                 device=input_ids.device,
                             )
+                            probe_ranges = [
+                                [rid, int(prefix), int(length)]
+                                for rid, prefix, length in zip(
+                                    forward_batch.rids or [], prefixes, lengths
+                                )
+                            ]
                     else:
                         real_tokens = forward_batch.num_token_non_padded
                         if real_tokens is not None:
@@ -1317,30 +1324,22 @@ class Gemma4TextModel(PreTrainedModel):
                             probe_indices = torch.arange(
                                 real_tokens, device=input_ids.device
                             )
+                            probe_ranges = [[str(forward_batch.rids), 0, real_tokens]]
                         else:
                             probe_slice = slice(None)
                             probe_indices = None
+                            probe_ranges = []
                     save_tensor(
                         "input-ids",
                         input_ids[probe_slice],
-                        metadata={"shape": list(input_ids[probe_slice].shape), "mode": str(forward_batch.forward_mode)},
+                        metadata={
+                            "shape": list(input_ids[probe_slice].shape),
+                            "mode": str(forward_batch.forward_mode),
+                            "request_ranges": probe_ranges,
+                        },
                     )
                     save_tensor("positions", positions[probe_slice])
                     save_tensor("embedding-scaled", input_embeds[probe_slice])
-                    if forward_batch.forward_mode.is_extend() and lengths is not None:
-                        save_tensor(
-                            "request-ranges",
-                            torch.tensor(
-                                list(
-                                    zip(
-                                        forward_batch.rids or [],
-                                        prefixes,
-                                        lengths,
-                                    )
-                                ),
-                                dtype=torch.int64,
-                            ),
-                        )
             # Prefill graphs supply embeddings and IDs for the per-layer table.
             if per_layer_inputs is None and input_ids is not None:
                 per_layer_inputs = self.get_per_layer_inputs(input_ids)
@@ -1613,20 +1612,40 @@ class Gemma4ForCausalLM(PreTrainedModel):
         if os.environ.get("SGLANG_GGUF_RUNTIME_PROBE_DIR"):
             from sglang.srt.layers.quantization.gguf_runtime_probe import save_tensor
 
+            from torch.nn.parameter import UninitializedParameter
+
             embedding = self.model.embed_tokens
-            if hasattr(embedding, "qweight"):
+            if (
+                hasattr(embedding, "qweight")
+                and not isinstance(embedding.qweight, UninitializedParameter)
+            ):
                 save_tensor(
-                    "loaded-embedding-packed", embedding.qweight.detach(),
-                    metadata={"qtype": int(embedding.qweight_type.weight_type), "shape": list(embedding.qweight.shape)},
+                    "loaded-embedding-packed",
+                    embedding.qweight.detach(),
+                    metadata={
+                        "qtype": int(embedding.qweight_type.weight_type),
+                        "shape": list(embedding.qweight.shape),
+                    },
                 )
             linear_inventory = []
             for name, module in self.named_modules():
-                if hasattr(module, "qweight_type") and hasattr(module.qweight_type, "weight_type"):
-                    linear_inventory.append(
-                        {"name": name, "qtype": int(module.qweight_type.weight_type),
-                         "shape": list(module.qweight.shape) if hasattr(module, "qweight") else None,
-                         "shard_ids": list(getattr(module.qweight, "shard_id", []) or []) if hasattr(module, "qweight") else []}
-                    )
+                if not hasattr(module, "qweight_type") or not hasattr(
+                    module.qweight_type, "weight_type"
+                ):
+                    continue
+                qweight = getattr(module, "qweight", None)
+                linear_inventory.append(
+                    {
+                        "name": name,
+                        "qtype": int(module.qweight_type.weight_type),
+                        "shape": (
+                            list(qweight.shape)
+                            if qweight is not None
+                            and not isinstance(qweight, UninitializedParameter)
+                            else None
+                        ),
+                    }
+                )
             save_tensor(
                 "loaded-gguf-inventory",
                 torch.tensor([len(linear_inventory)], dtype=torch.int64),
