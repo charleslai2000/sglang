@@ -1,0 +1,29 @@
+{
+  "run": "one-token-20261207T120043Z",
+  "service_request_id": "f535dbc0b9a5458d9ff82c5838e3784d",
+  "input_ids": [818, 5279, 529, 7001, 563],
+  "output_ids": [236770],
+  "target_layer_snapshot_files": "second request capture group, indices 108..203 inclusive; 48 input/output pairs, extracted into target-request-tensors.npz",
+  "runtime_probe_files": {
+    "input_ids": "runtime-tensors/c5d4952b-000105-input-ids.pt",
+    "positions": "runtime-tensors/c5d4952b-000106-positions.pt",
+    "embedding_scaled": "runtime-tensors/c5d4952b-000107-embedding-scaled.pt",
+    "first_layer_input": "runtime-tensors/c5d4952b-000108-layer-00-input.pt",
+    "first_layer_output": "runtime-tensors/c5d4952b-000109-layer-00-output.pt",
+    "last_layer_output": "runtime-tensors/c5d4952b-000203-layer-47-output.pt",
+    "final_norm": "runtime-tensors/c5d4952b-000204-final-norm.pt",
+    "logits": "runtime-tensors/c5d4952b-000205-next-token-logits.pt"
+  },
+  "checks": {
+    "input_ids_exact": true,
+    "positions_shape": [5],
+    "embedding_shape": [5, 3840],
+    "layer_zero_input_shape": [1, 3840],
+    "layer_47_output_shape": [1, 3840],
+    "logits_shape": [1, 262144],
+    "logits_argmax": 236770,
+    "generated_token_matches_argmax": true,
+    "all_snapshots_finite": true
+  },
+  "caveat": "An initial ready-check is a synthetic HEALTH_CHECK_* request and also produced a full snapshot. The target request was identified by its request ID above; do not use the first snapshot. Layer snapshots are the final token row only, while embedding-scaled and IDs retain all five prompt tokens."
+}

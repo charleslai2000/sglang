@@ -1,0 +1,7 @@
+start=2026-12-07T11:55:29+00:00
+host=sglang-build
+port=30226
+lock=/tmp/f1-r16b-gpu-exclusive.lock
+library=/home/ubuntu/workspaces/3rdparty/.s3-build/sgl-kernel-v1m02-sm86-gguf/sm86/common_ops.so
+library_sha256=4e8c8618a2762756f56352a4827a662120008ac2662952b3b56e80d9f633f9e0
+command=python -m sglang.launch_server --model-path /data/sglang-hicache/gemma4-12b/model/gemma-4-12b-it-qat-q4_0.gguf --port 30226 --disable-cuda-graph --disable-radix-cache

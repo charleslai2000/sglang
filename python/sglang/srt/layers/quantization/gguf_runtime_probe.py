@@ -23,6 +23,17 @@ def enabled() -> bool:
     return bool(os.environ.get("SGLANG_GGUF_RUNTIME_PROBE_DIR"))
 
 
+def request_allowed(request_ids) -> bool:
+    """Reject readiness/synthetic forwards before writing diagnostic tensors."""
+    if not enabled():
+        return False
+    if isinstance(request_ids, str):
+        request_ids = [request_ids]
+    return bool(request_ids) and all(
+        rid and not str(rid).startswith("HEALTH_CHECK_") for rid in request_ids
+    )
+
+
 def save_tensor(name: str, value: torch.Tensor, *, metadata=None) -> str:
     """Persist a detached CPU tensor and optional JSON metadata atomically."""
     if not enabled() or torch.cuda.is_current_stream_capturing():
