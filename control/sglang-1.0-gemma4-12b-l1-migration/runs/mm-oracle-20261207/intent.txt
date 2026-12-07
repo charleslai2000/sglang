@@ -1,0 +1,4 @@
+start=2026-12-07T11:48:26+00:00
+host=sglang-build
+lock=/tmp/f1-r16b-gpu-exclusive.lock
+command=python real-gguf-matmul-oracle.py --all

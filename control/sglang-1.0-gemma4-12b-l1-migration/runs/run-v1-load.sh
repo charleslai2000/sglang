@@ -31,6 +31,8 @@ export SGLANG_GGUF_HUMMING_MEM="$OUT/module-storage.jsonl"
 export SGLANG_GGUF_HUMMING_MEM_SNAPSHOT=1
 export SGLANG_T0212_LOGITS_DUMP_DIR=${SGLANG_T0212_LOGITS_DUMP_DIR:-"$OUT/logits"}
 mkdir -p "$SGLANG_T0212_LOGITS_DUMP_DIR"
+export SGLANG_GGUF_RUNTIME_PROBE_DIR=${SGLANG_GGUF_RUNTIME_PROBE_DIR:-"$OUT/runtime-tensors"}
+mkdir -p "$SGLANG_GGUF_RUNTIME_PROBE_DIR"
 export SGLANG_FA2_RAGGED_EXTEND=0
 set +e
 timeout --signal=TERM --kill-after=30s 1800s "$VENV/bin/python" -m sglang.launch_server \

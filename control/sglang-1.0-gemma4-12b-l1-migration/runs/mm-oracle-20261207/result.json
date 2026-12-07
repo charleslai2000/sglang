@@ -1,0 +1,316 @@
+{
+  "gguf": "/data/sglang-hicache/gemma4-12b/model/gemma-4-12b-it-qat-q4_0.gguf",
+  "gguf_sha256": "93567e57a8fe10b23569b9d9ec38cd005deedf71e29477c421a4b83f418a538b",
+  "library": "/home/ubuntu/workspaces/3rdparty/.s3-build/sgl-kernel-v1m02-sm86-gguf/sm86/common_ops.so",
+  "library_sha256": "4e8c8618a2762756f56352a4827a662120008ac2662952b3b56e80d9f633f9e0",
+  "device": "NVIDIA GeForce RTX 3090",
+  "capability": [
+    8,
+    6
+  ],
+  "torch": "2.14.1+cu130",
+  "cuda": "13.0",
+  "oracle": "gguf.quants.dequantize on CPU + CPU FP32 GEMM; input BF16 values widened to FP32",
+  "results": [
+    {
+      "tensor": "blk.0.attn_q.weight",
+      "qtype": "Q4_0",
+      "batch": 1,
+      "route": "mmvq",
+      "shape": [
+        4096,
+        3840
+      ],
+      "max_abs_error": 0.027885138988494873,
+      "mean_abs_error": 0.0021805576980113983,
+      "p99_abs_error": 0.010754747316241264,
+      "p99_relative_error_floor_0.05": 0.11029423773288727,
+      "cosine": 0.999862551689148
+    },
+    {
+      "tensor": "blk.0.attn_q.weight",
+      "qtype": "Q4_0",
+      "batch": 2,
+      "route": "mmvq",
+      "shape": [
+        4096,
+        3840
+      ],
+      "max_abs_error": 0.03222395479679108,
+      "mean_abs_error": 0.0021258851047605276,
+      "p99_abs_error": 0.010431353934109211,
+      "p99_relative_error_floor_0.05": 0.11468008160591125,
+      "cosine": 0.999884843826294
+    },
+    {
+      "tensor": "blk.0.ffn_gate.weight",
+      "qtype": "Q4_0",
+      "batch": 1,
+      "route": "mmvq",
+      "shape": [
+        15360,
+        3840
+      ],
+      "max_abs_error": 0.01621459424495697,
+      "mean_abs_error": 0.0023318394087255,
+      "p99_abs_error": 0.008565413765609264,
+      "p99_relative_error_floor_0.05": 0.1250552535057068,
+      "cosine": 0.9998708963394165
+    },
+    {
+      "tensor": "blk.0.ffn_gate.weight",
+      "qtype": "Q4_0",
+      "batch": 2,
+      "route": "mmvq",
+      "shape": [
+        15360,
+        3840
+      ],
+      "max_abs_error": 0.017693065106868744,
+      "mean_abs_error": 0.0025315657258033752,
+      "p99_abs_error": 0.009066164493560791,
+      "p99_relative_error_floor_0.05": 0.13276764750480652,
+      "cosine": 0.999854564666748
+    },
+    {
+      "tensor": "blk.0.ffn_up.weight",
+      "qtype": "Q4_0",
+      "batch": 1,
+      "route": "mmvq",
+      "shape": [
+        15360,
+        3840
+      ],
+      "max_abs_error": 0.02151671051979065,
+      "mean_abs_error": 0.0021058532875031233,
+      "p99_abs_error": 0.008149412460625172,
+      "p99_relative_error_floor_0.05": 0.11324106901884079,
+      "cosine": 0.9998819828033447
+    },
+    {
+      "tensor": "blk.0.ffn_up.weight",
+      "qtype": "Q4_0",
+      "batch": 2,
+      "route": "mmvq",
+      "shape": [
+        15360,
+        3840
+      ],
+      "max_abs_error": 0.02489572763442993,
+      "mean_abs_error": 0.0025410051457583904,
+      "p99_abs_error": 0.008896221406757832,
+      "p99_relative_error_floor_0.05": 0.1287345141172409,
+      "cosine": 0.9998552203178406
+    },
+    {
+      "tensor": "blk.0.ffn_down.weight",
+      "qtype": "Q4_0",
+      "batch": 1,
+      "route": "mmvq",
+      "shape": [
+        3840,
+        15360
+      ],
+      "max_abs_error": 0.019940495491027832,
+      "mean_abs_error": 0.0022719467524439096,
+      "p99_abs_error": 0.010394369252026081,
+      "p99_relative_error_floor_0.05": 0.12139485776424408,
+      "cosine": 0.999871015548706
+    },
+    {
+      "tensor": "blk.0.ffn_down.weight",
+      "qtype": "Q4_0",
+      "batch": 2,
+      "route": "mmvq",
+      "shape": [
+        3840,
+        15360
+      ],
+      "max_abs_error": 0.027543187141418457,
+      "mean_abs_error": 0.0023215417750179768,
+      "p99_abs_error": 0.010697145946323872,
+      "p99_relative_error_floor_0.05": 0.12283241003751755,
+      "cosine": 0.9998799562454224
+    },
+    {
+      "tensor": "blk.0.attn_q.weight",
+      "qtype": "Q4_0",
+      "batch": 8,
+      "route": "mmq",
+      "shape": [
+        4096,
+        3840
+      ],
+      "max_abs_error": 0.024755865335464478,
+      "mean_abs_error": 0.002280737506225705,
+      "p99_abs_error": 0.01154408510774374,
+      "p99_relative_error_floor_0.05": 0.1230521947145462,
+      "cosine": 0.9998661875724792
+    },
+    {
+      "tensor": "blk.0.attn_q.weight",
+      "qtype": "Q4_0",
+      "batch": 32,
+      "route": "mmq",
+      "shape": [
+        4096,
+        3840
+      ],
+      "max_abs_error": 0.029603004455566406,
+      "mean_abs_error": 0.002196255140006542,
+      "p99_abs_error": 0.011259914375841618,
+      "p99_relative_error_floor_0.05": 0.12104839086532593,
+      "cosine": 0.9998742938041687
+    },
+    {
+      "tensor": "blk.0.ffn_gate.weight",
+      "qtype": "Q4_0",
+      "batch": 8,
+      "route": "mmq",
+      "shape": [
+        15360,
+        3840
+      ],
+      "max_abs_error": 0.02023899555206299,
+      "mean_abs_error": 0.0023340662010014057,
+      "p99_abs_error": 0.008684915490448475,
+      "p99_relative_error_floor_0.05": 0.12608997523784637,
+      "cosine": 0.9998754262924194
+    },
+    {
+      "tensor": "blk.0.ffn_gate.weight",
+      "qtype": "Q4_0",
+      "batch": 32,
+      "route": "mmq",
+      "shape": [
+        15360,
+        3840
+      ],
+      "max_abs_error": 0.02075706422328949,
+      "mean_abs_error": 0.0023940291721373796,
+      "p99_abs_error": 0.008842580951750278,
+      "p99_relative_error_floor_0.05": 0.12768369913101196,
+      "cosine": 0.9998541474342346
+    },
+    {
+      "tensor": "blk.0.ffn_up.weight",
+      "qtype": "Q4_0",
+      "batch": 8,
+      "route": "mmq",
+      "shape": [
+        15360,
+        3840
+      ],
+      "max_abs_error": 0.027078896760940552,
+      "mean_abs_error": 0.002177175600081682,
+      "p99_abs_error": 0.008284691721200943,
+      "p99_relative_error_floor_0.05": 0.11513330787420273,
+      "cosine": 0.9998886585235596
+    },
+    {
+      "tensor": "blk.0.ffn_up.weight",
+      "qtype": "Q4_0",
+      "batch": 32,
+      "route": "mmq",
+      "shape": [
+        15360,
+        3840
+      ],
+      "max_abs_error": 0.036745667457580566,
+      "mean_abs_error": 0.0022007955703884363,
+      "p99_abs_error": 0.008440794423222542,
+      "p99_relative_error_floor_0.05": 0.1161751002073288,
+      "cosine": 0.999871015548706
+    },
+    {
+      "tensor": "blk.0.ffn_down.weight",
+      "qtype": "Q4_0",
+      "batch": 8,
+      "route": "mmq",
+      "shape": [
+        3840,
+        15360
+      ],
+      "max_abs_error": 0.02454620599746704,
+      "mean_abs_error": 0.0022840716410428286,
+      "p99_abs_error": 0.0095545444637537,
+      "p99_relative_error_floor_0.05": 0.11791794747114182,
+      "cosine": 0.9998859167098999
+    },
+    {
+      "tensor": "blk.0.ffn_down.weight",
+      "qtype": "Q4_0",
+      "batch": 32,
+      "route": "mmq",
+      "shape": [
+        3840,
+        15360
+      ],
+      "max_abs_error": 0.03237968683242798,
+      "mean_abs_error": 0.0023294382262974977,
+      "p99_abs_error": 0.00979548692703247,
+      "p99_relative_error_floor_0.05": 0.12062826752662659,
+      "cosine": 0.9998762607574463
+    },
+    {
+      "tensor": "token_embd.weight",
+      "qtype": "Q6_K",
+      "batch": 1,
+      "route": "mmvq",
+      "shape": [
+        262144,
+        3840
+      ],
+      "max_abs_error": 0.00577092170715332,
+      "mean_abs_error": 0.0008843755349516869,
+      "p99_abs_error": 0.002870396012440324,
+      "p99_relative_error_floor_0.05": 0.04287471994757652,
+      "cosine": 0.9999752640724182
+    },
+    {
+      "tensor": "token_embd.weight",
+      "qtype": "Q6_K",
+      "batch": 2,
+      "route": "mmvq",
+      "shape": [
+        262144,
+        3840
+      ],
+      "max_abs_error": 0.007067441940307617,
+      "mean_abs_error": 0.0008525502635166049,
+      "p99_abs_error": 0.0027543080504983664,
+      "p99_relative_error_floor_0.05": 0.04132779315114021,
+      "cosine": 0.9999694228172302
+    },
+    {
+      "tensor": "token_embd.weight",
+      "qtype": "Q6_K",
+      "batch": 8,
+      "route": "mmq",
+      "shape": [
+        262144,
+        3840
+      ],
+      "max_abs_error": 0.01363992691040039,
+      "mean_abs_error": 0.0009126902441494167,
+      "p99_abs_error": 0.0030363763216882944,
+      "p99_relative_error_floor_0.05": 0.04603342339396477,
+      "cosine": 0.9999691247940063
+    },
+    {
+      "tensor": "token_embd.weight",
+      "qtype": "Q6_K",
+      "batch": 32,
+      "route": "mmq",
+      "shape": [
+        262144,
+        3840
+      ],
+      "max_abs_error": 0.014387130737304688,
+      "mean_abs_error": 0.0008707172237336636,
+      "p99_abs_error": 0.0028269439935684204,
+      "p99_relative_error_floor_0.05": 0.042852871119976044,
+      "cosine": 1.0003491640090942
+    }
+  ]
+}
