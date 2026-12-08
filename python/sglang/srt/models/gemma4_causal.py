@@ -893,7 +893,7 @@ class Gemma4DecoderLayer(nn.Module):
                     "q_norm_eps": self.self_attn.q_norm.eps,
                     "k_norm_eps": self.self_attn.k_norm.eps,
                 }
-                forward_batch._gemma4_layer0_capture_meta = meta
+                forward_batch.__dict__["_gemma4_layer0_capture_meta"] = meta
                 diagnostic_capture = (meta, probe_save_tensor)
                 probe_save_tensor("layer0-boundary-input", hidden_states, metadata=meta)
         hidden_states = self.attn_boundary.prepare(

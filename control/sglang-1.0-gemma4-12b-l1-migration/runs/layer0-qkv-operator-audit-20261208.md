@@ -23,9 +23,12 @@
 - `/tmp/check_mmvq_q8_reference.py` had an early invalid implementation with rel-L2 `1.0966`; ignore.
 - `/tmp/check_mmvq_sample.py` reported rel-L2 `0.003155` for nine selected rows using an MMVQ-like Q4_0/Q8_1 calculation. It is not valid for the M=1476 full-prefill capture, whose production route is MMQ. Do not use it to assess QKV correctness.
 
+## MMQ replay result
+
+On 2026-12-08, under the designated exclusive GPU lock, the exact captured BF16 input and three exact loaded Q4_0 shards were passed directly to `ggml_mul_mat_a8` (the production MMQ route at M=1476). All three outputs match the original in-service raw QKV tensor bit-exactly: Q/K/V max-abs errors are `0`, combined RMSE `0`, exact equality true. Artifact: `/data/sglang-hicache/gemma4-12b/runs/layer0-qkv-operator-20261208T083053Z/mmq-replay.json`. Device RTX 3090; common_ops SHA256 `4e8c8618a2762756f56352a4827a662120008ac2662952b3b56e80d9f633f9e0`. This demonstrates capture/replay determinism and exact route matching, not independent mathematical correctness.
+
 ## Next bounded diagnostic
 
-1. Use the production MMQ kernel directly on the captured normed input and exact loaded packed QKV weights, then compare to the captured raw output for selected positions and all output columns. Run under `/tmp/f1-r16b-gpu-exclusive.lock` with a durable bounded artifact directory. Ensure the rerun uses the exact diagnostic source and library hashes and compare in the same output dtype.
-2. Cross-check MMQ output with a CPU reference implementing source-defined Q8_1 quantization, Q4_0 nibble decode, exact per-block scale/sum correction, MMQ tile indexing/reduction, and final BF16 output; validate on tiny hand-constructed quant blocks before accepting.
-3. If MMQ agrees, the QKV linear stage passes and continue same-input Norm/RoPE, then implement an independent causal attention oracle matching actual KV/mask/window positions before claiming attention status. If it does not, isolate MMQ vs source-dequant GEMM and fix only a proven defect.
-4. Full frozen-config end-to-end correctness remains FAIL (`01111111` in prior acceptance run); no root cause is identified. Do not resume Humming, CTA2, fused Q6_K head, FA2, quality or performance acceptance yet.
+1. Construct and validate an independent MMQ reference from the CUDA source semantics: Q8_1 activation quantization, Q4_0 nibble decode, half2 scale/sum, MMQ tile layout/indexing, and output dtype. First test tiny synthetic blocks where every expected value is hand-computable; then compare selected positions across all Q/K/V output rows.
+2. If MMQ reference agrees, QKV linear passes and proceed through same-input Norm/RoPE then an independent causal attention oracle matching actual KV/mask/window positions. If it fails, isolate the proven kernel defect before any production change.
+3. Full frozen-config end-to-end correctness remains FAIL (`01111111` in prior acceptance run); no root cause is identified. Do not resume Humming, CTA2, fused Q6_K head, FA2, quality or performance acceptance yet.
