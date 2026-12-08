@@ -1,0 +1,23 @@
+{
+  "gguf_sha256": "93567e57a8fe10b23569b9d9ec38cd005deedf71e29477c421a4b83f418a538b",
+  "tensor": "blk.0.attn_q.weight",
+  "qtype": "Q4_0",
+  "shape": [
+    3840,
+    4096
+  ],
+  "activation": "control/sglang-1.0-gemma4-12b-l1-migration/runs/t0212-v1-rowfix-20261207T131151Z/runtime-tensors/ae56b851-000006-layer-00-input.pt",
+  "v1_post_layer_output": "control/sglang-1.0-gemma4-12b-l1-migration/runs/t0212-v1-rowfix-20261207T131151Z/runtime-tensors/ae56b851-000007-layer-00-output.pt",
+  "oracle": "gguf.quants.dequantize on CPU + CPU FP32 GEMM of the exact captured activation",
+  "reference_shape": [
+    1,
+    4096
+  ],
+  "captured_boundary_shape": [
+    1,
+    3840
+  ],
+  "raw_projection_comparison": "NOT APPLICABLE: captured layer boundary contains norm/attention/residual/MLP, not an isolated projection",
+  "reference_norm": 76.76404571533203,
+  "captured_boundary_norm": 92.42707824707031
+}

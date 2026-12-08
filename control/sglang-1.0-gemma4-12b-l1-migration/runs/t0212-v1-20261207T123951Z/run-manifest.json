@@ -1,0 +1,24 @@
+{
+  "source": "v1 workspace branch v1.0-3090-gemma4",
+  "model_sha256": "93567e57a8fe10b23569b9d9ec38cd005deedf71e29477c421a4b83f418a538b",
+  "sm86_library": "/home/ubuntu/workspaces/3rdparty/.s3-build/sgl-kernel-v1m02-sm86-gguf/sm86/common_ops.so",
+  "sm86_library_sha256": "4e8c8618a2762756f56352a4827a662120008ac2662952b3b56e80d9f633f9e0",
+  "kv_dtype": "fp8_e5m2",
+  "attention_backend": "triton",
+  "mem_fraction_static": 0.96,
+  "full_kv_target": 1146880,
+  "swa_kv_target": 40960,
+  "chunked_prefill_size": 2048,
+  "disable_radix_cache": true,
+  "disable_prefill_cuda_graph": true,
+  "disable_decode_cuda_graph": true,
+  "humming_enabled": false,
+  "fa2_ragged_extend_enabled": false,
+  "input_logprobs": false,
+  "histories": [0,2,14],
+  "histories_sha256": {
+    "history-0.ids": "fc042c7b490ece86f5133d7416698d3838d6a2ce742940f0c2244ca99d266539",
+    "history-2.ids": "05d7002a1407534dd86b59df4d486b113bd6a674c16060e8a317df3e50617092",
+    "history-14.ids": "07fcb3cbfbd1644262c85b6d865444be945b07f208d7dca32c936a46b51ac3d3"
+  }
+}

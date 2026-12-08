@@ -1286,7 +1286,7 @@ class Gemma4TextModel(PreTrainedModel):
                 input_embeds = self.embed_tokens(input_ids)
             probe_indices = None
             probe_enabled = False
-            if input_ids is not None and input_ids.numel() <= 4096:
+            if input_ids is not None and input_ids.numel() <= 65536:
                 from sglang.srt.layers.quantization.gguf_runtime_probe import (
                     request_allowed,
                     save_tensor,
@@ -1307,16 +1307,19 @@ class Gemma4TextModel(PreTrainedModel):
                         else:
                             real_tokens = sum(lengths)
                             probe_slice = slice(0, real_tokens)
-                            probe_indices = torch.tensor(
-                                [sum(lengths[:i + 1]) - 1 for i in range(len(lengths))],
-                                device=input_ids.device,
-                            )
                             probe_ranges = [
                                 [rid, int(prefix), int(length)]
                                 for rid, prefix, length in zip(
                                     forward_batch.rids or [], prefixes, lengths
                                 )
                             ]
+                            # input_ids/hidden_states contain only this extend
+                            # batch's rows; prefix_len counts cached KV tokens
+                            # and is not an offset into these local tensors.
+                            probe_indices = torch.tensor(
+                                [sum(lengths[: i + 1]) - 1 for i in range(len(lengths))],
+                                device=input_ids.device,
+                            )
                     else:
                         real_tokens = forward_batch.num_token_non_padded
                         if real_tokens is not None:
@@ -1372,14 +1375,13 @@ class Gemma4TextModel(PreTrainedModel):
                 per_layer_input = per_layer_inputs[:, layer_idx, :]
             else:
                 per_layer_input = None
-            if input_ids is not None and input_ids.numel() <= 4096:
-                if probe_enabled and probe_indices is not None:
-                    from sglang.srt.layers.quantization.gguf_runtime_probe import save_tensor
+            if input_ids is not None and probe_enabled and probe_indices is not None:
+                from sglang.srt.layers.quantization.gguf_runtime_probe import save_tensor
 
-                    save_tensor(
-                        f"layer-{layer_idx:02d}-input",
-                        hidden_states.index_select(0, probe_indices),
-                    )
+                save_tensor(
+                    f"layer-{layer_idx:02d}-input",
+                    hidden_states.index_select(0, probe_indices),
+                )
             hidden_states = self.layers[layer_idx](
                 positions=positions,
                 hidden_states=hidden_states,
@@ -1390,15 +1392,14 @@ class Gemma4TextModel(PreTrainedModel):
                 else None,
                 **kwargs,
             )
-            if input_ids is not None and input_ids.numel() <= 4096:
-                if probe_enabled and probe_indices is not None:
-                    from sglang.srt.layers.quantization.gguf_runtime_probe import save_tensor
+            if input_ids is not None and probe_enabled and probe_indices is not None:
+                from sglang.srt.layers.quantization.gguf_runtime_probe import save_tensor
 
-                    save_tensor(
-                        f"layer-{layer_idx:02d}-output",
-                        hidden_states.index_select(0, probe_indices),
-                        metadata={"layer": layer_idx, "mode": str(forward_batch.forward_mode)},
-                    )
+                save_tensor(
+                    f"layer-{layer_idx:02d}-output",
+                    hidden_states.index_select(0, probe_indices),
+                    metadata={"layer": layer_idx, "mode": str(forward_batch.forward_mode)},
+                )
 
         if not self.pp_group.is_last_rank:
             # Each layer writes the whole stream at its FFN exit, so it goes as
@@ -1582,7 +1583,7 @@ class Gemma4ForCausalLM(PreTrainedModel):
         )
         if (
             input_ids is not None
-            and input_ids.numel() <= 4096
+            and input_ids.numel() <= 65536
             and logits_output.next_token_logits is not None
         ):
             from sglang.srt.layers.quantization.gguf_runtime_probe import (
