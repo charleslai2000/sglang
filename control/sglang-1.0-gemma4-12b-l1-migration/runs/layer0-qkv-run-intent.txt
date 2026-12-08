@@ -1,0 +1,11 @@
+start=2026-12-08T05:09:43+00:00
+host=sglang-build
+pid=wrapper-self
+port=30229
+rid=m02-layer0-20261208T050943Z
+out=/data/sglang-hicache/gemma4-12b/runs/layer0-qkv-20261208T050943Z
+lock=/tmp/f1-r16b-gpu-exclusive.lock
+model_sha256=93567e57a8fe10b23569b9d9ec38cd005deedf71e29477c421a4b83f418a538b
+library_sha256=4e8c8618a2762756f56352a4827a662120008ac2662952b3b56e80d9f633f9e0
+command=TP1 eager, no radix, one request; 1800s timeout
+server_pid=679138
