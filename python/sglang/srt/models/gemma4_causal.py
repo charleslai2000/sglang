@@ -15,6 +15,7 @@
 import logging
 import os
 import re
+import uuid
 from typing import Iterable, List, Optional, Set, Tuple, Union
 
 import torch
@@ -480,52 +481,81 @@ class Gemma4Attention(nn.Module):
         **kwargs,
     ):
         """``output_tensor``: optional caller-owned storage for o_proj's result."""
-        qkv, _ = self.qkv_proj(hidden_states)
         diagnostic = False
+        save_tensor = None
+        capture_meta = None
         if os.environ.get("SGLANG_GGUF_RUNTIME_PROBE_DIR") and self.layer_id == 0:
             from sglang.srt.layers.quantization.gguf_runtime_probe import (
                 request_allowed,
-                save_tensor,
+                save_tensor as probe_save_tensor,
             )
 
             diagnostic = request_allowed(forward_batch.rids or []) and not (
                 torch.cuda.is_current_stream_capturing()
             )
             if diagnostic:
-                from sglang.srt.layers.quantization.gguf_runtime_probe import (
-                    save_tensor,
-                )
-
-                save_tensor(
-                    "layer0-qkv-input",
-                    hidden_states,
-                    metadata={
+                save_tensor = probe_save_tensor
+                capture_meta = getattr(forward_batch, "_gemma4_layer0_capture_meta", None)
+                if capture_meta is not None:
+                    delattr(forward_batch, "_gemma4_layer0_capture_meta")
+                if capture_meta is None:
+                    capture_meta = self.__dict__.pop("_diagnostic_meta", None)
+                if capture_meta is None:
+                    capture_meta = {
+                        "capture_id": uuid.uuid4().hex,
                         "rids": list(forward_batch.rids or []),
-                        "positions_shape": list(positions.shape),
-                        "positions_first": int(positions.reshape(-1)[0].item()),
-                        "positions_last": int(positions.reshape(-1)[-1].item()),
+                        "positions": positions.detach().reshape(-1).cpu().tolist(),
                         "forward_mode": str(forward_batch.forward_mode),
+                        "input_shape": list(hidden_states.shape),
+                        "raw_output_shape": None,
+                        "pre_attn_norm_weight": self.attn_boundary.norm.weight.detach().cpu().tolist(),
+                        "pre_attn_norm_eps": self.attn_boundary.norm.variance_epsilon,
+                        "q_norm_weight": self.q_norm.weight.detach().cpu().tolist(),
+                        "k_norm_weight": self.k_norm.weight.detach().cpu().tolist(),
+                        "q_norm_eps": self.q_norm.eps,
+                        "k_norm_eps": self.k_norm.eps,
+                    }
+                    input_tensor = hidden_states
+                else:
+                    if capture_meta["rids"] != list(forward_batch.rids or []):
+                        raise RuntimeError("Layer-0 boundary capture RID mismatch")
+                    if capture_meta["positions"] != positions.detach().reshape(-1).cpu().tolist():
+                        raise RuntimeError("Layer-0 boundary capture position mismatch")
+                    if capture_meta.get("input_shape") != list(hidden_states.shape):
+                        raise RuntimeError("Layer-0 boundary/QKV input shape mismatch")
+                    capture_meta.update(
+                        {
+                            "q_norm_weight": self.q_norm.weight.detach().cpu().tolist(),
+                            "k_norm_weight": self.k_norm.weight.detach().cpu().tolist(),
+                            "q_norm_eps": self.q_norm.eps,
+                            "k_norm_eps": self.k_norm.eps,
+                        }
+                    )
+                    input_tensor = hidden_states
+        qkv, _ = self.qkv_proj(hidden_states)
+        if diagnostic:
+            if capture_meta["rids"] != list(forward_batch.rids or []):
+                raise RuntimeError("Layer-0 QKV capture RID mismatch")
+            if capture_meta["positions"] != positions.detach().reshape(-1).cpu().tolist():
+                raise RuntimeError("Layer-0 QKV capture position mismatch")
+            capture_meta["raw_output_shape"] = list(qkv.shape)
+            save_tensor("layer0-qkv-normed-input", input_tensor, metadata=capture_meta)
+            save_tensor("layer0-qkv-raw", qkv, metadata=capture_meta)
+            qweight = getattr(self.qkv_proj, "qweight", None)
+            if torch.is_tensor(qweight):
+                qtype = self.qkv_proj.qweight_type
+                save_tensor(
+                    "layer0-qkv-loaded-packed",
+                    qweight,
+                    metadata={
+                        **capture_meta,
+                        "prefix": getattr(self.qkv_proj, "prefix", ""),
+                        "shape": list(qweight.shape),
+                        "shards": list(getattr(qweight, "shard_id", [])),
+                        "shard_offset_map": getattr(qweight, "shard_offset_map", {}),
+                        "shard_types": getattr(qtype, "shard_weight_type", {}),
                     },
                 )
-                save_tensor(
-                    "layer0-qkv-raw",
-                    qkv,
-                    metadata={"rids": list(forward_batch.rids or [])},
-                )
-                qweight = getattr(self.qkv_proj, "qweight", None)
-                if torch.is_tensor(qweight):
-                    qtype = self.qkv_proj.qweight_type
-                    save_tensor(
-                        "layer0-qkv-loaded-packed",
-                        qweight,
-                        metadata={
-                            "prefix": getattr(self.qkv_proj, "prefix", ""),
-                            "shape": list(qweight.shape),
-                            "shards": list(getattr(qweight, "shard_id", [])),
-                            "shard_offset_map": getattr(qweight, "shard_offset_map", {}),
-                            "shard_types": getattr(qtype, "shard_weight_type", {}),
-                        },
-                    )
         q, k, v = qkv.split([self.q_size, self.kv_size, self.kv_size], dim=-1)
 
         # Fused Q/K/V RMSNorm: replaces three separate norm kernels with one.
@@ -575,12 +605,29 @@ class Gemma4Attention(nn.Module):
                 # the qkv buffer and may not satisfy view's contiguity rules.
                 k = k.reshape(-1, self.num_kv_heads, self.head_dim)
                 v = v.reshape(-1, self.num_kv_heads, self.head_dim)
+            if diagnostic:
+                save_tensor("layer0-q-post-norm", q, metadata=capture_meta)
+                if k is not None:
+                    save_tensor("layer0-k-post-norm", k, metadata=capture_meta)
+                    save_tensor("layer0-v-post-norm", v, metadata=capture_meta)
+                save_tensor(
+                    "layer0-qkv-qweight-norm-input",
+                    torch.cat(
+                        (
+                            q.reshape(q.shape[0], -1),
+                            k.reshape(k.shape[0], -1),
+                            v.reshape(v.shape[0], -1),
+                        ),
+                        dim=-1,
+                    ),
+                    metadata=capture_meta,
+                )
         else:
             q = q.unflatten(-1, (self.num_heads, self.head_dim))
             q = self.q_norm(q)
             q = q.flatten(-2, -1)
             if diagnostic:
-                save_tensor("layer0-q-post-norm", q)
+                save_tensor("layer0-q-post-norm", q, metadata=capture_meta)
             if is_kv_shared:
                 k = None
                 v = None
@@ -590,8 +637,8 @@ class Gemma4Attention(nn.Module):
                 v = v.unflatten(-1, (self.num_kv_heads, self.head_dim))
                 v = self.v_norm(v)
                 if diagnostic:
-                    save_tensor("layer0-k-post-norm", k)
-                    save_tensor("layer0-v-post-norm", v)
+                    save_tensor("layer0-k-post-norm", k, metadata=capture_meta)
+                    save_tensor("layer0-v-post-norm", v, metadata=capture_meta)
 
         # Apply rotary embedding
         use_fused_kv = False
@@ -611,15 +658,16 @@ class Gemma4Attention(nn.Module):
                 fused_arg = None
             q, k = self.rotary_emb(positions, q, k, fused_set_kv_buffer_arg=fused_arg)
             if diagnostic:
-                save_tensor("layer0-q-post-rope", q)
-                save_tensor("layer0-k-post-rope", k)
+                save_tensor("layer0-q-post-rope", q, metadata=capture_meta)
+                save_tensor("layer0-k-post-rope", k, metadata=capture_meta)
+                save_tensor("layer0-v-post-norm-rope-input", v, metadata=capture_meta)
             k = k.unflatten(-1, (self.num_kv_heads, self.head_dim))
         else:
             # Rotary embedding requires a key input; use zeros since KV is shared from another layer
             dummy_k = torch.zeros_like(q[:, : self.kv_size])
             q, _ = self.rotary_emb(positions, q, dummy_k)
             if diagnostic:
-                save_tensor("layer0-q-post-rope", q)
+                save_tensor("layer0-q-post-rope", q, metadata=capture_meta)
 
         q = q.unflatten(-1, (self.num_heads, self.head_dim))
         attn_output = self.attn(
@@ -629,11 +677,17 @@ class Gemma4Attention(nn.Module):
             forward_batch=forward_batch,
             save_kv_cache=not self.is_kv_shared_layer and not use_fused_kv,
         )
+        if diagnostic:
+            save_tensor("layer0-attn-output-heads", attn_output, metadata=capture_meta)
         if attn_output.dim() == 3:
             attn_output = attn_output.flatten(-2, -1)
+        if diagnostic:
+            save_tensor("layer0-attn-output-flat", attn_output, metadata=capture_meta)
         # pass output_tensor only when given: LoRA-wrapped layers do not take it
         kwargs = {} if output_tensor is None else {"output_tensor": output_tensor}
         output, _ = self.o_proj(attn_output, **kwargs)
+        if diagnostic:
+            save_tensor("layer0-o-proj-output", output, metadata=capture_meta)
 
         return output
 
@@ -815,9 +869,40 @@ class Gemma4DecoderLayer(nn.Module):
         # with gemma_fused_add_rmsnorm, which computes:
         #   residual = h + residual (in-place)
         #   h = gemma_norm(residual)
+        diagnostic_capture = None
+        if self.layer_id == 0 and os.environ.get("SGLANG_GGUF_RUNTIME_PROBE_DIR"):
+            from sglang.srt.layers.quantization.gguf_runtime_probe import (
+                request_allowed,
+                save_tensor as probe_save_tensor,
+            )
+
+            if (
+                request_allowed(forward_batch.rids or [])
+                and not torch.cuda.is_current_stream_capturing()
+            ):
+                meta = {
+                    "capture_id": uuid.uuid4().hex,
+                    "rids": list(forward_batch.rids or []),
+                    "positions": positions.detach().reshape(-1).cpu().tolist(),
+                    "forward_mode": str(forward_batch.forward_mode),
+                    "input_shape": list(hidden_states.shape),
+                    "norm_weight": self.input_layernorm.weight.detach().cpu().tolist(),
+                    "norm_eps": self.input_layernorm.variance_epsilon,
+                    "q_norm_weight": self.self_attn.q_norm.weight.detach().cpu().tolist(),
+                    "k_norm_weight": self.self_attn.k_norm.weight.detach().cpu().tolist(),
+                    "q_norm_eps": self.self_attn.q_norm.eps,
+                    "k_norm_eps": self.self_attn.k_norm.eps,
+                }
+                forward_batch._gemma4_layer0_capture_meta = meta
+                diagnostic_capture = (meta, probe_save_tensor)
+                probe_save_tensor("layer0-boundary-input", hidden_states, metadata=meta)
         hidden_states = self.attn_boundary.prepare(
             hidden_states, forward_batch, capture=capture_output
         )
+        if diagnostic_capture is not None:
+            meta, probe_save_tensor = diagnostic_capture
+            probe_save_tensor("layer0-attn-boundary-output", hidden_states, metadata=meta)
+            self.self_attn.__dict__["_diagnostic_meta"] = meta
         hidden_states = self.self_attn(
             positions=positions,
             hidden_states=hidden_states,
@@ -829,7 +914,11 @@ class Gemma4DecoderLayer(nn.Module):
         hidden_states = self._next_stream(
             hidden_states, residual, per_layer_input, forward_batch
         )
-        return self.ffn_boundary.finish(hidden_states, forward_batch)
+        output = self.ffn_boundary.finish(hidden_states, forward_batch)
+        if diagnostic_capture is not None:
+            meta, probe_save_tensor = diagnostic_capture
+            probe_save_tensor("layer0-block-output", output, metadata=meta)
+        return output
 
     def _next_stream(
         self,
@@ -1453,7 +1542,12 @@ class Gemma4TextModel(PreTrainedModel):
                 save_tensor(
                     f"layer-{layer_idx:02d}-output",
                     hidden_states.index_select(0, probe_indices),
-                    metadata={"layer": layer_idx, "mode": str(forward_batch.forward_mode)},
+                    metadata={
+                        "layer": layer_idx,
+                        "mode": str(forward_batch.forward_mode),
+                        "rids": list(forward_batch.rids or []),
+                        "positions": positions.detach().reshape(-1).cpu().tolist(),
+                    },
                 )
 
         if not self.pp_group.is_last_rank:
