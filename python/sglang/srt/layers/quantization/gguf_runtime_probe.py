@@ -29,6 +29,10 @@ def request_allowed(request_ids) -> bool:
         return False
     if isinstance(request_ids, str):
         request_ids = [request_ids]
+    allowlist = os.environ.get("SGLANG_GGUF_RUNTIME_PROBE_RIDS")
+    if allowlist:
+        allowed = set(allowlist.split(","))
+        return bool(request_ids) and all(str(rid) in allowed for rid in request_ids)
     return bool(request_ids) and all(
         rid and not str(rid).startswith("HEALTH_CHECK_") for rid in request_ids
     )
