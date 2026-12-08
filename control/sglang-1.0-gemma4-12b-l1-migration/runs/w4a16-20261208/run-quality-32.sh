@@ -54,7 +54,7 @@ run_arm bf16 bfloat16 30448
 run_arm fp8 fp8_e5m2 30449
 "$VENV/bin/python" - "$OUT" <<'PY'
 import json,pathlib,sys,re
-out=pathlib.Path(sys.argv[1]); fixed=json.loads((out.parent/'t0212-32-frozen.json').read_text())['cases']; report={}; pat=re.compile(r'answer is \\(?([ABCDEFGHIJ])\\)?')
+out=pathlib.Path(sys.argv[1]); fixed=json.loads((out.parent/'t0212-32-frozen.json').read_text())['cases']; report={}; pat=re.compile(r'answer is \(?([ABCDEFGHIJ])\)?')
 for arm in ('bf16','fp8'):
  data=json.load(open(out/arm/'results.json')); lookup={x['key']:x for x in data}; scored=[]
  for c in fixed:
