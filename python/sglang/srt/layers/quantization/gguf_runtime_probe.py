@@ -60,4 +60,15 @@ def save_tensor(name: str, value: torch.Tensor, *, metadata=None) -> str:
             json.dump(metadata, stream, sort_keys=True, default=str)
             stream.write("\n")
         os.replace(meta_tmp, meta_path)
+    if name in {"layer0-qkv-normed-input", "layer0-qkv-raw"} and metadata is not None:
+        commit_path = root / f"{metadata['capture_id']}.ready"
+        if name == "layer0-qkv-normed-input":
+            present = root / f"{metadata['capture_id']}.input"
+        else:
+            present = root / f"{metadata['capture_id']}.output"
+        present.touch()
+        if (root / f"{metadata['capture_id']}.input").exists() and (
+            root / f"{metadata['capture_id']}.output"
+        ).exists():
+            commit_path.touch()
     return str(tensor_path)
