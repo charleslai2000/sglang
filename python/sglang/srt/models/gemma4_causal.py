@@ -1069,7 +1069,8 @@ class Gemma4TextScaledWordEmbedding(Gemma3TextScaledWordEmbedding):
             apply_gguf_embedding,
         )
 
-        if isinstance(self.quant_method, GGUFEmbeddingMethod):
+        quant_method = getattr(self, "quant_method", None)
+        if isinstance(quant_method, GGUFEmbeddingMethod):
             qweight = self.qweight
             qtype = self.qweight_type.weight_type
             output = apply_gguf_embedding(
@@ -1077,7 +1078,7 @@ class Gemma4TextScaledWordEmbedding(Gemma3TextScaledWordEmbedding):
                 qweight,
                 qtype,
                 self.embedding_dim,
-                dtype=self.quant_method.params_dtype,
+                dtype=quant_method.params_dtype,
             )
             return output * self.embed_scale
         return super().forward(input_ids)
