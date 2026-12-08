@@ -35,9 +35,14 @@ trap cleanup EXIT INT TERM
 ready=0
 for i in $(seq 1 600); do
  if curl -fsS "http://127.0.0.1:$PORT/health_generate" >"$OUT/health.json" 2>/dev/null; then ready=1; break; fi
+ if grep -q 'The server is fired up and ready to roll!' "$OUT/server.log" && curl --max-time 2 -fsS "http://127.0.0.1:$PORT/health" >/dev/null 2>&1; then
+   ready=1
+   printf 'readiness_fallback=server-ready-log plus /health endpoint\n' >> "$OUT/intent.txt"
+   break
+ fi
  kill -0 "$pid" 2>/dev/null || break; sleep 1
 done
-((ready)) || { echo 'server not ready' >&2; exit 124; }
+((ready)) || { echo 'server not ready within bounded readiness window' >&2; exit 124; }
 "$VENV/bin/python" - "$PORT" "$OUT" "$RID" <<'PY'
 import json, pathlib, sys, urllib.request
 port,out,rid=int(sys.argv[1]),pathlib.Path(sys.argv[2]),sys.argv[3]
