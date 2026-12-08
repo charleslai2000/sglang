@@ -481,6 +481,51 @@ class Gemma4Attention(nn.Module):
     ):
         """``output_tensor``: optional caller-owned storage for o_proj's result."""
         qkv, _ = self.qkv_proj(hidden_states)
+        diagnostic = False
+        if os.environ.get("SGLANG_GGUF_RUNTIME_PROBE_DIR") and self.layer_id == 0:
+            from sglang.srt.layers.quantization.gguf_runtime_probe import (
+                request_allowed,
+                save_tensor,
+            )
+
+            diagnostic = request_allowed(forward_batch.rids or []) and not (
+                torch.cuda.is_current_stream_capturing()
+            )
+            if diagnostic:
+                from sglang.srt.layers.quantization.gguf_runtime_probe import (
+                    save_tensor,
+                )
+
+                save_tensor(
+                    "layer0-qkv-input",
+                    hidden_states,
+                    metadata={
+                        "rids": list(forward_batch.rids or []),
+                        "positions_shape": list(positions.shape),
+                        "positions_first": int(positions.reshape(-1)[0].item()),
+                        "positions_last": int(positions.reshape(-1)[-1].item()),
+                        "forward_mode": str(forward_batch.forward_mode),
+                    },
+                )
+                save_tensor(
+                    "layer0-qkv-raw",
+                    qkv,
+                    metadata={"rids": list(forward_batch.rids or [])},
+                )
+                qweight = getattr(self.qkv_proj, "qweight", None)
+                if torch.is_tensor(qweight):
+                    qtype = self.qkv_proj.qweight_type
+                    save_tensor(
+                        "layer0-qkv-loaded-packed",
+                        qweight,
+                        metadata={
+                            "prefix": getattr(self.qkv_proj, "prefix", ""),
+                            "shape": list(qweight.shape),
+                            "shards": list(getattr(qweight, "shard_id", [])),
+                            "shard_offset_map": getattr(qweight, "shard_offset_map", {}),
+                            "shard_types": getattr(qtype, "shard_weight_type", {}),
+                        },
+                    )
         q, k, v = qkv.split([self.q_size, self.kv_size, self.kv_size], dim=-1)
 
         # Fused Q/K/V RMSNorm: replaces three separate norm kernels with one.
@@ -534,6 +579,8 @@ class Gemma4Attention(nn.Module):
             q = q.unflatten(-1, (self.num_heads, self.head_dim))
             q = self.q_norm(q)
             q = q.flatten(-2, -1)
+            if diagnostic:
+                save_tensor("layer0-q-post-norm", q)
             if is_kv_shared:
                 k = None
                 v = None
@@ -542,6 +589,9 @@ class Gemma4Attention(nn.Module):
                 k = self.k_norm(k)
                 v = v.unflatten(-1, (self.num_kv_heads, self.head_dim))
                 v = self.v_norm(v)
+                if diagnostic:
+                    save_tensor("layer0-k-post-norm", k)
+                    save_tensor("layer0-v-post-norm", v)
 
         # Apply rotary embedding
         use_fused_kv = False
@@ -560,11 +610,16 @@ class Gemma4Attention(nn.Module):
             else:
                 fused_arg = None
             q, k = self.rotary_emb(positions, q, k, fused_set_kv_buffer_arg=fused_arg)
+            if diagnostic:
+                save_tensor("layer0-q-post-rope", q)
+                save_tensor("layer0-k-post-rope", k)
             k = k.unflatten(-1, (self.num_kv_heads, self.head_dim))
         else:
             # Rotary embedding requires a key input; use zeros since KV is shared from another layer
             dummy_k = torch.zeros_like(q[:, : self.kv_size])
             q, _ = self.rotary_emb(positions, q, dummy_k)
+            if diagnostic:
+                save_tensor("layer0-q-post-rope", q)
 
         q = q.unflatten(-1, (self.num_heads, self.head_dim))
         attn_output = self.attn(
