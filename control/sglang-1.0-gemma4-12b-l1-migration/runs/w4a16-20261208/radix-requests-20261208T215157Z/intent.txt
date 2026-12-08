@@ -1,0 +1,5 @@
+start=2026-12-08T21:51:57+00:00
+feature=radix
+command=/home/ubuntu/venvs/sglang-v1.0-m02/bin/python -m sglang.launch_server --model-path /data/sglang-hicache/gemma4-12b/official-w4a16-ct --served-model-name gemma4-w4a16 --host 127.0.0.1 --port 30446 --tp-size 1 --device cuda --dtype bfloat16 --attention-backend triton --mem-fraction-static 0.90 --max-total-tokens 4096 --context-length 2048 --max-running-requests 1 --skip-server-warmup --trust-remote-code --kv-cache-dtype bfloat16 --disable-decode-cuda-graph
+ready=1
+end=2026-12-08T21:53:13+00:00

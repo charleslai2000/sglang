@@ -1,0 +1,6 @@
+start=2026-12-08T21:55:34+00:00
+head=f07a94a99b55e71dff6063591d19c2f18fec8063
+model=/data/sglang-hicache/gemma4-12b/official-w4a16-ct
+command=vllm api_server --model /data/sglang-hicache/gemma4-12b/official-w4a16-ct --dtype bfloat16 --quantization compressed-tensors --enforce-eager --disable-prefix-caching --max-model-len 2048 --gpu-memory-utilization 0.88
+ready=1
+end=2026-12-08T21:58:26+00:00

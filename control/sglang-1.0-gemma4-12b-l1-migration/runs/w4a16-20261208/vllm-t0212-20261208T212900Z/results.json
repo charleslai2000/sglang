@@ -1,0 +1,215 @@
+[
+  {
+    "history": 0,
+    "prompt_tokens": 1476,
+    "response": {
+      "id": "cmpl-b45024e0a28041d5",
+      "object": "text_completion",
+      "created": 1796765505,
+      "model": "gemma4-w4a16",
+      "choices": [
+        {
+          "index": 0,
+          "text": " mitosis",
+          "logprobs": {
+            "text_offset": [
+              0
+            ],
+            "token_logprobs": [
+              -0.7172461152076721
+            ],
+            "tokens": [
+              " mitosis"
+            ],
+            "top_logprobs": [
+              {
+                " mitosis": -0.7172461152076721,
+                " somatic": -1.5922460556030273,
+                " **": -1.5922460556030273,
+                " mitotic": -3.4672460556030273,
+                " types": -3.5922460556030273,
+                " mit": -4.467246055603027,
+                " processes": -4.592246055603027,
+                " growth": -4.967246055603027,
+                " regions": -5.717246055603027,
+                " the": -5.967246055603027,
+                " different": -6.217246055603027,
+                " tissues": -6.217246055603027,
+                "mit": -7.092246055603027,
+                " areas": -7.217246055603027,
+                " methods": -7.342246055603027,
+                " mer": -7.342246055603027,
+                " stages": -7.717246055603027,
+                " primary": -7.717246055603027,
+                " Mit": -7.842246055603027,
+                " structures": -7.842246055603027
+              }
+            ]
+          },
+          "finish_reason": "length",
+          "stop_reason": null,
+          "token_ids": null,
+          "prompt_logprobs": null,
+          "prompt_token_ids": null,
+          "routed_experts": null,
+          "weight_versions": null
+        }
+      ],
+      "service_tier": null,
+      "system_fingerprint": "vllm-0.32.1rc1.dev326+gc722f3a53-26161e96",
+      "usage": {
+        "prompt_tokens": 1476,
+        "total_tokens": 1477,
+        "completion_tokens": 1,
+        "prompt_tokens_details": null,
+        "completion_tokens_details": null
+      },
+      "kv_transfer_params": null,
+      "ec_transfer_params": null,
+      "metrics": null
+    },
+    "seconds": 4.320948295062408
+  },
+  {
+    "history": 2,
+    "prompt_tokens": 1715,
+    "response": {
+      "id": "cmpl-bf5c1c418ee938db",
+      "object": "text_completion",
+      "created": 1796765510,
+      "model": "gemma4-w4a16",
+      "choices": [
+        {
+          "index": 0,
+          "text": "\n",
+          "logprobs": {
+            "text_offset": [
+              0
+            ],
+            "token_logprobs": [
+              -0.07371420413255692
+            ],
+            "tokens": [
+              "\n"
+            ],
+            "top_logprobs": [
+              {
+                "\n": -0.07371420413255692,
+                " $": -3.073714256286621,
+                " ": -3.823714256286621,
+                "\n\n": -6.448714256286621,
+                "  ": -6.823714256286621,
+                " $\\": -8.198714256286621,
+                "/": -11.948714256286621,
+                "   ": -13.198714256286621,
+                ",": -14.261214256286621,
+                " Each": -14.386214256286621,
+                " and": -14.386214256286621,
+                " /": -14.386214256286621,
+                ".": -14.448714256286621,
+                " $$": -14.448714256286621,
+                " For": -14.448714256286621,
+                " find": -14.511214256286621,
+                " In": -14.948714256286621,
+                " \\(": -15.011214256286621,
+                " E": -15.073714256286621,
+                "    ": -15.073714256286621
+              }
+            ]
+          },
+          "finish_reason": "length",
+          "stop_reason": null,
+          "token_ids": null,
+          "prompt_logprobs": null,
+          "prompt_token_ids": null,
+          "routed_experts": null,
+          "weight_versions": null
+        }
+      ],
+      "service_tier": null,
+      "system_fingerprint": "vllm-0.32.1rc1.dev326+gc722f3a53-26161e96",
+      "usage": {
+        "prompt_tokens": 1715,
+        "total_tokens": 1716,
+        "completion_tokens": 1,
+        "prompt_tokens_details": null,
+        "completion_tokens_details": null
+      },
+      "kv_transfer_params": null,
+      "ec_transfer_params": null,
+      "metrics": null
+    },
+    "seconds": 0.45025942695792764
+  },
+  {
+    "history": 14,
+    "prompt_tokens": 1481,
+    "response": {
+      "id": "cmpl-a57deecb2f805edd",
+      "object": "text_completion",
+      "created": 1796765510,
+      "model": "gemma4-w4a16",
+      "choices": [
+        {
+          "index": 0,
+          "text": " outcome",
+          "logprobs": {
+            "text_offset": [
+              0
+            ],
+            "token_logprobs": [
+              -0.250209242105484
+            ],
+            "tokens": [
+              " outcome"
+            ],
+            "top_logprobs": [
+              {
+                " outcome": -0.250209242105484,
+                " conclusion": -1.6252092123031616,
+                " classification": -4.000209331512451,
+                " answer": -6.250209331512451,
+                " finding": -6.750209331512451,
+                " standing": -7.000209331512451,
+                " liability": -7.250209331512451,
+                " status": -8.187708854675293,
+                " and": -9.000208854675293,
+                " response": -9.062708854675293,
+                " application": -9.250208854675293,
+                " standard": -9.312708854675293,
+                " interpretation": -9.312708854675293,
+                " assessment": -9.687708854675293,
+                " implication": -10.125208854675293,
+                " outlook": -10.125208854675293,
+                " takeaway": -10.187708854675293,
+                " responsibility": -10.375208854675293,
+                " categorization": -10.437708854675293,
+                " consequence": -10.875208854675293
+              }
+            ]
+          },
+          "finish_reason": "length",
+          "stop_reason": null,
+          "token_ids": null,
+          "prompt_logprobs": null,
+          "prompt_token_ids": null,
+          "routed_experts": null,
+          "weight_versions": null
+        }
+      ],
+      "service_tier": null,
+      "system_fingerprint": "vllm-0.32.1rc1.dev326+gc722f3a53-26161e96",
+      "usage": {
+        "prompt_tokens": 1481,
+        "total_tokens": 1482,
+        "completion_tokens": 1,
+        "prompt_tokens_details": null,
+        "completion_tokens_details": null
+      },
+      "kv_transfer_params": null,
+      "ec_transfer_params": null,
+      "metrics": null
+    },
+    "seconds": 0.39021497999783605
+  }
+]
