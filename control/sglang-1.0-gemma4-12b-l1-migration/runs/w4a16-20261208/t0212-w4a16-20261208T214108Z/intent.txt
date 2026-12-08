@@ -1,0 +1,6 @@
+start=2026-12-08T21:41:08+00:00
+head=f07a94a99b55e71dff6063591d19c2f18fec8063
+command=/home/ubuntu/venvs/sglang-v1.0-m02/bin/python -m sglang.launch_server --model-path /data/sglang-hicache/gemma4-12b/official-w4a16-ct --served-model-name gemma4-w4a16 --host 127.0.0.1 --port 30442 --tp-size 1 --device cuda --dtype bfloat16 --kv-cache-dtype bfloat16 --attention-backend triton --mem-fraction-static 0.90 --max-total-tokens 4096 --context-length 2048 --max-running-requests 1 --disable-prefill-cuda-graph --disable-decode-cuda-graph --disable-radix-cache --skip-server-warmup --trust-remote-code
+expected=three frozen T021.2 aligned histories; one token greedy; exact W4A16 saved-ID subset
+ready=1
+end=2026-12-08T21:42:07+00:00

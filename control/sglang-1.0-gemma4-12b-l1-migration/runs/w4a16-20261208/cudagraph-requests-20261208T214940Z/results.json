@@ -1,0 +1,166 @@
+[
+  {
+    "id": "prompt-1",
+    "prompt_tokens": 28,
+    "response": {
+      "text": "42",
+      "output_ids": [
+        236812,
+        236778,
+        106
+      ],
+      "meta_info": {
+        "id": "prompt-1",
+        "finish_reason": {
+          "type": "stop",
+          "matched": 106
+        },
+        "prompt_tokens": 28,
+        "weight_version": "default",
+        "num_retractions": 0,
+        "reasoning_tokens": 0,
+        "completion_tokens": 3,
+        "cached_tokens": 0,
+        "weight_versions": [
+          {
+            "version": "default",
+            "start": 0,
+            "end": 3
+          }
+        ],
+        "cached_tokens_details": null,
+        "dp_rank": null,
+        "e2e_latency": 0.1574444870930165,
+        "response_sent_to_client_ts": 1796766650.688094
+      }
+    },
+    "seconds": 0.20043083105701953
+  },
+  {
+    "id": "prompt-2",
+    "prompt_tokens": 27,
+    "response": {
+      "text": "The capital of France is **Paris**.\n\nIt is well known for being a global center of art and culture, home to world-famous landmarks such as the",
+      "output_ids": [
+        818,
+        5279,
+        529,
+        7001,
+        563,
+        5213,
+        50429,
+        84750,
+        108,
+        1509,
+        563,
+        1388,
+        3224,
+        573,
+        1646,
+        496,
+        4185,
+        3988,
+        529,
+        1610,
+        532,
+        6540,
+        236764,
+        2033,
+        531,
+        1902,
+        236772,
+        89575,
+        70836,
+        1288,
+        618,
+        506
+      ],
+      "meta_info": {
+        "id": "prompt-2",
+        "finish_reason": {
+          "type": "length",
+          "length": 32
+        },
+        "prompt_tokens": 27,
+        "weight_version": "default",
+        "num_retractions": 0,
+        "reasoning_tokens": 0,
+        "completion_tokens": 32,
+        "cached_tokens": 0,
+        "weight_versions": [
+          {
+            "version": "default",
+            "start": 0,
+            "end": 32
+          }
+        ],
+        "cached_tokens_details": null,
+        "dp_rank": null,
+        "e2e_latency": 0.4748071269132197,
+        "response_sent_to_client_ts": 1796766651.166582
+      }
+    },
+    "seconds": 0.4774049560073763
+  },
+  {
+    "id": "prompt-3",
+    "prompt_tokens": 23,
+    "response": {
+      "text": "Plants need sunlight because it provides the energy required to perform photosynthesis, the process by which they convert water and carbon dioxide into food.",
+      "output_ids": [
+        123556,
+        1202,
+        26808,
+        1547,
+        625,
+        4728,
+        506,
+        2778,
+        3149,
+        531,
+        2121,
+        93036,
+        236764,
+        506,
+        1657,
+        684,
+        837,
+        901,
+        7352,
+        1813,
+        532,
+        6800,
+        26314,
+        1131,
+        2780,
+        236761,
+        106
+      ],
+      "meta_info": {
+        "id": "prompt-3",
+        "finish_reason": {
+          "type": "stop",
+          "matched": 106
+        },
+        "prompt_tokens": 23,
+        "weight_version": "default",
+        "num_retractions": 0,
+        "reasoning_tokens": 0,
+        "completion_tokens": 27,
+        "cached_tokens": 0,
+        "weight_versions": [
+          {
+            "version": "default",
+            "start": 0,
+            "end": 27
+          }
+        ],
+        "cached_tokens_details": null,
+        "dp_rank": null,
+        "e2e_latency": 0.41270351398270577,
+        "response_sent_to_client_ts": 1796766651.5827327
+      }
+    },
+    "seconds": 0.41539707593619823
+  }
+]
