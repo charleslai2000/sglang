@@ -1,0 +1,6 @@
+# Decode CUDA Graph replay probe
+
+- Production config on official GGUF with Humming/CTA2 + fused Q6_K head, FP8 E5M2, Full=1,123,829, SWA=40,960, Triton, graph full (bs 1..32), prefill graph disabled. Run completed 2026-12-09 12:12–12:16 UTC; wrapper exit 0.
+- Capture completed with buckets `[1,2,4,8,12,16,24,32]`. A frozen T021.2 prompt (1,192 input tokens) generated 1,024 tokens in 11.61 s under greedy sampling. Server log contains repeated `Decode batch ... cuda graph: True` records, which proves actual decode Graph replay on this run.
+- Output differed from the historical eager BF16-KV quality output beginning at generated token 12. This is not a valid replay-vs-eager equivalence comparison: the configurations differ in KV dtype (FP8 vs BF16), and the captured request used `<eos>` as a stop string while old runner supplied `<eos>`/`Question:` using the same params (temperature=0, top_k=1, top_p=1, min_p=0); the request input IDs match but controlled equal-dtype replay comparison was not performed. Therefore claim only graph capture/replay was verified; numerical equivalence remains unverified.
+- Cleanup: wrapper exit 0, no server/client processes, port 30587 closed, lock free, GPU 1 MiB/0%. Raw `server.log`, `request.json`, `intent.txt`, `status.txt` retained.
