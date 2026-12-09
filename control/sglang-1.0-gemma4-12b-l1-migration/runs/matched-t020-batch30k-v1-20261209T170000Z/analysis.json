@@ -1,0 +1,172 @@
+{
+  "cell": "matched-t020-batch30k-v1-20261209T170000Z",
+  "report": "control/sglang-1.0-gemma4-12b-l1-migration/runs/matched-t020-batch30k-v1-20261209T170000Z/t020-window.nsys-rep",
+  "db": "control/sglang-1.0-gemma4-12b-l1-migration/runs/matched-t020-batch30k-v1-20261209T170000Z/t020-window.sqlite",
+  "steps": 127,
+  "audit": {
+    "swa_geometry": [
+      "_fwd_grouped_kernel_stage1",
+      "32",
+      "8",
+      "8",
+      "128",
+      "1",
+      "1",
+      "None",
+      "None"
+    ],
+    "swa_launches": 5080,
+    "swa_per_step": 40.0,
+    "full_geometry": [
+      "_fwd_grouped_kernel_stage1",
+      "32",
+      "1",
+      "8",
+      "128",
+      "1",
+      "1",
+      "None",
+      "None"
+    ],
+    "full_launches": 1016,
+    "full_per_step": 8.0,
+    "steps": 127,
+    "launch_ratio": 5.0,
+    "stage2_launches": 6096,
+    "stage2_per_step": 48.0
+  },
+  "total_ms": 3976.102,
+  "kernels_dropped_before_decode": 4200321,
+  "trace_step_period_ms": 31.2714,
+  "kernel_ms_per_step": 31.3079,
+  "in_step_bubble_ms": -0.0365,
+  "step_period_audit": {
+    "anchor_launches": 5080,
+    "anchor_median_gap_ms": 0.4145,
+    "step_period_ms": 31.2714
+  },
+  "classes": {
+    "attn_swa": {
+      "ms": 939.5215309999994,
+      "launches": 5080,
+      "share_pct": 23.63,
+      "per_step_ms": 7.3978,
+      "per_step_launches": 40.0,
+      "top_names": {
+        "_fwd_grouped_kernel_stage1": 5080
+      }
+    },
+    "attn_reduce": {
+      "ms": 51.267055999999556,
+      "launches": 6096,
+      "share_pct": 1.29,
+      "per_step_ms": 0.4037,
+      "per_step_launches": 48.0,
+      "top_names": {
+        "_fwd_kernel_stage2": 6096
+      }
+    },
+    "humming": {
+      "ms": 1194.6551899999968,
+      "launches": 24383,
+      "share_pct": 30.05,
+      "per_step_ms": 9.4067,
+      "per_step_launches": 191.99,
+      "top_names": {
+        "void humming<MmaOpClass, Shape<(unsigned int)0, (unsigned int)30720, (unsigned int)3840>, Shape<(unsigned int)32, (unsigned int)256, (unsigned int)64>, Shape<(unsigned int)32, (unsigned int)32, (unsigned int)64>, Shape<(unsigned int)0, (unsigned int)0, (unsigned int)0>, FloatingPointType<(unsigned int)16, (unsigned int)8, (unsigned int)7>, IntegerType<(bool)0, (unsigned int)4>, FloatingPointType<(unsigned int)16, (unsigned int)8, (unsigned int)7>, FloatingPointType<(unsigned int)16, (unsigned int)8, (unsigned int)7>, LayerConfig, ComputeConfig, TuningConfig>(KernelTensorParamType<T12::kUseTmaA>::Type, KernelTensorParamType<T12::kUseTmaB>::Type, KernelTensorParamType<T12::kUseTmaC>::Type, KernelTensorParamType<T12::kUseTmaAS>::Type, KernelTensorParamType<T12::kUseTmaAS2>::Type, KernelTensorParamType<T12::kUseTmaBS>::Type, KernelTensorParamType<T12::kUseTmaBZP>::Type, KernelTensorParamType<T12::kUseTmaBias>::Type, KernelTensorParamType<T12::kUseTmaBS2>::Type, const unsigned int *, const unsigned int *, const unsigned int *, const unsigned int *, CUtensorMap_st *, int *, unsigned int, unsigned int, bool)": 6096,
+        "void humming<MmaOpClass, Shape<(unsigned int)0, (unsigned int)3840, (unsigned int)15360>, Shape<(unsigned int)32, (unsigned int)64, (unsigned int)128>, Shape<(unsigned int)32, (unsigned int)32, (unsigned int)32>, Shape<(unsigned int)0, (unsigned int)0, (unsigned int)0>, FloatingPointType<(unsigned int)16, (unsigned int)8, (unsigned int)7>, IntegerType<(bool)0, (unsigned int)4>, FloatingPointType<(unsigned int)16, (unsigned int)8, (unsigned int)7>, FloatingPointType<(unsigned int)16, (unsigned int)8, (unsigned int)7>, LayerConfig, ComputeConfig, TuningConfig>(KernelTensorParamType<T12::kUseTmaA>::Type, KernelTensorParamType<T12::kUseTmaB>::Type, KernelTensorParamType<T12::kUseTmaC>::Type, KernelTensorParamType<T12::kUseTmaAS>::Type, KernelTensorParamType<T12::kUseTmaAS2>::Type, KernelTensorParamType<T12::kUseTmaBS>::Type, KernelTensorParamType<T12::kUseTmaBZP>::Type, KernelTensorParamType<T12::kUseTmaBias>::Type, KernelTensorParamType<T12::kUseTmaBS2>::Type, const unsigned int *, const unsigned int *, const unsigned int *, const unsigned int *, CUtensorMap_st *, int *, unsigned int, unsigned int, bool)": 6096,
+        "void humming<MmaOpClass, Shape<(unsigned int)0, (unsigned int)3840, (unsigned int)4096>, Shape<(unsigned int)32, (unsigned int)64, (unsigned int)128>, Shape<(unsigned int)32, (unsigned int)32, (unsigned int)32>, Shape<(unsigned int)0, (unsigned int)0, (unsigned int)0>, FloatingPointType<(unsigned int)16, (unsigned int)8, (unsigned int)7>, IntegerType<(bool)0, (unsigned int)4>, FloatingPointType<(unsigned int)16, (unsigned int)8, (unsigned int)7>, FloatingPointType<(unsigned int)16, (unsigned int)8, (unsigned int)7>, LayerConfig, ComputeConfig, TuningConfig>(KernelTensorParamType<T12::kUseTmaA>::Type, KernelTensorParamType<T12::kUseTmaB>::Type, KernelTensorParamType<T12::kUseTmaC>::Type, KernelTensorParamType<T12::kUseTmaAS>::Type, KernelTensorParamType<T12::kUseTmaAS2>::Type, KernelTensorParamType<T12::kUseTmaBS>::Type, KernelTensorParamType<T12::kUseTmaBZP>::Type, KernelTensorParamType<T12::kUseTmaBias>::Type, KernelTensorParamType<T12::kUseTmaBS2>::Type, const unsigned int *, const unsigned int *, const unsigned int *, const unsigned int *, CUtensorMap_st *, int *, unsigned int, unsigned int, bool)": 5080,
+        "void humming<MmaOpClass, Shape<(unsigned int)0, (unsigned int)8192, (unsigned int)3840>, Shape<(unsigned int)32, (unsigned int)64, (unsigned int)64>, Shape<(unsigned int)32, (unsigned int)32, (unsigned int)32>, Shape<(unsigned int)0, (unsigned int)0, (unsigned int)0>, FloatingPointType<(unsigned int)16, (unsigned int)8, (unsigned int)7>, IntegerType<(bool)0, (unsigned int)4>, FloatingPointType<(unsigned int)16, (unsigned int)8, (unsigned int)7>, FloatingPointType<(unsigned int)16, (unsigned int)8, (unsigned int)7>, LayerConfig, ComputeConfig, TuningConfig>(KernelTensorParamType<T12::kUseTmaA>::Type, KernelTensorParamType<T12::kUseTmaB>::Type, KernelTensorParamType<T12::kUseTmaC>::Type, KernelTensorParamType<T12::kUseTmaAS>::Type, KernelTensorParamType<T12::kUseTmaAS2>::Type, KernelTensorParamType<T12::kUseTmaBS>::Type, KernelTensorParamType<T12::kUseTmaBZP>::Type, KernelTensorParamType<T12::kUseTmaBias>::Type, KernelTensorParamType<T12::kUseTmaBS2>::Type, const unsigned int *, const unsigned int *, const unsigned int *, const unsigned int *, CUtensorMap_st *, int *, unsigned int, unsigned int, bool)": 5079
+      }
+    },
+    "norm": {
+      "ms": 96.03001100000198,
+      "launches": 30605,
+      "share_pct": 2.42,
+      "per_step_ms": 0.7561,
+      "per_step_launches": 240.98,
+      "top_names": {
+        "kernel_cutlass_kernel_flashinfernormkernelsrmsnormRMSNormKernel_object_at__tensorptrbf16gmemalign128oi64384038401_tensorptrbf16gmemalign16o38401_tensorptrbf16gmemalign128oi64384038401___F_0": 12318,
+        "kernel_cutlass_kernel_flashinfernormkernelsfused_add_rmsnormFusedAddRMSNormKernel_object_at__tensorptrbf16gmemalign128oi64384038401_tensorptrbf16gmemalign128oi64384038401_tensorptrbf16gme_0": 6096,
+        "_gemma_rmsnorm_residual_kernel": 6096,
+        "_gemma_qkv_rmsnorm_kernel": 6095
+      }
+    },
+    "act": {
+      "ms": 17.025431999999853,
+      "launches": 6096,
+      "share_pct": 0.43,
+      "per_step_ms": 0.1341,
+      "per_step_launches": 48.0,
+      "top_names": {
+        "void sglang::act_and_mul_kernel<__nv_bfloat16, (sglang::ActivationKind)2, (bool)0, (bool)1, (bool)0, (bool)0, (bool)0, (bool)0, (bool)0>(sglang::ActivationParams)": 6096
+      }
+    },
+    "rope": {
+      "ms": 16.301840999999754,
+      "launches": 6095,
+      "share_pct": 0.41,
+      "per_step_ms": 0.1284,
+      "per_step_launches": 47.99,
+      "top_names": {
+        "void sglang::fused_rope_kernel<(bool)1, (long)256, (bool)0, __nv_bfloat16, __nv_bfloat16, long, (unsigned int)32>(sglang::FusedRopeParams)": 5079,
+        "void sglang::fused_rope_kernel<(bool)1, (long)512, (bool)0, __nv_bfloat16, __nv_bfloat16, long, (unsigned int)64>(sglang::FusedRopeParams)": 1016
+      }
+    },
+    "other": {
+      "ms": 51.25180300000046,
+      "launches": 16046,
+      "share_pct": 1.29,
+      "per_step_ms": 0.4036,
+      "per_step_launches": 126.35,
+      "top_names": {
+        "void at::native::elementwise_kernel<(int)128, (int)4, void at::native::gpu_kernel_impl_nocast<at::native::float8_copy_kernel_cuda(at::TensorIteratorBase &)::[lambda(c10::BFloat16) (instance 1)]>(at::TensorIteratorBase &, const T1 &)::[lambda(int) (instance 1)]>(int, T3)": 12190,
+        "void at::native::unrolled_elementwise_kernel<at::native::direct_copy_kernel_cuda(at::TensorIteratorBase &)::[lambda() (instance 3)]::operator ()() const::[lambda() (instance 3)]::operator ()() const::[lambda(int) (instance 1)], std::array<char *, (unsigned long)2>, (int)4, TrivialOffsetCalculator<(int)1, unsigned int>, TrivialOffsetCalculator<(int)1, unsigned int>, at::native::memory::LoadWithCast<(int)1>, at::native::memory::StoreWithCast<(int)1>>(int, T1, T2, T4, T5, T6, T7)": 411,
+        "void at::native::index_elementwise_kernel<(int)128, (int)4, void at::native::gpu_index_kernel<void at::native::index_put_kernel_impl<at::native::OpaqueType<(int)8>>(at::TensorIterator &, c10::ArrayRef<long>, c10::ArrayRef<long>)::[lambda(char *, const char *, long) (instance 1)]>(at::TensorIteratorBase &, c10::ArrayRef<long>, c10::ArrayRef<long>, const T1 &, bool)::[lambda(int) (instance 1)]>(long, T3)": 380,
+        "void at::native::index_elementwise_kernel<(int)128, (int)4, void at::native::gpu_index_kernel<void at::native::index_kernel_impl<at::native::OpaqueType<(int)8>>(at::TensorIteratorBase &, c10::ArrayRef<long>, c10::ArrayRef<long>)::[lambda(char *, const char *, long) (instance 1)]>(at::TensorIteratorBase &, c10::ArrayRef<long>, c10::ArrayRef<long>, const T1 &, bool)::[lambda(int) (instance 1)]>(long, T3)": 285
+      }
+    },
+    "kvcache_store": {
+      "ms": 9.018249999999481,
+      "launches": 6095,
+      "share_pct": 0.23,
+      "per_step_ms": 0.071,
+      "per_step_launches": 47.99,
+      "top_names": {
+        "void sglang::store_kvcache_kernel<(long)2048, (long)2048, (unsigned int)128, (bool)0, long>(sglang::StoreKVCacheParams)": 5079,
+        "void sglang::store_kvcache_kernel<(long)512, (long)512, (unsigned int)32, (bool)0, long>(sglang::StoreKVCacheParams)": 1016
+      }
+    },
+    "attn_full": {
+      "ms": 1311.2749479999998,
+      "launches": 1016,
+      "share_pct": 32.98,
+      "per_step_ms": 10.325,
+      "per_step_launches": 8.0,
+      "top_names": {
+        "_fwd_grouped_kernel_stage1": 1016
+      }
+    },
+    "lm_head_fused": {
+      "ms": 276.1527640000001,
+      "launches": 127,
+      "share_pct": 6.95,
+      "per_step_ms": 2.1744,
+      "per_step_launches": 1.0,
+      "top_names": {
+        "main_kernel": 127
+      }
+    },
+    "lm_head": {
+      "ms": 13.603033000000147,
+      "launches": 4159,
+      "share_pct": 0.34,
+      "per_step_ms": 0.1071,
+      "per_step_launches": 32.75,
+      "top_names": {
+        "void dequantize_block_q6_K<c10::BFloat16>(const void *, T1 *)": 4032,
+        "softcap_inplace_logits_kernel": 127
+      }
+    }
+  }
+}

@@ -1,0 +1,6 @@
+# FP8 decode CUDA Graph replay vs eager control
+
+- Graph arm: `request.json`, run directory `graph-replay-20261209T103000Z`; eager control: `graph-eager-control-20261209T171500Z/request.json`. Both use official Q4_0 GGUF, same FP8 E5M2 KV / Humming CTA2 / fused Q6_K head, Triton, Full/SWA config, exact frozen fixture case 27 (1,192 input IDs), greedy settings, max 1,024 new tokens and stop strings `Question:` / `<eos>`. Only decode CUDA Graph differs (full graph vs disabled).
+- Both returned 1,024 tokens with finish reason `length`; exact token-id sequences are equal, common prefix 1,024/1,024, no divergence. Server logs independently show graph arm decode `cuda graph: True` and eager control `False`.
+- Graph arm elapsed 11.613 s; eager control 126.286 s (single requests, not a controlled performance benchmark). Do not infer general performance ratio from this pair.
+- Eager wrapper exit 0; startup produced non-fatal serving-time Triton compile/free-memory notices. Intentional SIGTERM after HTTP 200 drained the service; cleanup confirmed port 30594 closed, lock free, GPU 1 MiB/0%. Artifacts: graph arm original report and request plus eager `intent.txt`, `server.log`, `health.json`, `request.json`, `status.txt`.
