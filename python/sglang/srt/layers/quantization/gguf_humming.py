@@ -16,7 +16,6 @@ logger = logging.getLogger(__name__)
 Q4_0_TYPE = 2
 GROUP_SIZE = 32
 BLOCK_BYTES = 18
-_RECORDED_STORAGE_PTRS: set[tuple[str, int]] = set()
 
 
 def _ordered_shards(layer: nn.Module) -> list[str | None]:
@@ -200,42 +199,6 @@ def maybe_convert_layer(layer: nn.Module, params_dtype: torch.dtype) -> bool:
     return True
 
 
-def record_module_memory(layer: nn.Module, converted: bool) -> None:
-    target = os.environ.get("SGLANG_GGUF_HUMMING_MEM")
-    if not target:
-        return
-    parts = {}
-    storage_keys = {}
-    for name, parameter in layer.named_parameters(recurse=False):
-        if not torch.is_tensor(parameter):
-            continue
-        storage = parameter.untyped_storage()
-        storage_key = (str(parameter.device), int(storage.data_ptr()))
-        storage_keys[name] = storage_key
-        parts[name] = {
-            "tensor_bytes": int(parameter.numel() * parameter.element_size()),
-            "storage_bytes": int(storage.nbytes()),
-            "storage_ptr": int(storage.data_ptr()),
-            "shape": list(parameter.shape),
-            "dtype": str(parameter.dtype),
-        }
-    unique_storage_bytes = 0
-    for name, storage_key in storage_keys.items():
-        if storage_key not in _RECORDED_STORAGE_PTRS:
-            _RECORDED_STORAGE_PTRS.add(storage_key)
-            unique_storage_bytes += parts[name]["storage_bytes"]
-    with open(target, "a") as handle:
-        handle.write(
-            json.dumps(
-                {
-                    "layer": getattr(layer, "prefix", "?"),
-                    "converted": converted,
-                    "unique_storage_bytes": unique_storage_bytes,
-                    "parts": parts,
-                }
-            )
-            + "\n"
-        )
 
 
 def apply_humming(layer: nn.Module, x: torch.Tensor, bias: torch.Tensor | None):

@@ -31,8 +31,9 @@ for i,text in enumerate(texts,1):
  out.append({'id':f'prompt-{i}','user_text':text,'thinking':False,'prompt_ids':ids,'prompt_tokens':len(ids)})
 json.dump(out,open(sys.argv[2],'w'),indent=2);print(json.dumps([{'id':x['id'],'tokens':x['prompt_tokens'],'ids':x['prompt_ids']} for x in out]),flush=True)
 PY
-# llama.cpp GGUF/Q4_0 generation, bounded. It shares this GPU lock with SGLang.
-setsid timeout --signal=TERM --kill-after=30s 1800s "$LLAMA" --model "$GGUF" --host 127.0.0.1 --port "$LLAMA_PORT" --ctx-size 8192 --n-gpu-layers 0 --parallel 1 --no-webui --jinja --flash-attn off >"$OUT/llama.log" 2>&1 &
+# llama.cpp GGUF/Q4_0 reference. Bound the process tree and disable prompt-cache
+# similarity reuse to prevent the fixed prompts from cross-contaminating state.
+setsid timeout --signal=TERM --kill-after=30s 1800s "$LLAMA" --model "$GGUF" --host 127.0.0.1 --port "$LLAMA_PORT" --ctx-size 8192 --n-gpu-layers 0 --parallel 1 --no-webui --jinja --flash-attn off --no-cache-prompt >"$OUT/llama.log" 2>&1 &
 lpid=$!
 cleanup(){ set +e; if [[ -n "${spid:-}" ]]; then kill -TERM -- -"$spid" 2>/dev/null; wait "$spid" 2>/dev/null; fi; if [[ -n "${lpid:-}" ]]; then kill -TERM -- -"$lpid" 2>/dev/null; wait "$lpid" 2>/dev/null; fi; }
 spid=; trap cleanup EXIT INT TERM
@@ -58,7 +59,7 @@ export PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True
 export LD_LIBRARY_PATH="/home/ubuntu/venvs/sglang-v1.0-m02/lib/python3.12/site-packages/nvidia/cu13/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 export SGLANG_KERNEL_COMMON_OPS_PATH="$LIB" SGLANG_GEMMA4_SWA_POOL_TOKENS=40960 SGLANG_GGUF_HUMMING=1 SGLANG_FA2_RAGGED_EXTEND=0
 export SGLANG_GGUF_EXACT_LINEAR=0
-# Use frozen capacity/FP8 configuration; no graph changes are introduced.
+# This run intentionally uses the frozen eager BF16 validation configuration.
 setsid timeout --signal=TERM --kill-after=30s 2400s "$VENV/bin/python" -m sglang.launch_server \
  --model-path "$GGUF" --tokenizer-path "$MODEL" --served-model-name gemma4-12b --host 127.0.0.1 --port "$SGLANG_PORT" \
  --tp-size 1 --device cuda --kv-cache-dtype bfloat16 --attention-backend triton --mem-fraction-static 0.96 \
