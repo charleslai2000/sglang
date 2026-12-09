@@ -13,6 +13,7 @@ if TYPE_CHECKING:
     from torch import nn
 
 logger = logging.getLogger(__name__)
+DECODE_M = 32
 Q4_0_TYPE = 2
 GROUP_SIZE = 32
 BLOCK_BYTES = 18
@@ -57,6 +58,34 @@ def _pack_weight_humming(values: torch.Tensor) -> torch.Tensor:
     # pack_weight preserves the four-bit symbols (including for signed input by
     # reducing modulo 16), so pre-centering here would apply the zero point twice.
     return ops.pack_weight(values.contiguous(), 4)
+
+
+def _decode_tuning_config(layer: nn.Module) -> str | None:
+    """Use Humming's current heuristic with a shared-memory-guarded M=32 CTA2."""
+    from sglang.srt.environ import envs
+
+    if envs.SGLANG_HUMMING_DECODE_TUNING.get() != "cta2":
+        return None
+    from humming.tune import get_heuristics_config
+    from sglang.srt.layers.quantization import humming as humming_method
+
+    humming_method._lazy_import_humming()
+    meta = humming_method.HummingMethod._get_meta(layer)
+    configs = get_heuristics_config(
+        layer_config=meta,
+        use_f16_accum=envs.SGLANG_HUMMING_USE_F16_ACCUM.get(),
+        gemm_type="dense",
+    )
+    from sglang.srt.layers.quantization.humming_decode_tuning import (
+        safe_cta2_config,
+    )
+
+    return json.dumps(
+        [
+            [lo, hi, safe_cta2_config(meta, lo, hi, config)]
+            for lo, hi, config in configs
+        ]
+    )
 
 
 def maybe_convert_layer(layer: nn.Module, params_dtype: torch.dtype) -> bool:
@@ -162,24 +191,7 @@ def maybe_convert_layer(layer: nn.Module, params_dtype: torch.dtype) -> bool:
     )
     layer.humming_tuning_config = None
     if envs.SGLANG_HUMMING_DECODE_TUNING.get() == "cta2":
-        from humming.tune import get_heuristics_config
-
-        meta = method._get_meta(layer)
-        configs = get_heuristics_config(
-            layer_config=meta,
-            use_f16_accum=envs.SGLANG_HUMMING_USE_F16_ACCUM.get(),
-            gemm_type="dense",
-        )
-        layer.humming_tuning_config = json.dumps(
-            [
-                [
-                    lo,
-                    hi,
-                    ({**config, "num_ctas_per_sm": 2} if lo < 32 <= hi else config),
-                ]
-                for lo, hi, config in configs
-            ]
-        )
+        layer.humming_tuning_config = _decode_tuning_config(layer)
     if getattr(layer, "locks", None) is None:
         layer.register_buffer(
             "locks", torch.zeros(1024, dtype=torch.int32, device=packed.device)
