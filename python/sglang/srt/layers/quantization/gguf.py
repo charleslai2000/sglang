@@ -244,6 +244,23 @@ def fused_mul_mat_gguf(
     if enabled():
         assert_not_capturing()
         y = exact_linear(qweight, qweight_type, x)
+    # Stream the tied vocabulary head directly from packed Q6_K blocks. Keep
+    # the native MMVQ path for small batches and fall back on any incompatibility.
+    elif (
+        qweight_type == WeightType.Q6_K
+        and qweight.shape[0] >= 131072
+        and x.shape[0] >= 16
+        and x.shape[0] <= 64
+        and x.dtype == torch.bfloat16
+        and qweight.dtype == torch.uint8
+    ):
+        from sglang.srt.layers.quantization.gguf_q6k_fused import fused_q6k_mul_mat
+
+        fused = fused_q6k_mul_mat(x, qweight, qweight_type)
+        if fused is not None:
+            return fused
+        weight = dequantize_gguf_weight(qweight, qweight_type, x.dtype)
+        y = x @ weight.T
     # enable MMVQ in contiguous batching with batch_size=1
     elif x.shape[0] <= mmvq_safe and qweight_type in MMVQ_QUANT_TYPES:
         y = ggml_mul_mat_vec_a8(qweight, x, qweight_type, qweight.shape[0])
@@ -430,23 +447,6 @@ def apply_gguf_embedding(
                 .contiguous()
                 .view(*x.shape, hidden_size)
             )
-            if (
-                x.numel()
-                and x.numel() // x.element_size() <= 4096
-                and not torch.cuda.is_current_stream_capturing()
-            ):
-                from sglang.srt.layers.quantization.gguf_runtime_probe import (
-                    save_tensor,
-                )
-
-                save_tensor(
-                    "embedding-output",
-                    output,
-                    metadata={
-                        "ids": x.detach().cpu().reshape(-1).tolist(),
-                        "qtype": int(qweight_type),
-                    },
-                )
             return output
         dequant = ggml_dequantize(
             quant, qweight_type, hidden_size, x_flat.shape[0], dtype
@@ -527,12 +527,6 @@ class GGUFLinearMethod(LinearMethodBase):
         from sglang.srt.layers.vocab_parallel_embedding import VocabParallelEmbedding
 
         if isinstance(layer, VocabParallelEmbedding):
-            if _is_cuda:
-                from sglang.srt.layers.quantization.gguf_humming import (
-                    record_module_memory,
-                )
-
-                record_module_memory(layer, False)
             return
         # For MergedColumnParallelLinear and QKVParallelLinear, we need to
         # materialize the padded weight parameter for CUDA Graph compatibility.
@@ -541,13 +535,9 @@ class GGUFLinearMethod(LinearMethodBase):
             # Keep Humming optional and load it only after the GGUF payload and
             # merged-shard offsets are fully materialized. Unsupported layers
             # remain on the exact native GGUF route.
-            from sglang.srt.layers.quantization.gguf_humming import (
-                maybe_convert_layer,
-                record_module_memory,
-            )
+            from sglang.srt.layers.quantization.gguf_humming import maybe_convert_layer
 
-            converted = maybe_convert_layer(layer, self.params_dtype)
-            record_module_memory(layer, converted)
+            maybe_convert_layer(layer, self.params_dtype)
 
     def _create_padded_weight_param(self, layer: torch.nn.Module):
         """Create padded weight parameter for GGUF MergedLinear layer."""
