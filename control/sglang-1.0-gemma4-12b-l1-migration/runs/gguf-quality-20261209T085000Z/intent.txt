@@ -1,0 +1,13 @@
+start=2026-12-09T07:51:59Z
+workload=32 frozen T021.2 prompt requests, official Q4_0 GGUF, BF16 KV, eager decode, Radix enabled; protocol max_new_tokens=1024, top_k=1, top_p=1.0, min_p=0, stop Question:/<eos>
+fixture_sha256=587c6a355062229429806697f979dfc0c0847959bed0f7919b45fd31fe38240d
+lock=/tmp/f1-r16b-gpu-exclusive.lock
+process_group=768796, server_group=768805
+expected=all 32 requests complete, assessment comparison.json written, service reaped, GPU lock released
+2026-12-09T07:51:59+00:00
+head=d4e7b24155a14a21cb564d7be945d4eadd0f178a
+fixture=/home/ubuntu/workspaces/3rdparty/sglang-1.0/control/sglang-1.0-gemma4-12b-l1-migration/runs/w4a16-20261208/t0212-32-frozen.json
+model=/data/sglang-hicache/gemma4-12b/model/gemma-4-12b-it-qat-q4_0.gguf
+kv=bf16
+mem_fraction_static=0.96
+max_total_tokens=65536
