@@ -8,6 +8,7 @@ GGUF=$MODEL/gemma-4-12b-it-qat-q4_0.gguf
 OUT="$ROOT/control/sglang-1.0-gemma4-12b-l1-migration/runs/load-$(date -u +%Y%m%dT%H%M%SZ)"
 PORT=${PORT:-30221}
 LOCK=/tmp/f1-r16b-gpu-exclusive.lock
+KERNEL_COMMON_OPS=${SGLANG_KERNEL_COMMON_OPS_PATH:-/home/ubuntu/workspaces/3rdparty/.s3-build/sgl-kernel-v1m02-sm86-gguf/sm86/common_ops.so}
 mkdir -p "$OUT"
 exec 9>"$LOCK"
 if ! flock -n 9; then echo "GPU lock is busy: $LOCK" >&2; exit 75; fi
@@ -26,7 +27,10 @@ if [[ -n "${SGLANG_KERNEL_COMMON_OPS_PATH:-}" ]]; then
   printf 'kernel_binary=%s\n' "$SGLANG_KERNEL_COMMON_OPS_PATH" | tee -a "$OUT/run.txt"
   test -f "$SGLANG_KERNEL_COMMON_OPS_PATH"
 fi
-export SGLANG_GGUF_HUMMING=${SGLANG_GGUF_HUMMING:-0}
+export SGLANG_KERNEL_COMMON_OPS_PATH="$KERNEL_COMMON_OPS"
+printf 'kernel_binary=%s\n' "$SGLANG_KERNEL_COMMON_OPS_PATH" | tee -a "$OUT/run.txt"
+test -f "$SGLANG_KERNEL_COMMON_OPS_PATH"
+export SGLANG_GGUF_HUMMING=${SGLANG_GGUF_HUMMING:-1}
 export SGLANG_GGUF_HUMMING_MEM="$OUT/module-storage.jsonl"
 export SGLANG_GGUF_HUMMING_MEM_SNAPSHOT=1
 export SGLANG_T0212_LOGITS_DUMP_DIR=${SGLANG_T0212_LOGITS_DUMP_DIR:-"$OUT/logits"}
