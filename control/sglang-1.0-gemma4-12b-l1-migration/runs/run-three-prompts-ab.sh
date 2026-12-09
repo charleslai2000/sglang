@@ -31,15 +31,14 @@ for i,text in enumerate(texts,1):
  out.append({'id':f'prompt-{i}','user_text':text,'thinking':False,'prompt_ids':ids,'prompt_tokens':len(ids)})
 json.dump(out,open(sys.argv[2],'w'),indent=2);print(json.dumps([{'id':x['id'],'tokens':x['prompt_tokens'],'ids':x['prompt_ids']} for x in out]),flush=True)
 PY
-# llama.cpp GGUF/Q4_0 reference. Bound the process tree and disable prompt-cache
-# similarity reuse to prevent the fixed prompts from cross-contaminating state.
-setsid timeout --signal=TERM --kill-after=30s 1800s "$LLAMA" --model "$GGUF" --host 127.0.0.1 --port "$LLAMA_PORT" --ctx-size 8192 --n-gpu-layers 0 --parallel 1 --no-webui --jinja --flash-attn off --no-cache-prompt >"$OUT/llama.log" 2>&1 &
+# llama.cpp GGUF/Q4_0 reference; disable cache reuse between fixed prompts.
+setsid "$LLAMA" --model "$GGUF" --host 127.0.0.1 --port "$LLAMA_PORT" --ctx-size 8192 --n-gpu-layers 0 --parallel 1 --no-webui --jinja --flash-attn off --no-cache-prompt >"$OUT/llama.log" 2>&1 &
 lpid=$!
 cleanup(){ set +e; if [[ -n "${spid:-}" ]]; then kill -TERM -- -"$spid" 2>/dev/null; wait "$spid" 2>/dev/null; fi; if [[ -n "${lpid:-}" ]]; then kill -TERM -- -"$lpid" 2>/dev/null; wait "$lpid" 2>/dev/null; fi; }
 spid=; trap cleanup EXIT INT TERM
 ready=0
 for i in $(seq 1 300); do curl -fsS "http://127.0.0.1:$LLAMA_PORT/health" >/dev/null 2>&1 && { ready=1; break; }; kill -0 "$lpid" 2>/dev/null || break; sleep 1; done
-((ready)) || { echo "llama-server failed readiness" >&2; exit 1; }
+if (( ! ready )); then echo "llama-server failed readiness" >&2; exit 1; fi
 # Compare true generated text with explicit tokenized prompt. greedy and 32 token cap.
 "$VENV/bin/python" - "$LLAMA_PORT" "$OUT" <<'PY'
 import json,pathlib,sys,urllib.request
@@ -49,7 +48,7 @@ for p in prompts:
  ids=p['prompt_ids']
  body={'prompt':ids,'n_predict':32,'temperature':0.0,'top_k':1,'top_p':1.0,'min_p':0.0,'stream':False,'cache_prompt':False,'ignore_eos':False}
  req=urllib.request.Request(f'http://127.0.0.1:{port}/completion',data=json.dumps(body).encode(),headers={'Content-Type':'application/json'})
- with urllib.request.urlopen(req,timeout=600) as r: ans=json.load(r)
+ with urllib.request.urlopen(req,timeout=2400) as r: ans=json.load(r)
  p['llama_completion']=ans.get('content'); p['llama_tokens_predicted']=ans.get('tokens_predicted'); p['llama_stop_type']=ans.get('stop_type'); p['llama_prompt']=ans.get('prompt'); results.append({'id':p['id'],'text':p['llama_completion'],'tokens_predicted':p['llama_tokens_predicted']})
 json.dump(prompts,open(out/'llama-results.json','w'),indent=2);print(json.dumps(results,ensure_ascii=False),flush=True)
 PY
