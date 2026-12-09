@@ -28,8 +28,8 @@ mkdir -p "$SGLANG_GGUF_RUNTIME_PROBE_DIR" "$SGLANG_T0212_LOGITS_DUMP_DIR"
 timeout --signal=TERM --kill-after=30s 1800s "$VENV/bin/python" -m sglang.launch_server \
   --model-path "$GGUF" --tokenizer-path "$MODEL" --served-model-name gemma4-12b \
   --host 127.0.0.1 --port "$PORT" --tp-size 1 --device cuda \
-  --kv-cache-dtype bfloat16 --attention-backend triton --mem-fraction-static 0.94 \
-  --max-total-tokens 65536 --context-length 32768 --max-running-requests 8 \
+  --kv-cache-dtype bfloat16 --attention-backend triton --mem-fraction-static 0.96 \
+  --max-total-tokens 1146880 --context-length 32768 --max-running-requests 32 \
   --chunked-prefill-size 2048 --disable-prefill-cuda-graph --disable-decode-cuda-graph \
   --disable-radix-cache --trust-remote-code --load-format gguf --skip-server-warmup \
   >"$OUT/server.log" 2>&1 &
