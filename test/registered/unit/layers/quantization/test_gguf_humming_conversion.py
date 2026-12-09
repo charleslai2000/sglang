@@ -3,7 +3,11 @@ from unittest.mock import patch
 
 import torch
 
-from sglang.srt.layers.quantization.gguf_humming import _decode, maybe_convert_layer
+from sglang.srt.layers.quantization.gguf_humming import (
+    _decode,
+    _pack_weight_humming,
+    maybe_convert_layer,
+)
 
 
 class TestGGUFHummingDecode(unittest.TestCase):
@@ -20,6 +24,15 @@ class TestGGUFHummingDecode(unittest.TestCase):
         self.assertEqual(values[0, :16].tolist(), list(range(16)))
         self.assertEqual(values[0, 16:].tolist(), list(range(15, -1, -1)))
         self.assertEqual(scales.item(), 0.5)
+
+    def test_pack_preserves_unsigned_ggml_symbols(self):
+        values = torch.arange(32, dtype=torch.int32).remainder(16).reshape(1, 32)
+        expected = torch.tensor([[0, 1, 2, 3, 4, 5, 6, 7] * 4], dtype=torch.int32)
+        fake_ops = type("FakeOps", (), {})()
+        fake_ops.pack_weight = lambda tensor, bits: tensor.clone()
+        with patch.dict("sys.modules", {"humming": type("H", (), {"ops": fake_ops})()}):
+            packed = _pack_weight_humming(values)
+        self.assertTrue(torch.equal(packed, expected))
 
     def test_rejects_incomplete_block(self):
         with self.assertRaisesRegex(ValueError, "whole number of blocks"):

@@ -53,12 +53,11 @@ def _decode(qweight: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
 def _pack_weight_humming(values: torch.Tensor) -> torch.Tensor:
     from humming import ops
 
-    # GGML Q4_0 stores unsigned nibbles in [0, 15] with the implicit zero
-    # point 8. Humming's uint4 linear schema also uses (q - 8), but its packed
-    # int32 representation encodes signed two's-complement nibbles; xor 0x88
-    # per byte matches Humming's built-in W4A16 checkpoint conversion.
-    signed_nibbles = values - 8
-    return ops.pack_weight(signed_nibbles.contiguous(), 4)
+    # GGML Q4_0 stores unsigned symbols in [0, 15], with semantic value q - 8.
+    # Humming's uint4 schema applies this implicit -8 during dequantization.
+    # pack_weight preserves the four-bit symbols (including for signed input by
+    # reducing modulo 16), so pre-centering here would apply the zero point twice.
+    return ops.pack_weight(values.contiguous(), 4)
 
 
 def maybe_convert_layer(layer: nn.Module, params_dtype: torch.dtype) -> bool:

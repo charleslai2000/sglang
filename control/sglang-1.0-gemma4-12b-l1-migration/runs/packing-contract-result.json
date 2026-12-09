@@ -1,0 +1,23 @@
+{
+  "date": "2026-12-09",
+  "environment": {
+    "humming_version": "0.1.18",
+    "gpu": "RTX 3090 / SM86",
+    "method": "humming.ops.pack_weight -> unpack_weight -> humming.utils.weight.dequantize_weight(dtype=uint4, packed=True)",
+    "command": "LD_LIBRARY_PATH=<venv>/site-packages/nvidia/cu13/lib python control/sglang-1.0-gemma4-12b-l1-migration/runs/packing-contract-check.py"
+  },
+  "fixture": "Repeated uint4 symbols [0,1,7,8,9,15,15,0] with unit group scale; K=32 required by pack_weight.",
+  "results": {
+    "raw_unsigned_symbols": {
+      "schema_decodes_to": "q - 8",
+      "max_abs_error_vs_GGML_Q4_0_symbols": 0.0
+    },
+    "precentered_signed_symbols_q_minus_8": {
+      "schema_decodes_to": "(q - 8) mod 16, then implicit uint4 - 8",
+      "max_abs_error_vs_GGML_Q4_0_symbols": 8.0,
+      "consequence": "Incorrect; the implicit zero point is applied twice."
+    }
+  },
+  "decision": "The current values-8 then pack_weight implementation is wrong for Humming 0.1.18 uint4 with has_zero_point=False. Keep raw unsigned Q4_0 symbols when packing; schema supplies the sole -8. Do not alter production code until real checkpoint block parity and end-to-end route tests confirm the correction.",
+  "artifact": "runs/packing-contract-check.py"
+}

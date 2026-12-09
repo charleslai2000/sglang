@@ -1,0 +1,14 @@
+{
+  "tensor": "blk.0.attn_q.weight",
+  "source_type": "2",
+  "shape": [
+    3840,
+    4096
+  ],
+  "selected_rows": 1,
+  "decoded_values": 30720,
+  "max_abs_error": 0.0,
+  "all_equal": true,
+  "scale_min": -0.009521484375,
+  "scale_max": 0.012939453125
+}
