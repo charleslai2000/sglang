@@ -48,12 +48,22 @@ results=[]
 for i,item in enumerate(items):
  ids=item.get('prompt_ids',item.get('input_ids',item.get('prompt_token_ids')))
  if ids is None: raise ValueError(f'fixture item {i} has no input ids')
- body={'input_ids':ids,'sampling_params':{'temperature':0,'top_k':1,'max_new_tokens':item.get('max_new_tokens',128)},'return_token_ids':True}
+ body={'input_ids':ids,'sampling_params':{'temperature':0,'top_k':1,'top_p':1.0,'min_p':0.0,'stop':['Question:','<eos>'],'max_new_tokens':1024},'return_token_ids':True}
  req=urllib.request.Request(f'http://127.0.0.1:{port}/generate',data=json.dumps(body).encode(),headers={'Content-Type':'application/json'})
  with urllib.request.urlopen(req,timeout=600) as r: ans=json.load(r)
  results.append({'index':i,'input_ids':ids,'output_ids':ans.get('output_ids'),'text':ans.get('text'),'meta_info':ans.get('meta_info')})
  print(f'completed {i+1}/{len(items)}',flush=True)
 json.dump({'count':len(results),'results':results},open(out_path,'w'),indent=2)
+fixed=items
+import re
+pat=re.compile(r'answer is \(([A-J])\)')
+scored=[]
+for item,result in zip(fixed,results):
+ matches=pat.findall(result['text'] or '')
+ prediction=matches[-1] if matches else None
+ scored.append({'key':item.get('key',str(result['index'])),'target':item.get('target'),'prediction':prediction,'correct':prediction==item.get('target'),'completion_tokens':result['meta_info']['completion_tokens'],'finish_reason':result['meta_info']['finish_reason']})
+json.dump({'n':len(scored),'correct':sum(x['correct'] for x in scored),'accuracy':sum(x['correct'] for x in scored)/len(scored),'scored':scored},open(out_path.replace('results.json','comparison.json'),'w'),indent=2)
+print(f"score={sum(x['correct'] for x in scored)}/{len(scored)}",flush=True)
 PY
 printf 'end=%s\n' "$(date -Is)" >>"$OUT/intent.txt"
 echo completed >"$OUT/status.txt"
