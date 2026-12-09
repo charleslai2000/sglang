@@ -271,7 +271,10 @@ def fused_mul_mat_gguf(
         fused = fused_q6k_mul_mat(x, qweight, qweight_type)
         if fused is not None:
             return fused
-        y = _q6k_head_fallback(x, qweight)
+        if qweight_type in MMQ_QUANT_TYPES:
+            y = ggml_mul_mat_a8(qweight, x, qweight_type, qweight.shape[0])
+        else:
+            y = _q6k_head_fallback(x, qweight)
     # enable MMVQ in contiguous batching with batch_size=1
     elif x.shape[0] <= mmvq_safe and qweight_type in MMVQ_QUANT_TYPES:
         y = ggml_mul_mat_vec_a8(qweight, x, qweight_type, qweight.shape[0])
