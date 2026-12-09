@@ -1,0 +1,11 @@
+kind=batch input_len=30000 tag=matched-t020-batch30k-v1
+clients=32 outlen=128 n_prompts=320 budget_s=1800 share=0
+pinned_full=999424 pinned_swa=45056 chunk=256 mem_fraction=0.94
+serv_dataset=custom serv_outlen=256
+fused_q6k_head=1
+humming_decode_tuning=cta2
+hicache=off (no --enable-hierarchical-cache, no storage backend)
+humming=1 fa2=1 prefix_budget_mb=128 swa_pool_env=45056
+git_head=6ada090b36825cfc70407669e9aeb82507617dcf
+started=2026-12-09T12:58:27Z
+exit=0 ended=2026-12-09T13:14:22Z

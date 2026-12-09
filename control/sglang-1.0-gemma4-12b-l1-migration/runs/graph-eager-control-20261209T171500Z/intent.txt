@@ -1,0 +1,7 @@
+start=2026-12-09T13:20:34+00:00
+head=6ada090b36825cfc70407669e9aeb82507617dcf
+port=30594
+fixture=/home/ubuntu/workspaces/3rdparty/sglang-1.0/control/sglang-1.0-gemma4-12b-l1-migration/runs/gguf-quality-20261209T085000Z/results.json
+purpose=same-dtype eager control for FP8 decode CUDA graph replay
+wrapper_pid=22600
+end=2026-12-09T13:25:27+00:00 exit=0 gpu=1 MiB, 0 %;
