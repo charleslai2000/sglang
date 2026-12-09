@@ -1,0 +1,16 @@
+start=2026-12-09T16:04:13+00:00
+head=3e6c5fd6e8cd8615591384f9035c69e2b7185dd1
+model=/data/sglang-hicache/gemma4-12b/model/gemma-4-12b-it-qat-q4_0.gguf
+fixture=/home/ubuntu/workspaces/3rdparty/sglang-1.0/control/sglang-1.0-gemma4-12b-l1-migration/runs/w4a16-20261208/t0212-32-frozen.json
+port=30595
+kv=fp8_e5m2
+humming=1
+q6k_fused=1
+cta2=1
+radix=1
+graph=full
+chunk=2048
+max_new_tokens=1024
+stop=Question:,<eos>
+wrapper_pid=25045
+end=2026-12-09T16:09:47+00:00 exit=0 gpu=1 MiB, 0 %;
