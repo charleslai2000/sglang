@@ -1,0 +1,6 @@
+# Matched T020 batch b32 / input 16,384 / output 128
+
+- Active v1.0 worktree HEAD `8300037a10`; official GGUF, Humming + CTA2, fused Q6_K head, FP8 E5M2 KV, Full=557,056, SWA=51,200, chunk=512, fraction .94, Triton, decode graph full bs32, prefill graph disabled, L1 only. 32 distinct random contexts, zero cache hit, 128 tokens each.
+- Official result: latency **222.0704 s**, output throughput **1,188.55 tok/s** (steady 1,170.98), input throughput 2,398.12 tok/s, 4,096 generated tokens, no early stops. Historical T020 was 940.3 tok/s. Active CTA2/fused-Q6K differs; do not claim causal gain.
+- Nsys: 127 decode steps/105,782 kernels; 40 SWA and 8 Full layer attention launches per step. Decode trace 26.738 ms/step, categorized kernel sum 26.793: Humming 9.484, SWA attention 7.394, Full attention 5.712, fused head 2.191, attention reduce .413 ms/step. This trend is consistent with context-dependent Full KV reads becoming significant; graph replay confirmed in server log.
+- Nsight report initially appeared empty while Qdstrm import ran; final 87 MB `.nsys-rep` was produced and analyzer succeeded. Wrapper exited 0; all children stopped, port closed, lock free and GPU 1 MiB/0%. `analysis.json`, raw outputs/logs retained.
