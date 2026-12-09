@@ -26,7 +26,7 @@ unset SGLANG_GGUF_HUMMING_MEM_SNAPSHOT SGLANG_GGUF_RUNTIME_PROBE_DIR SGLANG_T021
  --model-path "$GGUF" --tokenizer-path "$MODEL" --served-model-name gemma4-12b --host 127.0.0.1 --port "$PORT" \
  --tp-size 1 --device cuda --kv-cache-dtype bf16 --attention-backend triton --mem-fraction-static 0.96 \
  --max-total-tokens 65536 --context-length 8192 --max-running-requests 8 --swa-full-tokens-ratio 0.8 \
- --cuda-graph-backend-decode none --disable-prefill-cuda-graph --chunked-prefill-size 2048 \
+ --cuda-graph-backend-decode disabled --disable-prefill-cuda-graph --chunked-prefill-size 2048 \
  --trust-remote-code --load-format gguf --skip-server-warmup >"$OUT/server.log" 2>&1 &
 SPID=$!
 cleanup(){ set +e; kill -TERM -- -"$SPID" 2>/dev/null || kill -TERM "$SPID" 2>/dev/null; wait "$SPID" 2>/dev/null; }
