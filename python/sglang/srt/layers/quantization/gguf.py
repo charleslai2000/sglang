@@ -219,6 +219,18 @@ def dequantize_gguf_weight(
     return ggml_dequantize(qweight, qweight_type, *shape, dtype)
 
 
+def _q6k_head_fallback(x: torch.Tensor, qweight: torch.Tensor) -> torch.Tensor:
+    """Bound Q6_K CUDA dequant scratch and honor the bundled decoder layout."""
+    rows = qweight.shape[0]
+    chunk_rows = 8192
+    output = torch.empty((x.shape[0], rows), dtype=x.dtype, device=x.device)
+    for start in range(0, rows, chunk_rows):
+        stop = min(start + chunk_rows, rows)
+        weight = dequantize_gguf_weight(qweight[start:stop], WeightType.Q6_K, x.dtype)
+        torch.mm(x, weight.T, out=output[:, start:stop])
+    return output
+
+
 def fused_mul_mat_gguf(
     x: torch.Tensor, qweight: torch.Tensor, qweight_type: int
 ) -> torch.Tensor:
@@ -259,8 +271,7 @@ def fused_mul_mat_gguf(
         fused = fused_q6k_mul_mat(x, qweight, qweight_type)
         if fused is not None:
             return fused
-        weight = dequantize_gguf_weight(qweight, qweight_type, x.dtype)
-        y = x @ weight.T
+        y = _q6k_head_fallback(x, qweight)
     # enable MMVQ in contiguous batching with batch_size=1
     elif x.shape[0] <= mmvq_safe and qweight_type in MMVQ_QUANT_TYPES:
         y = ggml_mul_mat_vec_a8(qweight, x, qweight_type, qweight.shape[0])

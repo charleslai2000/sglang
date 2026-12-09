@@ -32,25 +32,25 @@ for i,text in enumerate(texts,1):
 json.dump(out,open(sys.argv[2],'w'),indent=2);print(json.dumps([{'id':x['id'],'tokens':x['prompt_tokens'],'ids':x['prompt_ids']} for x in out]),flush=True)
 PY
 # llama.cpp GGUF/Q4_0 reference; disable cache reuse between fixed prompts.
-setsid "$LLAMA" --model "$GGUF" --host 127.0.0.1 --port "$LLAMA_PORT" --ctx-size 8192 --n-gpu-layers 0 --parallel 1 --no-webui --jinja --flash-attn off --no-cache-prompt >"$OUT/llama.log" 2>&1 &
+setsid "$LLAMA" --model "$GGUF" --host 127.0.0.1 --port "$LLAMA_PORT" --ctx-size 8192 --n-gpu-layers 99 --parallel 1 --no-webui --jinja --flash-attn off --no-cache-prompt >"$OUT/llama.log" 2>&1 &
 lpid=$!
 cleanup(){ set +e; if [[ -n "${spid:-}" ]]; then kill -TERM -- -"$spid" 2>/dev/null; wait "$spid" 2>/dev/null; fi; if [[ -n "${lpid:-}" ]]; then kill -TERM -- -"$lpid" 2>/dev/null; wait "$lpid" 2>/dev/null; fi; }
 spid=; trap cleanup EXIT INT TERM
 ready=0
 for i in $(seq 1 300); do curl -fsS "http://127.0.0.1:$LLAMA_PORT/health" >/dev/null 2>&1 && { ready=1; break; }; kill -0 "$lpid" 2>/dev/null || break; sleep 1; done
 if (( ! ready )); then echo "llama-server failed readiness" >&2; exit 1; fi
-# Compare true generated text with explicit tokenized prompt. greedy and 32 token cap.
-"$VENV/bin/python" - "$LLAMA_PORT" "$OUT" <<'PY'
-import json,pathlib,sys,urllib.request
-from transformers import AutoTokenizer
-port,out=int(sys.argv[1]),pathlib.Path(sys.argv[2]); prompts=json.load(open(out/'prompts.json')); tok=AutoTokenizer.from_pretrained('/data/sglang-hicache/gemma4-12b/model',trust_remote_code=True); results=[]
+# llama.cpp completion accepts token-ID arrays. Record generated IDs for exact
+# greedy comparison; the prompt contains no shared completion-cache state.
+"$VENV/bin/python" - "$LLAMA_PORT" "$OUT/prompts.json" "$OUT/llama-results.json" <<'PY'
+import json,sys,urllib.request
+port=int(sys.argv[1]); prompts=json.load(open(sys.argv[2])); results=[]
 for p in prompts:
- ids=p['prompt_ids']
- body={'prompt':ids,'n_predict':32,'temperature':0.0,'top_k':1,'top_p':1.0,'min_p':0.0,'stream':False,'cache_prompt':False,'ignore_eos':False}
+ body={'prompt':p['prompt_ids'],'n_predict':32,'temperature':0.0,'top_k':1,'n_probs':0,'return_tokens':True,'cache_prompt':False,'ignore_eos':False}
  req=urllib.request.Request(f'http://127.0.0.1:{port}/completion',data=json.dumps(body).encode(),headers={'Content-Type':'application/json'})
  with urllib.request.urlopen(req,timeout=2400) as r: ans=json.load(r)
- p['llama_completion']=ans.get('content'); p['llama_tokens_predicted']=ans.get('tokens_predicted'); p['llama_stop_type']=ans.get('stop_type'); p['llama_prompt']=ans.get('prompt'); results.append({'id':p['id'],'text':p['llama_completion'],'tokens_predicted':p['llama_tokens_predicted']})
-json.dump(prompts,open(out/'llama-results.json','w'),indent=2);print(json.dumps(results,ensure_ascii=False),flush=True)
+ row={'id':p['id'],'prompt_ids':p['prompt_ids'],'user_text':p['user_text'],'text':ans.get('content'),'output_ids':ans.get('tokens'),'tokens_predicted':ans.get('tokens_predicted'),'tokens_evaluated':ans.get('tokens_evaluated'),'stop_type':ans.get('stop_type')}
+ results.append(row); print(row['id'],row['output_ids'],flush=True)
+json.dump(results,open(sys.argv[3],'w'),indent=2)
 PY
 kill -TERM -- -"$lpid" 2>/dev/null || true; wait "$lpid" 2>/dev/null || true; lpid=
 export PYTHONPATH="$ROOT/python/sglang/kernels/aot/python:$ROOT/python"
@@ -68,17 +68,17 @@ setsid timeout --signal=TERM --kill-after=30s 2400s "$VENV/bin/python" -m sglang
 spid=$!
 ready=0
 for i in $(seq 1 600); do curl -fsS "http://127.0.0.1:$SGLANG_PORT/health_generate" >/dev/null 2>&1 && { ready=1; break; }; kill -0 "$spid" 2>/dev/null || break; sleep 1; done
-((ready)) || { echo "sglang failed readiness" >&2; exit 1; }
-"$VENV/bin/python" - "$SGLANG_PORT" "$OUT" <<'PY'
-import json,pathlib,sys,urllib.request
-port,out=int(sys.argv[1]),pathlib.Path(sys.argv[2]); ps=json.load(open(out/'llama-results.json')); results=[]
-for p in ps:
- body={'rid':p['id'],'input_ids':p['prompt_ids'],'sampling_params':{'max_new_tokens':32,'temperature':0,'top_k':1,'top_p':1.0,'min_p':0.0}}
+if (( ! ready )); then echo "sglang failed readiness" >&2; exit 1; fi
+"$VENV/bin/python" - "$SGLANG_PORT" "$OUT/prompts.json" "$OUT/llama-results.json" "$OUT/paired-results.json" <<'PY'
+import json,sys,urllib.request
+port=int(sys.argv[1]); prompts=json.load(open(sys.argv[2])); llama=json.load(open(sys.argv[3])); out=[]
+for i,p in enumerate(prompts):
+ body={'rid':p['id'],'input_ids':p['prompt_ids'],'sampling_params':{'max_new_tokens':32,'temperature':0,'top_k':1,'top_p':1.0,'min_p':0.0},'return_token_ids':True}
  req=urllib.request.Request(f'http://127.0.0.1:{port}/generate',data=json.dumps(body).encode(),headers={'Content-Type':'application/json'})
  with urllib.request.urlopen(req,timeout=900) as r: ans=json.load(r)
- p['sglang_completion']=ans.get('text'); p['sglang_output_ids']=ans.get('output_ids'); p['sglang_prompt_tokens']=ans.get('meta_info',{}).get('prompt_tokens')
- results.append({'id':p['id'],'text':p['sglang_completion'],'output_ids':p['sglang_output_ids']})
-json.dump(ps,open(out/'paired-results.json','w'),indent=2);print(json.dumps(results,ensure_ascii=False),flush=True)
+ row={'id':p['id'],'prompt_ids':p['prompt_ids'],'llama_output_ids':llama[i].get('output_ids'),'sglang_output_ids':ans.get('output_ids'),'llama_text':llama[i].get('text'),'sglang_text':ans.get('text'),'sglang_meta_info':ans.get('meta_info')}
+ out.append(row); print(row['id'],'ids_equal=',row['llama_output_ids']==row['sglang_output_ids'],flush=True)
+json.dump(out,open(sys.argv[4],'w'),indent=2)
 PY
 printf 'end=%s\n' "$(date -Is)" >>"$OUT/intent.txt"
 cleanup; trap - EXIT INT TERM
