@@ -12,7 +12,7 @@ LLAMA_PORT=${LLAMA_PORT:-30381}; SGLANG_PORT=${SGLANG_PORT:-30382}; LOCK=/tmp/f1
 mkdir -p "$OUT"
 exec 9>"$LOCK"; flock -n 9 || { echo "GPU lock busy: $LOCK" >&2; exit 75; }
 cd "$ROOT"
-printf 'start=%s\nhead=%s\ngguf_sha256=%s\nllama=%s\n' "$(date -Is)" "$(git rev-parse HEAD)" "$(sha256sum "$GGUF"|cut -d' ' -f1)" "$LLAMA" >"$OUT/intent.txt"
+printf 'start=%s\nhead=%s\ngguf_sha256=%s\nllama=%s\nout=%s\n' "$(date -Is)" "$(git rev-parse HEAD)" "$(sha256sum "$GGUF"|cut -d' ' -f1)" "$LLAMA" "$OUT" >"$OUT/intent.txt"
 # Use the checkpoint's canonical chat template with enable_thinking=False; save the exact IDs sent to both APIs.
 "$VENV/bin/python" - "$MODEL" "$OUT/prompts.json" <<'PY'
 import json,sys
@@ -32,10 +32,10 @@ for i,text in enumerate(texts,1):
 json.dump(out,open(sys.argv[2],'w'),indent=2);print(json.dumps([{'id':x['id'],'tokens':x['prompt_tokens'],'ids':x['prompt_ids']} for x in out]),flush=True)
 PY
 # llama.cpp GGUF/Q4_0 generation, bounded. It shares this GPU lock with SGLang.
-timeout --signal=TERM --kill-after=30s 1800s "$LLAMA" --model "$GGUF" --host 127.0.0.1 --port "$LLAMA_PORT" --ctx-size 8192 --n-gpu-layers 0 --parallel 1 --no-webui --jinja --flash-attn off >"$OUT/llama.log" 2>&1 &
+setsid timeout --signal=TERM --kill-after=30s 1800s "$LLAMA" --model "$GGUF" --host 127.0.0.1 --port "$LLAMA_PORT" --ctx-size 8192 --n-gpu-layers 0 --parallel 1 --no-webui --jinja --flash-attn off >"$OUT/llama.log" 2>&1 &
 lpid=$!
-cleanup(){ set +e; kill -TERM -- -"$spid" 2>/dev/null; kill -TERM -- -"$lpid" 2>/dev/null; wait "$spid" 2>/dev/null; wait "$lpid" 2>/dev/null; }
-spid=0; trap cleanup EXIT INT TERM
+cleanup(){ set +e; if [[ -n "${spid:-}" ]]; then kill -TERM -- -"$spid" 2>/dev/null; wait "$spid" 2>/dev/null; fi; if [[ -n "${lpid:-}" ]]; then kill -TERM -- -"$lpid" 2>/dev/null; wait "$lpid" 2>/dev/null; fi; }
+spid=; trap cleanup EXIT INT TERM
 ready=0
 for i in $(seq 1 300); do curl -fsS "http://127.0.0.1:$LLAMA_PORT/health" >/dev/null 2>&1 && { ready=1; break; }; kill -0 "$lpid" 2>/dev/null || break; sleep 1; done
 ((ready)) || { echo "llama-server failed readiness" >&2; exit 1; }
@@ -52,14 +52,14 @@ for p in prompts:
  p['llama_completion']=ans.get('content'); p['llama_tokens_predicted']=ans.get('tokens_predicted'); p['llama_stop_type']=ans.get('stop_type'); p['llama_prompt']=ans.get('prompt'); results.append({'id':p['id'],'text':p['llama_completion'],'tokens_predicted':p['llama_tokens_predicted']})
 json.dump(prompts,open(out/'llama-results.json','w'),indent=2);print(json.dumps(results,ensure_ascii=False),flush=True)
 PY
-kill -TERM -- -"$lpid" 2>/dev/null || true; wait "$lpid" 2>/dev/null || true; lpid=0
+kill -TERM -- -"$lpid" 2>/dev/null || true; wait "$lpid" 2>/dev/null || true; lpid=
 export PYTHONPATH="$ROOT/python/sglang/kernels/aot/python:$ROOT/python"
 export PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True
 export LD_LIBRARY_PATH="/home/ubuntu/venvs/sglang-v1.0-m02/lib/python3.12/site-packages/nvidia/cu13/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 export SGLANG_KERNEL_COMMON_OPS_PATH="$LIB" SGLANG_GEMMA4_SWA_POOL_TOKENS=40960 SGLANG_GGUF_HUMMING=1 SGLANG_FA2_RAGGED_EXTEND=0
 export SGLANG_GGUF_EXACT_LINEAR=0
 # Use frozen capacity/FP8 configuration; no graph changes are introduced.
-timeout --signal=TERM --kill-after=30s 2400s "$VENV/bin/python" -m sglang.launch_server \
+setsid timeout --signal=TERM --kill-after=30s 2400s "$VENV/bin/python" -m sglang.launch_server \
  --model-path "$GGUF" --tokenizer-path "$MODEL" --served-model-name gemma4-12b --host 127.0.0.1 --port "$SGLANG_PORT" \
  --tp-size 1 --device cuda --kv-cache-dtype bfloat16 --attention-backend triton --mem-fraction-static 0.96 \
  --max-total-tokens 65536 --context-length 32768 --max-running-requests 1 --swa-full-tokens-ratio 0.8 \
