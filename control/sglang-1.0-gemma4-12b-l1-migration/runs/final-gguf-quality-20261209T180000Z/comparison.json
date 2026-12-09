@@ -1,0 +1,359 @@
+{
+  "n": 32,
+  "correct": 29,
+  "accuracy": 0.90625,
+  "scored": [
+    {
+      "key": "biology:19",
+      "target": "F",
+      "prediction": "F",
+      "correct": true,
+      "completion_tokens": 313,
+      "finish_reason": {
+        "type": "stop",
+        "matched": 106
+      }
+    },
+    {
+      "key": "business:49",
+      "target": "F",
+      "prediction": "F",
+      "correct": true,
+      "completion_tokens": 423,
+      "finish_reason": {
+        "type": "stop",
+        "matched": 106
+      }
+    },
+    {
+      "key": "chemistry:46",
+      "target": "E",
+      "prediction": "E",
+      "correct": true,
+      "completion_tokens": 382,
+      "finish_reason": {
+        "type": "stop",
+        "matched": 106
+      }
+    },
+    {
+      "key": "computer:22",
+      "target": "J",
+      "prediction": "J",
+      "correct": true,
+      "completion_tokens": 403,
+      "finish_reason": {
+        "type": "stop",
+        "matched": 106
+      }
+    },
+    {
+      "key": "economics:37",
+      "target": "D",
+      "prediction": "D",
+      "correct": true,
+      "completion_tokens": 261,
+      "finish_reason": {
+        "type": "stop",
+        "matched": 106
+      }
+    },
+    {
+      "key": "engineering:2",
+      "target": "A",
+      "prediction": "A",
+      "correct": true,
+      "completion_tokens": 204,
+      "finish_reason": {
+        "type": "stop",
+        "matched": 106
+      }
+    },
+    {
+      "key": "health:21",
+      "target": "E",
+      "prediction": "A",
+      "correct": false,
+      "completion_tokens": 481,
+      "finish_reason": {
+        "type": "stop",
+        "matched": 106
+      }
+    },
+    {
+      "key": "history:2",
+      "target": "C",
+      "prediction": "C",
+      "correct": true,
+      "completion_tokens": 292,
+      "finish_reason": {
+        "type": "stop",
+        "matched": 106
+      }
+    },
+    {
+      "key": "law:31",
+      "target": "G",
+      "prediction": "G",
+      "correct": true,
+      "completion_tokens": 408,
+      "finish_reason": {
+        "type": "stop",
+        "matched": 106
+      }
+    },
+    {
+      "key": "math:39",
+      "target": "J",
+      "prediction": "J",
+      "correct": true,
+      "completion_tokens": 159,
+      "finish_reason": {
+        "type": "stop",
+        "matched": 106
+      }
+    },
+    {
+      "key": "other:49",
+      "target": "H",
+      "prediction": "H",
+      "correct": true,
+      "completion_tokens": 511,
+      "finish_reason": {
+        "type": "stop",
+        "matched": 106
+      }
+    },
+    {
+      "key": "philosophy:24",
+      "target": "A",
+      "prediction": null,
+      "correct": false,
+      "completion_tokens": 185,
+      "finish_reason": {
+        "type": "stop",
+        "matched": "Question:"
+      }
+    },
+    {
+      "key": "physics:53",
+      "target": "A",
+      "prediction": "A",
+      "correct": true,
+      "completion_tokens": 405,
+      "finish_reason": {
+        "type": "stop",
+        "matched": 106
+      }
+    },
+    {
+      "key": "psychology:50",
+      "target": "I",
+      "prediction": "I",
+      "correct": true,
+      "completion_tokens": 210,
+      "finish_reason": {
+        "type": "stop",
+        "matched": 106
+      }
+    },
+    {
+      "key": "biology:27",
+      "target": "A",
+      "prediction": "A",
+      "correct": true,
+      "completion_tokens": 546,
+      "finish_reason": {
+        "type": "stop",
+        "matched": 106
+      }
+    },
+    {
+      "key": "business:38",
+      "target": "H",
+      "prediction": "H",
+      "correct": true,
+      "completion_tokens": 401,
+      "finish_reason": {
+        "type": "stop",
+        "matched": 106
+      }
+    },
+    {
+      "key": "chemistry:52",
+      "target": "I",
+      "prediction": "I",
+      "correct": true,
+      "completion_tokens": 542,
+      "finish_reason": {
+        "type": "stop",
+        "matched": 106
+      }
+    },
+    {
+      "key": "computer:0",
+      "target": "B",
+      "prediction": "B",
+      "correct": true,
+      "completion_tokens": 346,
+      "finish_reason": {
+        "type": "stop",
+        "matched": 106
+      }
+    },
+    {
+      "key": "economics:44",
+      "target": "C",
+      "prediction": "C",
+      "correct": true,
+      "completion_tokens": 414,
+      "finish_reason": {
+        "type": "stop",
+        "matched": 106
+      }
+    },
+    {
+      "key": "engineering:39",
+      "target": "B",
+      "prediction": "B",
+      "correct": true,
+      "completion_tokens": 858,
+      "finish_reason": {
+        "type": "stop",
+        "matched": 106
+      }
+    },
+    {
+      "key": "health:51",
+      "target": "D",
+      "prediction": "D",
+      "correct": true,
+      "completion_tokens": 330,
+      "finish_reason": {
+        "type": "stop",
+        "matched": 106
+      }
+    },
+    {
+      "key": "history:17",
+      "target": "J",
+      "prediction": "J",
+      "correct": true,
+      "completion_tokens": 355,
+      "finish_reason": {
+        "type": "stop",
+        "matched": 106
+      }
+    },
+    {
+      "key": "law:36",
+      "target": "I",
+      "prediction": "I",
+      "correct": true,
+      "completion_tokens": 358,
+      "finish_reason": {
+        "type": "stop",
+        "matched": 106
+      }
+    },
+    {
+      "key": "math:27",
+      "target": "B",
+      "prediction": "B",
+      "correct": true,
+      "completion_tokens": 275,
+      "finish_reason": {
+        "type": "stop",
+        "matched": 106
+      }
+    },
+    {
+      "key": "philosophy:30",
+      "target": "A",
+      "prediction": "A",
+      "correct": true,
+      "completion_tokens": 249,
+      "finish_reason": {
+        "type": "stop",
+        "matched": 106
+      }
+    },
+    {
+      "key": "psychology:48",
+      "target": "F",
+      "prediction": "F",
+      "correct": true,
+      "completion_tokens": 332,
+      "finish_reason": {
+        "type": "stop",
+        "matched": 106
+      }
+    },
+    {
+      "key": "biology:13",
+      "target": "E",
+      "prediction": "E",
+      "correct": true,
+      "completion_tokens": 458,
+      "finish_reason": {
+        "type": "stop",
+        "matched": 106
+      }
+    },
+    {
+      "key": "business:51",
+      "target": "F",
+      "prediction": "F",
+      "correct": true,
+      "completion_tokens": 867,
+      "finish_reason": {
+        "type": "stop",
+        "matched": 106
+      }
+    },
+    {
+      "key": "chemistry:49",
+      "target": "J",
+      "prediction": null,
+      "correct": false,
+      "completion_tokens": 1024,
+      "finish_reason": {
+        "type": "length",
+        "length": 1024
+      }
+    },
+    {
+      "key": "computer:59",
+      "target": "J",
+      "prediction": "J",
+      "correct": true,
+      "completion_tokens": 626,
+      "finish_reason": {
+        "type": "stop",
+        "matched": 106
+      }
+    },
+    {
+      "key": "biology:18",
+      "target": "J",
+      "prediction": "J",
+      "correct": true,
+      "completion_tokens": 352,
+      "finish_reason": {
+        "type": "stop",
+        "matched": 106
+      }
+    },
+    {
+      "key": "biology:28",
+      "target": "H",
+      "prediction": "H",
+      "correct": true,
+      "completion_tokens": 1000,
+      "finish_reason": {
+        "type": "stop",
+        "matched": 106
+      }
+    }
+  ]
+}
