@@ -457,6 +457,8 @@ class RustUnifiedTreeCore(UnifiedTreeCoreInterface):
     def _fill_evict_result(self, binding_result, result):
         """Map a binding eviction step into an interface step result; both carry
         this step's deltas, frees, and actions."""
+        if isinstance(result, DriveHostEvictionResult):
+            result.duplicate_reclaimed_tokens = binding_result.duplicate_reclaimed_tokens
         for component, delta in binding_result.tracker.items():
             result.tracker[self._ids.tree(component)] = delta
         for component, tensors in binding_result.new_device_frees.items():
@@ -469,6 +471,7 @@ class RustUnifiedTreeCore(UnifiedTreeCoreInterface):
         return result
 
     def __init__(self, params: CacheInitParams):
+        self._params = params
         assert params.tree_slots is not None
         self.tree_components = params.tree_components
         families = {slot.family for slot in params.tree_slots}
@@ -601,6 +604,11 @@ class RustUnifiedTreeCore(UnifiedTreeCoreInterface):
                 page_size=params.page_size,
                 is_write_back=False,
                 enable_hicache=False,
+                skip_full_duplicate_reclaim=(
+                    params.skip_full_duplicate_reclaim
+                    if params.skip_full_duplicate_reclaim is not None
+                    else envs.SGLANG_HICACHE_SKIP_HOST_DUPLICATE_RECLAIM.get()
+                ),
                 write_through_threshold=256,
                 device=str(self.device),
                 # The window slot's history, as SWAComponent keeps it, the
@@ -992,12 +1000,20 @@ class RustUnifiedTreeCore(UnifiedTreeCoreInterface):
         return self._cache_actions_from_tagged(self._binding.end_insert())
 
     def drive_host_eviction(
-        self, component_type: ComponentType, num_tokens: int
+        self,
+        component_type: ComponentType,
+        num_tokens: int,
+        *,
+        skip_duplicate_reclaim: Optional[bool] = None,
     ) -> DriveHostEvictionResult:
+        if skip_duplicate_reclaim is None:
+            skip_duplicate_reclaim = (
+                self._params.skip_full_duplicate_reclaim
+                if self._params.skip_full_duplicate_reclaim is not None
+                else envs.SGLANG_HICACHE_SKIP_HOST_DUPLICATE_RECLAIM.get()
+            )
         binding_result = self._binding.drive_host_eviction(
-            self._ids.core(component_type),
-            num_tokens,
-            envs.SGLANG_HICACHE_SKIP_HOST_DUPLICATE_RECLAIM.get(),
+            self._ids.core(component_type), num_tokens, skip_duplicate_reclaim
         )
         return self._fill_evict_result(binding_result, DriveHostEvictionResult())
 

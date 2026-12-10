@@ -400,6 +400,7 @@ pub struct TreeCoreInitParamsBinding {
     pub page_size: usize,
     pub is_write_back: bool,
     pub enable_hicache: bool,
+    pub skip_full_duplicate_reclaim: bool,
     pub write_through_threshold: i64,
     pub device: String,
     pub swa_sliding_window_size: Option<usize>,
@@ -424,6 +425,7 @@ impl TreeCoreInitParamsBinding {
             page_size: self.page_size,
             is_write_back: self.is_write_back,
             enable_hicache: self.enable_hicache,
+            skip_full_duplicate_reclaim: self.skip_full_duplicate_reclaim,
             write_through_threshold: self.write_through_threshold,
             device: parse_device(&self.device)?,
             swa_sliding_window_size: self.swa_sliding_window_size,
@@ -443,12 +445,13 @@ impl TreeCoreInitParamsBinding {
 #[pymethods]
 impl TreeCoreInitParamsBinding {
     #[new]
-    #[pyo3(signature = (eviction_policy = "lru".to_string(), page_size = 1, is_write_back = false, enable_hicache = false, write_through_threshold = 256, device = "cpu".to_string(), swa_sliding_window_size = None, enable_kv_cache_events = false, mamba_cache_chunk_size = None, mamba_max_states_per_path = None, slru_protected_threshold = 2, swa_req_ring = false, tlru_tail_budget = 0, tlru_float_config = None, dynamo_kv_event_format = false, mamba_host_only_checkpoint = false, joint_lru = false, state_cost = None))]
+    #[pyo3(signature = (eviction_policy = "lru".to_string(), page_size = 1, is_write_back = false, enable_hicache = false, skip_full_duplicate_reclaim = true, write_through_threshold = 256, device = "cpu".to_string(), swa_sliding_window_size = None, enable_kv_cache_events = false, mamba_cache_chunk_size = None, mamba_max_states_per_path = None, slru_protected_threshold = 2, swa_req_ring = false, tlru_tail_budget = 0, tlru_float_config = None, dynamo_kv_event_format = false, mamba_host_only_checkpoint = false, joint_lru = false, state_cost = None))]
     fn new(
         eviction_policy: String,
         page_size: usize,
         is_write_back: bool,
         enable_hicache: bool,
+        skip_full_duplicate_reclaim: bool,
         write_through_threshold: i64,
         device: String,
         swa_sliding_window_size: Option<usize>,
@@ -473,6 +476,7 @@ impl TreeCoreInitParamsBinding {
             page_size,
             is_write_back,
             enable_hicache,
+            skip_full_duplicate_reclaim,
             write_through_threshold,
             device,
             swa_sliding_window_size,
@@ -926,6 +930,7 @@ pub struct KvCanaryWalkResultBinding {
 #[pyclass(get_all)]
 pub struct HostEvictionResultBinding {
     tracker: HashMap<u8, usize>,
+    duplicate_reclaimed_tokens: usize,
     new_device_frees: Py<PyDict>,
     new_host_frees: Py<PyDict>,
     cache_actions: Py<PyList>,
@@ -935,6 +940,7 @@ impl HostEvictionResultBinding {
     fn from_eviction_step(py: Python<'_>, result: EvictionStepResult) -> PyResult<Self> {
         Ok(Self {
             tracker: tracker_to_py(result.tracker),
+            duplicate_reclaimed_tokens: result.duplicate_reclaimed_tokens,
             new_device_frees: frees_to_py(py, result.device_frees)?,
             new_host_frees: frees_to_py(py, result.host_frees)?,
             cache_actions: cache_actions_to_py(py, result.cache_actions)?,
@@ -2033,6 +2039,7 @@ macro_rules! tree_core_methods {
                 });
                 Ok(HostEvictionResultBinding {
                     tracker: tracker_to_py(result.tracker),
+                    duplicate_reclaimed_tokens: result.duplicate_reclaimed_tokens,
                     new_device_frees: frees_to_py(py, result.device_frees)?,
                     new_host_frees: frees_to_py(py, result.host_frees)?,
                     cache_actions: cache_actions_to_py(py, result.cache_actions)?,
@@ -2051,6 +2058,7 @@ macro_rules! tree_core_methods {
                     .map_err(node_access_error)?;
                 Ok(HostEvictionResultBinding {
                     tracker: tracker_to_py(result.tracker),
+                    duplicate_reclaimed_tokens: result.duplicate_reclaimed_tokens,
                     new_device_frees: frees_to_py(py, result.device_frees)?,
                     new_host_frees: frees_to_py(py, result.host_frees)?,
                     cache_actions: cache_actions_to_py(py, result.cache_actions)?,
@@ -3388,7 +3396,7 @@ macro_rules! tree_core_binding {
             }
 
             /// Evict up to num_tokens of one component's host resources.
-            #[pyo3(signature = (component_type, num_tokens, skip_full_duplicate_reclaim = false))]
+            #[pyo3(signature = (component_type, num_tokens, skip_full_duplicate_reclaim = true))]
             fn drive_host_eviction(
                 &self,
                 py: Python<'_>,

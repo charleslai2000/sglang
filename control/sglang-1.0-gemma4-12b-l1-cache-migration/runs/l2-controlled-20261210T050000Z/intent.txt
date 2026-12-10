@@ -1,0 +1,16 @@
+start=2026-12-10T05:35:44+00:00
+head=ed9cae0e02085abd2397d791d165c13517ccf34f
+script_sha256=5e9394f115159401675e6622d109a0580c00bcc3f574411aca5ea925c38cee52
+port=30596
+model=/data/sglang-hicache/gemma4-12b/model/gemma-4-12b-it-qat-q4_0.gguf
+compute=official-gguf+humming+fused-q6k+fp8_e5m2+cta2+decode-graph+chunk2048
+full_device_requested=16384
+swa_tokens=12288 (temporary diagnostic override only; production remains 40960)
+hicache_ratio=2
+write_policy=write_through
+storage_backend=none
+probe_tokens=4096 filler=4096*4
+workload_timeout_s=3600 expected=l2.json+demotion+restore; cleanup=stop server process group and verify port/gpu/lock
+diagnostic_config=Full=16384 SWA=12288 hicache_ratio=2 target=4096 filler=4x4096; frozen production values unchanged
+server_wrapper_pid=38835
+end=2026-12-10T05:38:58+00:00 exit=0

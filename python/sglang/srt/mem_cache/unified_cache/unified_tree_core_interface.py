@@ -78,7 +78,7 @@ class DropSubtreeNoHostResult(BaseEvictionResult):
 
 
 class DriveHostEvictionResult(BaseEvictionResult):
-    pass
+    duplicate_reclaimed_tokens: int = 0
 
 
 class DecSwaLockOnlyResult(BaseEvictionResult):
@@ -606,7 +606,11 @@ class UnifiedTreeCoreInterface(ABC):
 
     @abstractmethod
     def drive_host_eviction(
-        self, component_type: ComponentType, num_tokens: int
+        self,
+        component_type: ComponentType,
+        num_tokens: int,
+        *,
+        skip_duplicate_reclaim: Optional[bool] = None,
     ) -> DriveHostEvictionResult:
         """Evict a component's host-side resources; no-op if the component is absent."""
         ...

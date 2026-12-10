@@ -9,6 +9,16 @@ fn core() -> UnifiedTreeCore<Vec<i64>> {
     UnifiedTreeCore::new(CacheInitParams::default(), vec![FULL])
 }
 
+fn reclaim_core() -> UnifiedTreeCore<Vec<i64>> {
+    UnifiedTreeCore::new(
+        CacheInitParams {
+            skip_full_duplicate_reclaim: false,
+            ..CacheInitParams::default()
+        },
+        vec![FULL],
+    )
+}
+
 fn dec_params(lock: IncLockRefResult) -> DecLockRefParams {
     lock.to_dec_params()
 }
@@ -435,10 +445,18 @@ fn demoting_a_backed_parent_under_a_queued_copy_panics() {
 
 #[test]
 fn a_queued_copy_leaves_the_full_copies_it_covers_reclaimable() {
+    // This directly tests the opt-in reclaim path while a write-back copy is queued.
     // [1] keeps a settled host copy. A queued copy of [1,2] also covers [1]
     // (an SWA window) but writes none of its Full slots, so [1]'s copy is
     // reclaimable as it is once that copy lands.
-    let mut tc = write_back_core();
+    let mut tc = UnifiedTreeCore::new(
+        CacheInitParams {
+            is_write_back: true,
+            skip_full_duplicate_reclaim: false,
+            ..Default::default()
+        },
+        vec![FULL],
+    );
     tc.enable_kv_cache_events = true;
     let (parent, a, _b, _other) = queued_walk_setup(&mut tc);
     let parent_handle = tc.arena.node(parent).id;
@@ -520,12 +538,13 @@ fn a_walk_cannot_end_with_a_queued_victim() {
 
 #[test]
 fn a_queued_copy_registers_as_its_ack_would_and_reads_as_demoted() {
+    // This tests opt-in reclaim's queued-copy bookkeeping invariants.
     // [1] keeps a settled host copy and a device child that is not queued.
     // Queueing [1,2]'s copy registers [1,2] behind [1], where its ack would;
     // a reclaim pass that stops at [1] leaves that entry, one that runs past it
     // sweeps it as a demoted victim's stale entry, and the wait's ack leaves
     // the registry alone.
-    let mut tc = write_back_core();
+    let mut tc = reclaim_write_back_core();
     let (parent, a, _b, _other) = queued_walk_setup(&mut tc);
     let parent_handle = tc.arena.node(parent).id;
     tc.commit_backup(parent_handle, Tensor::from_slice(&[50i64]), HashMap::new())
@@ -549,10 +568,19 @@ fn a_queued_copy_registers_as_its_ack_would_and_reads_as_demoted() {
 
 #[test]
 fn host_reclaim_spares_a_parent_of_queued_victims() {
+    // This case explicitly opts into duplicate reclamation; production defaults
+    // keep the settled coexisting copies until PythonCore parity is resolved.
     // [1] and [5] keep settled host copies; [1] goes first in the reclaim
     // order. [5] keeps a device child, while [1]'s only device child is
     // queued, so the walk demotes [1] for free next: reclaim [5]'s copy.
-    let mut tc = write_back_core();
+    let mut tc = UnifiedTreeCore::new(
+        CacheInitParams {
+            is_write_back: true,
+            skip_full_duplicate_reclaim: false,
+            ..Default::default()
+        },
+        vec![FULL],
+    );
     let mut handles = Vec::new();
     for (key, value) in [(vec![1], vec![10]), (vec![5], vec![50])] {
         insert(&mut tc, &key, &value);
@@ -707,7 +735,7 @@ fn host_drive_stops_when_a_leaf_overshoots_the_budget() {
 
 #[test]
 fn host_drive_reclaims_coexisting_host_values_while_sparing_the_device_leaf() {
-    let mut tc = write_back_core();
+    let mut tc = reclaim_write_back_core();
     insert(&mut tc, &vec![1, 2], &[10, 11]);
     insert(&mut tc, &vec![1, 2, 3], &[10, 11, 12]);
     let leaf_handle = tc
@@ -746,7 +774,7 @@ fn host_drive_reclaims_coexisting_host_values_while_sparing_the_device_leaf() {
 
 #[test]
 fn write_through_host_reclaim_preserves_prefix_closure_bottom_up() {
-    let mut tc = core();
+    let mut tc = reclaim_core();
     insert(&mut tc, &vec![1, 2], &[10, 11]);
     insert(&mut tc, &vec![1, 2, 3], &[10, 11, 12]);
     let leaf_handle = tc
@@ -781,8 +809,89 @@ fn write_through_host_reclaim_preserves_prefix_closure_bottom_up() {
 }
 
 #[test]
+fn write_through_full_reclaim_releases_swa_duplicate_before_full() {
+    use crate::components::SWA;
+
+    let mut tc = UnifiedTreeCore::new(
+        CacheInitParams {
+            page_size: 1,
+            swa_sliding_window_size: Some(8),
+            skip_full_duplicate_reclaim: false,
+            ..CacheInitParams::default()
+        },
+        vec![FULL, SWA],
+    );
+    let key = vec![1];
+    insert(&mut tc, &key, &[10]);
+    let node = tc.arena.root_child(None, &[1]).expect("inserted Full node");
+    let node_id = tc.arena.node(node).id;
+    tc.attach_swa_window(
+        &key,
+        Default::default(),
+        0,
+        1,
+        &Tensor::from_slice(&[30i64]),
+    )
+    .expect("attach device SWA window");
+    tc.arena
+        .node_mut(node)
+        .set_value_(ValueSlotIdx::host(SWA), Tensor::from_slice(&[31i64]));
+    tc.arena
+        .set_host_value(node, FULL, Tensor::from_slice(&[20i64]));
+    tc.update_evictable_leaf_sets_(node);
+    tc.update_full_coexisting_host_tracking_(node);
+    tc.sanity_check(&[], &[]);
+
+    let result = tc.drive_host_eviction(FULL, 1);
+    assert_eq!(result.tracker[&FULL], 1);
+    assert_eq!(result.duplicate_reclaimed_tokens, 1);
+    assert_eq!(result.tracker[&SWA], 1);
+    assert!(tc.arena.node(node).has_device_value(FULL));
+    assert!(tc.arena.node(node).has_device_value(SWA));
+    assert!(!tc.arena.node(node).has_host_value(FULL));
+    assert!(!tc.arena.node(node).has_host_value(SWA));
+    assert_eq!(result.host_frees[&SWA].len(), 1);
+    assert_eq!(result.host_frees[&FULL].len(), 1);
+    tc.sanity_check(&[], &[]);
+}
+
+#[test]
+fn write_through_full_reclaim_skips_swa_host_only_source() {
+    use crate::components::SWA;
+
+    let mut tc = UnifiedTreeCore::new(
+        CacheInitParams {
+            page_size: 1,
+            swa_sliding_window_size: Some(8),
+            skip_full_duplicate_reclaim: false,
+            ..CacheInitParams::default()
+        },
+        vec![FULL, SWA],
+    );
+    let key = vec![1];
+    insert(&mut tc, &key, &[10]);
+    let node = tc.arena.root_child(None, &[1]).expect("inserted Full node");
+    let node_id = tc.arena.node(node).id;
+    tc.arena
+        .set_host_value(node, FULL, Tensor::from_slice(&[20i64]));
+    tc.arena
+        .node_mut(node)
+        .set_value_(ValueSlotIdx::host(SWA), Tensor::from_slice(&[31i64]));
+    tc.host_lru_list_mut(SWA).insert_mru(node);
+    tc.update_evictable_leaf_sets_(node);
+    tc.update_full_coexisting_host_tracking_(node);
+
+    let result = tc.drive_host_eviction(FULL, 1);
+    assert_eq!(result.tracker[&FULL], 0);
+    assert_eq!(result.duplicate_reclaimed_tokens, 0);
+    assert!(tc.arena.node(node).has_host_value(FULL));
+    assert!(tc.arena.node(node).has_host_value(SWA));
+    tc.sanity_check(&[], &[]);
+}
+
+#[test]
 fn host_reclaim_keeps_insertion_order_across_calls_and_rebackup() {
-    let mut tc = write_back_core();
+    let mut tc = reclaim_write_back_core();
     let mut handles = Vec::new();
     for token in 1..=3i64 {
         let key = vec![token];
@@ -825,7 +934,14 @@ fn host_reclaim_keeps_insertion_order_across_calls_and_rebackup() {
 
 #[test]
 fn host_reclaim_orders_pending_internal_split_fragments_by_ack() {
-    let mut tc = write_back_core();
+    let mut tc = UnifiedTreeCore::new(
+        CacheInitParams {
+            is_write_back: true,
+            skip_full_duplicate_reclaim: false,
+            ..Default::default()
+        },
+        vec![FULL],
+    );
     insert(&mut tc, &vec![1, 2, 3, 4], &[10, 11, 12, 13]);
     insert(&mut tc, &vec![1, 2, 3, 4, 5], &[10, 11, 12, 13, 14]);
     insert(&mut tc, &vec![7, 8], &[17, 18]);
@@ -894,7 +1010,8 @@ fn host_reclaim_orders_pending_internal_split_fragments_by_ack() {
 
 #[test]
 fn host_drive_spares_coexisting_host_values_under_an_in_flight_transfer() {
-    let mut tc = write_back_core();
+    // This specifically checks the in-flight protection under opt-in reclaim.
+    let mut tc = reclaim_core();
     insert(&mut tc, &vec![1, 2], &[10, 11]);
     let handle = tc
         .match_prefix(&match_params(&vec![1, 2]))
@@ -1682,6 +1799,17 @@ fn write_back_core() -> UnifiedTreeCore<Vec<i64>> {
     UnifiedTreeCore::new(
         CacheInitParams {
             is_write_back: true,
+            ..Default::default()
+        },
+        vec![FULL],
+    )
+}
+
+fn reclaim_write_back_core() -> UnifiedTreeCore<Vec<i64>> {
+    UnifiedTreeCore::new(
+        CacheInitParams {
+            is_write_back: true,
+            skip_full_duplicate_reclaim: false,
             ..Default::default()
         },
         vec![FULL],

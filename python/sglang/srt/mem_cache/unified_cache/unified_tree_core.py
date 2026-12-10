@@ -103,9 +103,6 @@ logger = logging.getLogger(__name__)
 # overflows int64 with plain (non-wrapping) arithmetic in the Rust port, and
 # the TP consistency check can still all_reduce [digest, -digest] in int64.
 _RECLAIM_DIGEST_MASK = (1 << 42) - 1
-# Host-subtree leaves become eligible at most one ancestry level per pass.
-_HOST_DUPLICATE_RECLAIM_PASSES = 4
-
 
 class StorageBackupSpec(NamedTuple):
     """A node's device->storage backup spec, gathered tree-side."""
@@ -492,6 +489,7 @@ class UnifiedTreeCore(UnifiedTreeCoreInterface):
         params: CacheInitParams,
         components: dict[ComponentType, TreeComponent],
     ):
+        self.params = params
         self.page_size = params.page_size
         # Each family's slot id: the tree names a slot by its family, never by
         # a kind (one slot per family; several windows would list more).
@@ -2219,17 +2217,27 @@ class UnifiedTreeCore(UnifiedTreeCoreInterface):
         )
 
     def drive_host_eviction(
-        self, component_type: ComponentType, num_tokens: int
+        self,
+        component_type: ComponentType,
+        num_tokens: int,
+        *,
+        skip_duplicate_reclaim: Optional[bool] = None,
     ) -> DriveHostEvictionResult:
         """Evict host-side resources; Full duplicate reclamation funds pressure
         under both policies while preserving their distinct prefix invariants."""
         result = DriveHostEvictionResult()
         comp = self.components_by_type.get(component_type)
         if comp is not None:
-            if (
-                not envs.SGLANG_HICACHE_SKIP_HOST_DUPLICATE_RECLAIM.get()
-                and component_type == BASE_COMPONENT_TYPE
-            ):
+            should_skip_reclaim = (
+                skip_duplicate_reclaim
+                if skip_duplicate_reclaim is not None
+                else (
+                    self.params.skip_full_duplicate_reclaim
+                    if self.params.skip_full_duplicate_reclaim is not None
+                    else envs.SGLANG_HICACHE_SKIP_HOST_DUPLICATE_RECLAIM.get()
+                )
+            )
+            if not should_skip_reclaim and component_type == BASE_COMPONENT_TYPE:
                 self._reclaim_full_host_duplicates(
                     num_tokens,
                     result.tracker,
@@ -2237,6 +2245,9 @@ class UnifiedTreeCore(UnifiedTreeCoreInterface):
                     result.host_frees,
                     cache_actions=result.cache_actions,
                     require_host_subtree_leaf=not self.is_write_back,
+                )
+                result.duplicate_reclaimed_tokens = result.tracker.get(
+                    BASE_COMPONENT_TYPE, 0
                 )
             comp.drive_host_eviction(
                 num_tokens,
@@ -2278,7 +2289,7 @@ class UnifiedTreeCore(UnifiedTreeCoreInterface):
         bottom-up passes expose ancestors without changing tree or SWA state.
         Write-back keeps the original non-prefix-closed reclaim behavior.
         """
-        passes = _HOST_DUPLICATE_RECLAIM_PASSES if require_host_subtree_leaf else 1
+        passes = max(1, len(self.full_host_duplicates)) if require_host_subtree_leaf else 1
         for _ in range(passes):
             if tracker[BASE_COMPONENT_TYPE] >= num_tokens:
                 return
@@ -2330,6 +2341,18 @@ class UnifiedTreeCore(UnifiedTreeCoreInterface):
             for child in node.children.values()
         ):
             return False
+        swa_ct = ComponentType.SWA
+        if not self.is_write_back and swa_ct in self.component_types:
+            swa = node.component_data[swa_ct]
+            if swa.host_value is not None and (
+                swa.value is None
+                or swa.lock_ref != 0
+                or swa.host_lock_ref != 0
+                or node.write_through_pending_id is not None
+                or node.write_back_queued
+                or node.load_back_pending_id is not None
+            ):
+                return False
         return True
 
     def _release_full_host_duplicate(
@@ -2340,9 +2363,24 @@ class UnifiedTreeCore(UnifiedTreeCoreInterface):
         host_frees: dict[ComponentType, list[torch.Tensor]],
         cache_actions: list[CacheAction | ComponentAction],
     ) -> None:
-        """Free only the Full host layer; aux host slices stay under their own
-        pools' LRU (a host-only aux slice may be a sole copy)."""
+        """Release safe SWA duplicate before Full, preserving sole host copies."""
         assert self._can_reclaim_full_host_duplicate(node)
+        swa_ct = ComponentType.SWA
+        if (
+            not self.is_write_back
+            and swa_ct in self.component_types
+            and node.component_data[swa_ct].host_value is not None
+        ):
+            swa_freed = self._evict_component_and_detach_lru(
+                node,
+                self.components_by_type[swa_ct],
+                target=EvictLayer.HOST,
+                tracker=tracker,
+                device_frees=device_frees,
+                host_frees=host_frees,
+                cache_actions=cache_actions,
+            )
+            assert swa_freed[0] == 0
         self.kv_events.record_remove(node, medium=StorageMedium.CPU)
         self._evict_component_and_detach_lru(
             node,
@@ -3086,17 +3124,15 @@ class UnifiedTreeCore(UnifiedTreeCoreInterface):
         rebuild is deferred to the orchestration layer."""
         node = self.node_by_id(node_id)
         cache_actions: list[CacheAction | ComponentAction] = []
-        if self.is_write_back:
-            # Pin Full KV host slots against duplicate reclaim until the ack.
-            # Auxiliary pools have independent host locks and may legitimately
-            # load the same radix node under a different anchor.
-            for nid in kv_xfer.nodes_to_load or ():
-                pinned = self.node_by_id(nid)
-                assert pinned.load_back_pending_id in (None, node_id), (
-                    f"node {nid} pinned by load-back "
-                    f"{pinned.load_back_pending_id}, new anchor {node_id}"
-                )
-                pinned.load_back_pending_id = node_id
+        # Pin Full KV host slots against duplicate reclaim until ACK for both
+        # write policies. Auxiliary pools have independent host locks.
+        pinned_ids = list(kv_xfer.nodes_to_load or ())
+        for nid in pinned_ids:
+            pinned = self.node_by_id(nid)
+            assert pinned.load_back_pending_id in (None, node_id), (
+                f"node {nid} pinned by load-back "
+                f"{pinned.load_back_pending_id}, new anchor {node_id}"
+            )
         kv_xfer.device_indices = device_indices
         self.components_by_type[BASE_COMPONENT_TYPE].commit_hicache_transfer(
             node,
@@ -3113,23 +3149,25 @@ class UnifiedTreeCore(UnifiedTreeCoreInterface):
                 xfers,
                 cache_actions=cache_actions,
             )
+        # No eviction can interleave this synchronous tree-core commit. Publish
+        # pins only after every component has committed, so commit failure cannot
+        # strand a source pin without an ACK owner.
+        for nid in pinned_ids:
+            self.node_by_id(nid).load_back_pending_id = node_id
+        for nid in pinned_ids:
+            self._update_evictable_leaf_sets(self.node_by_id(nid))
         self._update_evictable_leaf_sets(node)
         return cache_actions
 
     def finish_load_back(self, anchor_node_id: NodeId) -> None:
-        """Finalize H->D load-back state along the anchor's root path.
+        """Finalize H->D Full-source pins and tracking along the anchor path.
 
-        Write-back clears source-node pins at ack time. Write-through does not
-        use those pins, but still refreshes duplicate tracking after the device
-        copies become visible. Split fragments stay on the path, so the walk
-        covers them.
+        Both policies clear their source pins only at ACK. Split fragments stay
+        on the path, so the walk covers them.
         """
         node = self.node_by_id(anchor_node_id)
         while node is not None and node is not self.root_node:
-            if self.is_write_back:
-                if node.load_back_pending_id != anchor_node_id:
-                    node = node.parent
-                    continue
+            if node.load_back_pending_id == anchor_node_id:
                 node.load_back_pending_id = None
             self._update_duplicate_tracking(node)
             node = node.parent

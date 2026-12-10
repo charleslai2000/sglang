@@ -1,0 +1,17 @@
+{
+  "module_file": "/home/ubuntu/.cache/sglang/rust_extensions/artifacts/sglang-radix-tree/b90095a0c728ad6065b5018682853bd8dfeaffabba59d7504fa56a7c04723ab6/mem_cache.cpython-312-x86_64-linux-gnu.so",
+  "binary_sha256": "16c57da5dbdcabceeaa1c4efef507f797bab6bb8b60107fde2de2d3651e05fc5",
+  "rust_sources_sha256": {
+    "rust/sglang-radix-tree/src/unified_tree_core.rs": "972d6e133bbbebf11e3b6834c96d5dc2c02d71ec36cf135d67a0d5212948f965",
+    "rust/sglang-radix-tree/src/components/full.rs": "624c034fca6e4d61bd95c2f5326ab617021d88a40986467352f66b8b48db10f9",
+    "rust/sglang-radix-tree/src/components/swa.rs": "37206a80f9968cd81add7da6aab87598a9a4d16237b91338ad4569e8bb8d9aea",
+    "rust/sglang-radix-tree/src/python_bindings.rs": "fc0bd20bb831bade5026371090594a18ad5179167c7370f6f4f61626d1cc4252",
+    "rust/sglang-radix-tree/src/tests/components/full.rs": "90aa870ab85ac47c1072ac076e456f3da490d596a96fa4e143c052cc869f29ce",
+    "rust/sglang-radix-tree/src/tests/unified_tree_core.rs": "be2ea6d25c4cafb3ad5e1103cdfa7140e90188ff6e7b4c3bf49f7611f4b18ce9"
+  },
+  "torch_version": "2.14.1+cu130",
+  "rust_backend": "rust",
+  "build_mode": "force",
+  "official_loader_source_digest": "44f04bc34d387e61cd0ca543ac3bf88a151bcd749c12163c4e0e5fabcc311246",
+  "loaded_via": "sglang.srt.mem_cache.rust_tree_core.extension.bindings"
+}

@@ -1,0 +1,25 @@
+{
+  "enable_hierarchical_cache": false,
+  "hicache_write_policy": "write_through",
+  "hicache_io_backend": "kernel",
+  "hicache_mem_layout": "page_first",
+  "hicache_host_memory_mode": "cache",
+  "hicache_storage_backend": null,
+  "hicache_ratio": 2.0,
+  "hicache_host_memory_fraction": 0.8,
+  "max_total_tokens": 1146880,
+  "token_capacity": 1123829,
+  "token_capacity_swa": 40960,
+  "token_capacity_window": {
+    "window_1023": 40960
+  },
+  "max_running_requests": 32,
+  "chunked_prefill_size": 2048,
+  "kv_cache_dtype": "fp8_e5m2",
+  "cuda_graph_backend_decode": "full",
+  "cuda_graph_max_bs_decode": 32,
+  "context_length": 32768,
+  "mem_fraction_static": 0.96,
+  "swa_full_tokens_ratio": 0.8,
+  "hicache_expected": false
+}

@@ -279,11 +279,12 @@ fn path_info_bigram_keys_use_normalized_atoms() {
 struct RecordingComponentForTest {
     refreshes: Mutex<Vec<(LRURefreshPhase, NodeIdx_)>>,
     host_eviction_calls: Mutex<Vec<(&'static str, usize)>>,
+    as_full: bool,
 }
 
 impl TreeComponent<Vec<i64>> for RecordingComponentForTest {
     fn component_type(&self) -> ComponentType {
-        SWA
+        if self.as_full { FULL } else { SWA }
     }
 
     fn family(&self) -> Family {
@@ -376,12 +377,13 @@ impl TreeComponent<Vec<i64>> for RecordingComponentForTest {
         _cache_actions: &mut CacheActions,
         _preserve_host_prefix_closure: bool,
     ) {
-        let tracked = tracker[&SWA];
+        let component_type = self.component_type();
+        let tracked = tracker[&component_type];
         self.host_eviction_calls
             .lock()
             .unwrap()
             .push(("reclaim", tracked));
-        tracker.insert(SWA, tracked + 2);
+        tracker.insert(component_type, tracked + 2);
     }
 
     fn drive_host_eviction(
@@ -393,12 +395,13 @@ impl TreeComponent<Vec<i64>> for RecordingComponentForTest {
         _host_frees: &mut HashMap<ComponentType, Vec<Tensor>>,
         _cache_actions: &mut CacheActions,
     ) {
-        let tracked = tracker[&SWA];
+        let component_type = self.component_type();
+        let tracked = tracker[&component_type];
         self.host_eviction_calls
             .lock()
             .unwrap()
             .push(("drive", tracked));
-        tracker.insert(SWA, tracked + 3);
+        tracker.insert(component_type, tracked + 3);
     }
 }
 
@@ -4954,6 +4957,36 @@ fn build_load_back_spec_returns_an_empty_transfer_for_a_device_backed_node() {
 }
 
 #[test]
+fn commit_load_back_validates_all_full_source_pins_before_publishing() {
+    let mut tc = core();
+    let (parent, child) = backuped_chain(&mut tc);
+    demote_node(&mut tc, child);
+    demote_node(&mut tc, parent);
+    let (kv_xfer, comp_xfers) = tc
+        .build_load_back_spec(tc.arena.node(child).id, /* req = */ None)
+        .expect("live test node");
+    let anchor_id = tc.arena.node(child).id;
+    tc.arena.node_mut(parent).load_back_pending_id = Some(anchor_id + 1000);
+    tc.arena.node_mut(child).load_back_pending_id = None;
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        tc.commit_load_back(
+            anchor_id,
+            Tensor::from_slice(&[50i64, 51, 52, 53]),
+            kv_xfer,
+            comp_xfers,
+        )
+    }));
+    assert!(result.is_err());
+    assert_eq!(
+        tc.arena.node(parent).load_back_pending_id,
+        Some(anchor_id + 1000)
+    );
+    assert_eq!(tc.arena.node(child).load_back_pending_id, None);
+    assert!(!tc.arena.has_device_value(parent, FULL));
+    assert!(!tc.arena.has_device_value(child, FULL));
+}
+
+#[test]
 fn commit_load_back_reattaches_device_slices_and_restores_the_match() {
     let mut tc = core();
     let (parent, child) = backuped_chain(&mut tc);
@@ -4985,10 +5018,10 @@ fn commit_load_back_reattaches_device_slices_and_restores_the_match() {
             .device_value(child, FULL)
             .equal(&Tensor::from_slice(&[52i64, 53]))
     );
-    // Write-through does not need an in-flight Full host pin. Duplicate
-    // tracking is refreshed only when the orchestrator acknowledges the load.
-    assert!(!tc.arena.node(parent).is_load_back_pending());
-    assert!(!tc.arena.node(child).is_load_back_pending());
+    // Both write policies pin every Full Host source until the orchestrator ACK.
+    let anchor_id = tc.arena.node(child).id;
+    assert_eq!(tc.arena.node(parent).load_back_pending_id, Some(anchor_id));
+    assert_eq!(tc.arena.node(child).load_back_pending_id, Some(anchor_id));
     assert!(!tc.full_coexisting_host_nodes.contains(parent));
     assert!(!tc.full_coexisting_host_nodes.contains(child));
     assert_eq!(tc.full_evictable_size(), 4);
@@ -5007,8 +5040,13 @@ fn commit_load_back_reattaches_device_slices_and_restores_the_match() {
         /* skip_swa = */ false,
     )
     .expect("live test node");
-    tc.finish_load_back(tc.arena.node(child).id)
-        .expect("live test node");
+    // A host eviction request cannot free either source before ACK.
+    let blocked = tc.drive_host_eviction(FULL, 4);
+    assert_eq!(blocked.tracker[&FULL], 0);
+    assert!(blocked.host_frees.is_empty());
+    tc.finish_load_back(anchor_id).expect("live test node");
+    assert!(!tc.arena.node(parent).is_load_back_pending());
+    assert!(!tc.arena.node(child).is_load_back_pending());
     assert!(tc.full_coexisting_host_nodes.contains(parent));
     assert!(tc.full_coexisting_host_nodes.contains(child));
     tc.sanity_check(&[], &[]);
@@ -7400,34 +7438,37 @@ fn drive_host_eviction_keeps_zero_delta_tracker_entries() {
 }
 
 #[test]
-fn drive_host_eviction_dispatches_reclaim_only_under_write_back() {
-    let mut tc = UnifiedTreeCore::new(
+fn drive_host_eviction_dispatches_reclaim_under_both_policies() {
+    let recorder = Arc::new(RecordingComponentForTest {
+        as_full: true,
+        ..RecordingComponentForTest::default()
+    });
+    let mut tc = UnifiedTreeCore::new_with_components_(
         CacheInitParams {
             is_write_back: true,
+            skip_full_duplicate_reclaim: false,
             ..CacheInitParams::default()
         },
-        vec![FULL],
+        vec![recorder.clone()],
     );
-    let recorder = Arc::new(RecordingComponentForTest::default());
-    tc.register_component_(recorder.clone());
 
-    let result = tc.drive_host_eviction(SWA, /* num_tokens = */ 10);
+    let result = tc.drive_host_eviction_with_options(FULL, /* num_tokens = */ 10, false);
 
     assert_eq!(
         *recorder.host_eviction_calls.lock().unwrap(),
         vec![("reclaim", 0), ("drive", 2)]
     );
-    assert_eq!(result.tracker, HashMap::from([(SWA, 5)]));
+    assert_eq!(result.tracker, HashMap::from([(FULL, 5)]));
 
     recorder.host_eviction_calls.lock().unwrap().clear();
     tc.is_write_back = false;
-    let result = tc.drive_host_eviction(SWA, /* num_tokens = */ 10);
+    let result = tc.drive_host_eviction_with_options(FULL, /* num_tokens = */ 10, false);
 
     assert_eq!(
         *recorder.host_eviction_calls.lock().unwrap(),
-        vec![("drive", 0)]
+        vec![("reclaim", 0), ("drive", 2)]
     );
-    assert_eq!(result.tracker, HashMap::from([(SWA, 3)]));
+    assert_eq!(result.tracker, HashMap::from([(FULL, 5)]));
 }
 
 #[test]

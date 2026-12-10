@@ -1,0 +1,10 @@
+purpose=matched official M02 frozen L1 vs native Rust L1+L2 no-L3 performance pair
+command=OUT=control/sglang-1.0-gemma4-12b-l1-cache-migration/runs/l1-l2-performance/paired-official-20261210T170000Z/run-output bash control/sglang-1.0-gemma4-12b-l1-cache-migration/runs/run-matched-l1-l2-performance.sh
+initial_attempt=exit94 before workload; runner correctly rejected existing evidence directory; no GPU process/port/lock acquired; preserve intent and run under nested run-output
+run_output_1=run-output; L1 service achieved exact M02 capacities and CUDA graph, then client exited 2 preflight because --model-path was missing (argparse); service/port/GPU cleaned and lock released, no prompts sent. Runner fixed to provide --model-path and radix backend validation; retry in run-output-retry1.
+start=2026-12-10T17:04:51+00:00
+expected_completion=within 14400s outer watchdog plus 60s cleanup; bounded background task hard timeout 16200s
+workload=batch32 input1024 output128 seed42 official one_batch_server, sequential arms
+actual_capacity_gate=Full1123829 SWA40960; requested max_total_tokens 1146880
+resources=RTX3090 exclusively; /tmp/f1-r16b-gpu-exclusive.lock; ports 31650/31651; max one service at a time
+start=2026-12-10T17:09:55+00:00

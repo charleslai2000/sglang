@@ -2637,6 +2637,13 @@ class RadixCacheMetricsCollector(_StatLoggerDIMixin):
             labelnames=labels.keys(),
         )
 
+        self.host_duplicate_reclaimed_tokens = Counter(
+            name="sglang:hicache_host_duplicate_reclaimed_tokens_total",
+            documentation="Full host tokens freed while their Full device copies "
+            "remain resident during host-pool eviction.",
+            labelnames=labels.keys(),
+        )
+
         self.load_back_duration_seconds = Histogram(
             name="sglang:load_back_duration_seconds",
             documentation="GPU-stream span of a merged host-to-device load-back "
@@ -2712,6 +2719,9 @@ class RadixCacheMetricsCollector(_StatLoggerDIMixin):
 
     def increment_eviction_num_tokens(self, num_tokens: int) -> None:
         self.eviction_num_tokens.labels(**self.labels).inc(num_tokens)
+
+    def increment_host_duplicate_reclaimed_tokens(self, num_tokens: int) -> None:
+        self.host_duplicate_reclaimed_tokens.labels(**self.labels).inc(num_tokens)
 
     def increment_load_back_num_tokens(self, num_tokens: int, pool: str) -> None:
         self.load_back_num_tokens.labels(**self.labels, pool=pool).inc(num_tokens)

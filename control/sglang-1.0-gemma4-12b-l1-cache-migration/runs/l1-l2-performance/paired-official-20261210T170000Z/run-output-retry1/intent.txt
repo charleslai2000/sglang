@@ -1,0 +1,12 @@
+purpose=matched frozen M02 compute L1 versus L1+L2 using official one_batch_server workload
+start=2026-12-10T17:09:59+00:00
+head=eeb59a19dabcbe137ae31c1d52e2b5c936612b2d
+model=/data/sglang-hicache/gemma4-12b/model/gemma-4-12b-it-qat-q4_0.gguf tokenizer=/data/sglang-hicache/gemma4-12b/model
+workload=batch=32 parallel random distinct prompts seed=42 input=1024 output=128
+compute=official Q4_0 GGUF + Humming + eligible fused Q6_K head/fallback + FP8 E5M2 + CTA2 + decode full graph bs32 + SWA 40960 + chunk 2048 + mem_fraction .96 + requested max_total_tokens 1146880 (realized Full=1123829)
+arms=serial L1(no HiCache), L1+L2(native RustUnifiedTreeCore, write_through, kernel/page_first, host cache, default ratio=2 with host-memory auto-sizing), no L3
+l2_duplicate_reclaim=disabled for isolation, SGLANG_HICACHE_SKIP_HOST_DUPLICATE_RECLAIM=1
+server_timeout_s=10800 client_timeout_s=1800 outer_timeout_s=14400 cleanup=terminate/reap own process group, verify port/GPU/lock
+realized_device_capacity_required=Full=1123829 SWA=40960 from M02 accepted server_info, not requested max_total_tokens
+acceptance=official client exit 0, one result for all 32 successful prompts, matched actual output-token and early-stop counts across arms (EOS stops allowed and recorded; max requested 4096), identical captured input-ID fixture, matched actual device capacities, L3 disabled, source/binary identity recorded, all resources cleaned
+finished=2026-12-10T17:17:26+00:00

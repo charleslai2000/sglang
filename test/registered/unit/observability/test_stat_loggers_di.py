@@ -93,6 +93,11 @@ class _RecordingStorageMetricsCollector(StorageMetricsCollector):
     _histogram_cls = _RecordingMetric
 
 
+class _RecordingRadixCacheMetricsCollector(RadixCacheMetricsCollector):
+    _counter_cls = _RecordingMetric
+    _histogram_cls = _RecordingMetric
+
+
 class TestResolveCollectorClass(unittest.TestCase):
     """The role table is read from the published `observability` bag."""
 
@@ -159,6 +164,15 @@ class TestRadixCacheMetricLabels(unittest.TestCase):
     family is summed across local ranks by the multiprocess registry, which
     reported TP x the logical token count in production. The rank keys follow
     the storage collector's DP-aware convention so L2 and L3 series line up."""
+
+    def test_duplicate_reclaim_metric_uses_the_registered_counter_backend(self):
+        labels = {"cache_type": "test_reclaim"}
+        collector = _RecordingRadixCacheMetricsCollector(labels=labels)
+        collector.increment_host_duplicate_reclaimed_tokens(7)
+        self.assertEqual(
+            collector.host_duplicate_reclaimed_tokens.increments,
+            [(labels, 7)],
+        )
 
     def test_labels_follow_the_storage_collector_rank_keys(self):
         parallel = SimpleNamespace(tp_rank=3, pp_rank=1, attn_tp_rank=1, attn_dp_rank=2)

@@ -175,6 +175,7 @@ def write_back_cache(
     device_tokens: int,
     host_tokens: int,
     enable_kv_cache_events: bool = False,
+    skip_full_duplicate_reclaim: bool = True,
     allocator=None,
     req_to_token_pool=None,
     components=(ComponentType.FULL,),
@@ -204,6 +205,7 @@ def write_back_cache(
             tree_slots=tree_slots_of(components),
             tree_core_backend=tree_core_backend,
             enable_kv_cache_events=enable_kv_cache_events,
+            skip_full_duplicate_reclaim=skip_full_duplicate_reclaim,
         )
     )
     host_pool = SlotOnlyHostPool(host_tokens, page_size)
@@ -238,6 +240,7 @@ def hybrid_write_back_cache(
     swa_host_tokens: int,
     sliding_window: int,
     enable_kv_cache_events: bool = False,
+    skip_full_duplicate_reclaim: bool = True,
 ):
     """A FULL+SWA write-back UnifiedRadixCache on ``tree_core_backend``, wired
     as hybrid_pool_assembler wires it (separate KV and SWA host pools, SWA
@@ -284,6 +287,7 @@ def hybrid_write_back_cache(
             ),
             tree_core_backend=tree_core_backend,
             enable_kv_cache_events=enable_kv_cache_events,
+            skip_full_duplicate_reclaim=skip_full_duplicate_reclaim,
         )
     )
     kv_host = SlotOnlyHostPool(host_tokens)

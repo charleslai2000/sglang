@@ -30,8 +30,12 @@ from unittest import mock
 
 import torch
 
+from sglang.srt.environ import envs
+from sglang.srt.managers import cache_controller as cache_controller_module
 from sglang.srt.managers.schedule_batch import Req, ReqKvInfo
 from sglang.srt.managers.schedule_policy import AddReqResult, PrefillAdder
+from sglang.srt.mem_cache import l2_transfer as l2_transfer_module
+from sglang.srt.mem_cache import unified_radix_cache as unified_radix_cache_module
 from sglang.srt.mem_cache.base_prefix_cache import (
     CacheRequestHandle,
     EvictParams,
@@ -477,7 +481,12 @@ class _UnifiedHiCacheCase(_ConfigCase):
         *,
         write_policy: str = "write_through",
         tokens: int = 128,
+        skip_full_duplicate_reclaim: bool | None = None,
     ):
+        if skip_full_duplicate_reclaim is None:
+            skip_full_duplicate_reclaim = (
+                envs.SGLANG_HICACHE_SKIP_HOST_DUPLICATE_RECLAIM.get()
+            )
         server_args = ServerArgs(
             model_path="dummy",
             page_size=PAGE,
@@ -500,12 +509,21 @@ class _UnifiedHiCacheCase(_ConfigCase):
             disable=False,
             sliding_window_size=self.window,
             tree_slots=storage_tree_slots(self.allocator.storage, window=self.window),
+            skip_full_duplicate_reclaim=skip_full_duplicate_reclaim,
         )
         with mock.patch.dict(
             _TREE_CORE_REGISTRY, {"python": _python_inspector, "rust": _rust_inspector}
         ):
             cache = UnifiedRadixCache(params=params)
         # CPU host tensors need no page-locking.
+        for module in (
+            cache_controller_module,
+            l2_transfer_module,
+            unified_radix_cache_module,
+        ):
+            patcher = mock.patch.object(module, "device_module", torch.cpu)
+            patcher.start()
+            self.addCleanup(patcher.stop)
         with mock.patch.object(host_memory, "_cuda_host_register"):
             cache.init_hicache(server_args, params)
         atexit.unregister(cache.shutdown)
@@ -648,7 +666,11 @@ class TestLoadBackAdmission(_UnifiedHiCacheCase):
     def _host_pressure(self):
         """A host-only match, a host pool with almost no room, and an unbacked
         device victim whose write-back needs host room."""
-        self._cache(write_policy="write_back", tokens=64)
+        self._cache(
+            write_policy="write_back",
+            tokens=64,
+            skip_full_duplicate_reclaim=False,
+        )
         match_tokens = list(range(1, 17))
         _, expected = self._insert(match_tokens, 100)
         self.cache.evict(EvictParams(num_tokens=len(match_tokens)))
@@ -699,7 +721,11 @@ class TestLoadBackAdmission(_UnifiedHiCacheCase):
 
     def test_shared_budget_reclaims_for_the_load_and_pending_demand(self):
         # FULL stays resident under a host-only SWA window.
-        self._cache(write_policy="write_through", tokens=80)
+        self._cache(
+            write_policy="write_through",
+            tokens=80,
+            skip_full_duplicate_reclaim=False,
+        )
         tokens = list(range(1, 17))
         _, expected = self._insert(tokens, 100)
         self.cache.flush_pending_backups()

@@ -15,6 +15,7 @@ from sglang.srt.mem_cache.base_prefix_cache import (
     InsertParams,
     MatchPrefixParams,
 )
+from sglang.srt.environ import envs
 from sglang.srt.mem_cache.hicache_storage import (
     PoolName,
     PoolTransfer,
@@ -67,14 +68,18 @@ register_amd_ci(est_time=11, suite="base-b-test-1-gpu-small-amd")
 class TestUnifiedTreeCoreLoadBackPending(
     UnifiedTreeCoreLoadBackPendingFixtures, CustomTestCase
 ):
-    def test_write_through_different_anchors_track_duplicate_without_pending(self):
+    def test_write_through_pending_blocks_foreign_anchor_until_ack(self):
         core, shared, anchor_a, anchor_b = self._build_core(is_write_back=False)
+        core._update_duplicate_tracking.reset_mock()
         full = shared.component_data[ComponentType.FULL]
         full.value = torch.tensor([1], dtype=torch.int64)
         full.host_value = torch.tensor([2], dtype=torch.int64)
 
         self._commit_load_back(core, anchor_a, shared)
-        self._commit_load_back(core, anchor_b, shared)
+        self.assertEqual(shared.load_back_pending_id, anchor_a.id)
+        with self.assertRaisesRegex(AssertionError, "new anchor"):
+            self._commit_load_back(core, anchor_b, shared)
+
         UnifiedTreeCore.finish_load_back(core, anchor_a.id)
 
         self.assertIsNone(shared.load_back_pending_id)
@@ -85,6 +90,7 @@ class TestUnifiedTreeCoreLoadBackPending(
 
     def test_write_back_pending_blocks_reclaim_until_ack(self):
         core, shared, anchor_a, anchor_b = self._build_core(is_write_back=True)
+        core._update_duplicate_tracking.reset_mock()
         full = shared.component_data[ComponentType.FULL]
         full.value = torch.tensor([1], dtype=torch.int64)
         full.host_value = torch.tensor([2], dtype=torch.int64)
@@ -100,7 +106,9 @@ class TestUnifiedTreeCoreLoadBackPending(
 
         self.assertIsNone(shared.load_back_pending_id)
         self.assertTrue(UnifiedTreeCore._can_reclaim_full_host_duplicate(core, shared))
-        core._update_duplicate_tracking.assert_called_once_with(shared)
+        core._update_duplicate_tracking.assert_has_calls(
+            [mock.call(anchor_a), mock.call(shared)]
+        )
 
     def test_auxiliary_load_does_not_reuse_full_pending_pin(self):
         core, shared, anchor_a, anchor_b = self._build_core(is_write_back=True)
@@ -783,6 +791,10 @@ class UnifiedRadixCacheLoadBackSuite(UnifiedRadixCacheLoadBackFixtures):
         "requires page_size=1 Full+Mamba without extra buffers",
     )
     def test_admission_keeps_mamba_h2d_destination_on_full_overdelivery(self):
+        with envs.SGLANG_HICACHE_SKIP_HOST_DUPLICATE_RECLAIM.override(False):
+            self._test_admission_keeps_mamba_h2d_destination_on_full_overdelivery()
+
+    def _test_admission_keeps_mamba_h2d_destination_on_full_overdelivery(self):
         cache, allocator, pool = build_fixture(replace(self.cfg, kv_size=20))
         self._init_hicache(cache, write_policy="write_back")
         tokens = list(range(12))

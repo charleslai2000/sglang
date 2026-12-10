@@ -544,6 +544,8 @@ pub struct CacheInitParams {
     pub is_write_back: bool,
     /// Whether the host tier (HiCache) is wired.
     pub enable_hicache: bool,
+    /// Skip speculative reclamation of Full host copies that coexist with device values.
+    pub skip_full_duplicate_reclaim: bool,
     /// Hit count at which a node earns a host write-through backup.
     pub write_through_threshold: i64,
     /// Device the KV indices live on.
@@ -581,6 +583,7 @@ impl Default for CacheInitParams {
             page_size: 1,
             is_write_back: false,
             enable_hicache: false,
+            skip_full_duplicate_reclaim: true,
             write_through_threshold: 256,
             device: Device::Cpu,
             swa_sliding_window_size: None,
@@ -602,6 +605,8 @@ impl Default for CacheInitParams {
 #[derive(Default, Debug)]
 pub struct EvictionStepResult {
     pub tracker: HashMap<ComponentType, usize>,
+    /// Full host tokens freed specifically by coexisting device+host duplicate reclaim.
+    pub duplicate_reclaimed_tokens: usize,
     pub device_frees: HashMap<ComponentType, Vec<Tensor>>,
     pub host_frees: HashMap<ComponentType, Vec<Tensor>>,
     pub cache_actions: CacheActions,
@@ -691,6 +696,8 @@ pub struct UnifiedTreeCore<K: ChildKeyType> {
     ongoing_insert_walk_state: Option<InsertWalkState<K>>,
     /// Device SWA access ticks, kept only under the joint_lru policy on the unified
     /// memory pool's two-ended allocator (`CacheInitParams::joint_lru`).
+    /// Duplicate-reclaim policy captured from init parameters.
+    pub(crate) skip_full_duplicate_reclaim: bool,
     pub(crate) joint_lru: Option<JointLRU>,
     /// The running joint eviction walk, if any.
     pub(crate) joint_walk: Option<JointEvictionWalk>,
@@ -1072,6 +1079,7 @@ impl<K: ChildKeyType> UnifiedTreeCore<K> {
             device: params.device,
             empty_device_indices: Tensor::empty([0], (Kind::Int64, params.device)),
             ongoing_insert_walk_state: None,
+            skip_full_duplicate_reclaim: params.skip_full_duplicate_reclaim,
             joint_lru: params.joint_lru.then(JointLRU::default),
             joint_walk: None,
         };
@@ -3305,11 +3313,15 @@ impl<K: ChildKeyType> UnifiedTreeCore<K> {
         component_type: ComponentType,
         num_tokens: usize,
     ) -> EvictionStepResult {
-        self.drive_host_eviction_with_options(component_type, num_tokens, false)
+        let skip_reclaim = if component_type == BASE_COMPONENT_TYPE {
+            self.skip_full_duplicate_reclaim
+        } else {
+            true
+        };
+        self.drive_host_eviction_with_options(component_type, num_tokens, skip_reclaim)
     }
 
-    /// Skip Full duplicate reclaim when requested by the controller, while
-    /// preserving the normal host-leaf eviction walk.
+    /// Apply the caller's reclaim override while preserving the normal host-leaf eviction walk.
     pub fn drive_host_eviction_with_options(
         &mut self,
         component_type: ComponentType,
@@ -3320,18 +3332,23 @@ impl<K: ChildKeyType> UnifiedTreeCore<K> {
         if let Some(component) = self.try_component_by_type_(component_type) {
             // The drive gates on the driven component's entry, so seed it.
             result.tracker.insert(component_type, 0);
-            if component_type == BASE_COMPONENT_TYPE
-                && !(skip_full_duplicate_reclaim && component_type == BASE_COMPONENT_TYPE)
-            {
-                component.reclaim_coexisting_host_values(
-                    self,
-                    num_tokens,
-                    &mut result.tracker,
-                    &mut result.device_frees,
-                    &mut result.host_frees,
-                    &mut result.cache_actions,
-                    /* preserve_host_prefix_closure = */ !self.is_write_back,
-                );
+            if component_type == BASE_COMPONENT_TYPE {
+                if !skip_full_duplicate_reclaim {
+                    component.reclaim_coexisting_host_values(
+                        self,
+                        num_tokens,
+                        &mut result.tracker,
+                        &mut result.device_frees,
+                        &mut result.host_frees,
+                        &mut result.cache_actions,
+                        /* preserve_host_prefix_closure = */ !self.is_write_back,
+                    );
+                    result.duplicate_reclaimed_tokens = result
+                        .tracker
+                        .get(&BASE_COMPONENT_TYPE)
+                        .copied()
+                        .unwrap_or_default();
+                }
             }
             component.drive_host_eviction(
                 self,
@@ -3361,6 +3378,23 @@ impl<K: ChildKeyType> UnifiedTreeCore<K> {
             }
             && !node.is_load_back_pending()
             && node.host_lock_ref(component_type) == 0
+            && (component_type != FULL
+                || self.is_write_back
+                || self.can_reclaim_swa_host_with_full_(node_id))
+    }
+
+    pub(crate) fn can_reclaim_swa_host_with_full_(&self, node_id: NodeIdx_) -> bool {
+        if self.try_component_by_type_(SWA).is_none() {
+            return true;
+        }
+        let node = self.arena.node(node_id);
+        !node.has_host_value(SWA)
+            || (node.has_device_value(SWA)
+                && !node.is_load_back_pending()
+                && node.write_through_pending_id.is_none()
+                && !node.write_back_queued
+                && node.device_lock_ref(SWA) == 0
+                && node.host_lock_ref(SWA) == 0)
     }
 
     /// Free one component's host value while its device value remains resident.
@@ -3377,6 +3411,24 @@ impl<K: ChildKeyType> UnifiedTreeCore<K> {
             self.can_reclaim_coexisting_host_value_(node_id, component_type),
             "cannot reclaim coexisting {component_type:?} host value from node {node_id}"
         );
+        if component_type == BASE_COMPONENT_TYPE
+            && !self.is_write_back
+            && self.arena.node(node_id).has_host_value(SWA)
+        {
+            assert!(
+                self.can_reclaim_swa_host_with_full_(node_id),
+                "cannot reclaim Full Host while SWA Host has no safe device copy"
+            );
+            self.evict_component_and_detach_lru_(
+                node_id,
+                SWA,
+                device_frees,
+                host_frees,
+                cache_actions,
+                EvictLayer::Host,
+                Some(tracker),
+            );
+        }
         if component_type == BASE_COMPONENT_TYPE {
             // BlockRemoved tracks Full host residency, not auxiliary slices.
             self.record_remove_event_(node_id, StorageMedium::Cpu);
@@ -4966,22 +5018,15 @@ impl<K: ChildKeyType> UnifiedTreeCore<K> {
         let mut cache_actions: CacheActions = Vec::new();
         kv_xfer.device_indices = Some(device_indices);
         let nodes_to_load = kv_xfer.nodes_to_load.clone();
-        if self.is_write_back {
-            // Pin Full KV host slots against duplicate reclaim until the ack.
-            // Auxiliary pools have independent host locks and may legitimately
-            // load the same radix node under a different anchor.
-            for (&pinned_id, &pinned_idx) in
-                nodes_to_load.iter().flatten().zip(&loaded_node_indices)
-            {
-                let pinned = self.arena.node_mut(pinned_idx);
-                assert!(
-                    pinned.load_back_pending_id.is_none_or(|id| id == anchor_id),
-                    "node {pinned_id} pinned by load-back {:?}, new anchor {anchor_id}",
-                    pinned.load_back_pending_id
-                );
-                pinned.load_back_pending_id = Some(anchor_id);
-                self.update_evictable_leaf_sets_(pinned_idx);
-            }
+        // Validate all source pins before publishing any, so a conflicting
+        // anchor cannot leave a partially pinned chain.
+        for (&pinned_id, &pinned_idx) in nodes_to_load.iter().flatten().zip(&loaded_node_indices) {
+            let pinned = self.arena.node(pinned_idx);
+            assert!(
+                pinned.load_back_pending_id.is_none_or(|id| id == anchor_id),
+                "node {pinned_id} pinned by load-back {:?}, new anchor {anchor_id}",
+                pinned.load_back_pending_id
+            );
         }
         self.component_by_type_(BASE_COMPONENT_TYPE)
             .commit_hicache_transfer(
@@ -4993,7 +5038,7 @@ impl<K: ChildKeyType> UnifiedTreeCore<K> {
                 /* insert_result = */ None,
                 /* pool_storage_result = */ None,
             );
-        for loaded_idx in loaded_node_indices {
+        for &loaded_idx in &loaded_node_indices {
             self.record_store_event_(loaded_idx, StorageMedium::Gpu, /* session_id = */ None);
         }
         for (component_type, transfers) in comp_xfers {
@@ -5008,28 +5053,30 @@ impl<K: ChildKeyType> UnifiedTreeCore<K> {
                     /* pool_storage_result = */ None,
                 );
         }
+        // The core mutex excludes eviction during commit. Publish source pins
+        // only after every component has committed, so a failed/panicking commit
+        // cannot strand an anchor pin without a corresponding ACK owner.
+        for &pinned_idx in &loaded_node_indices {
+            self.arena.node_mut(pinned_idx).load_back_pending_id = Some(anchor_id);
+            self.update_evictable_leaf_sets_(pinned_idx);
+        }
         self.update_evictable_leaf_sets_(node_id);
         Ok(cache_actions)
     }
 
     /// Finalize load-back state along the anchor's root path.
     ///
-    /// Write-back clears matching Full KV source pins. Write-through has no
-    /// pins, but both policies refresh Full host/device duplicate tracking once
-    /// the device copies are visible.
+    /// Clear matching Full KV source pins for both write policies and refresh
+    /// Full host/device duplicate tracking once device copies are visible.
     pub fn finish_load_back(&mut self, anchor_node_id: NodeId) -> Result<(), NodeAccessError> {
         let mut node_id = Some(self.arena.resolve(anchor_node_id)?);
         while let Some(idx) = node_id {
             if self.arena.node(idx).is_root() {
                 break;
             }
-            if self.is_write_back {
-                if self.arena.node(idx).load_back_pending_id != Some(anchor_node_id) {
-                    node_id = self.arena.node(idx).try_parent();
-                    continue;
-                }
+            if self.arena.node(idx).load_back_pending_id == Some(anchor_node_id) {
                 self.arena.node_mut(idx).load_back_pending_id = None;
-                // The pin blocked leaf-set membership; re-evaluate it.
+                // The pin blocked reclaim and leaf-set membership; re-evaluate it.
                 self.update_evictable_leaf_sets_(idx);
             }
             self.update_full_coexisting_host_tracking_(idx);

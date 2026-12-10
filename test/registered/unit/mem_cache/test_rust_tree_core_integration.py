@@ -1967,30 +1967,37 @@ def test_invalid_demote_states_raise_assertion_error():
 
 
 def test_write_through_load_back_is_unpinned_and_refreshes_duplicate_tracking():
-    core = _tree_core()
-    core.set_hicache_enabled()
-    root = core.root_node_handle()
-    leaf = core.insert_host(
-        root, _key([1]), torch.tensor([100], dtype=torch.int64), ["h0"]
-    ).inserted_host_node
-    assert leaf is not None
+    with envs.SGLANG_HICACHE_SKIP_HOST_DUPLICATE_RECLAIM.override(True):
+        core = _tree_core()
+        core.set_hicache_enabled()
+        root = core.root_node_handle()
+        leaf = core.insert_host(
+            root, _key([1]), torch.tensor([100], dtype=torch.int64), ["h0"]
+        ).inserted_host_node
+        assert leaf is not None
 
-    kv_xfer, comp_xfers = core.build_load_back_spec(leaf)
-    core.commit_load_back(
-        leaf, torch.tensor([50], dtype=torch.int64), kv_xfer, comp_xfers
-    )
+        kv_xfer, comp_xfers = core.build_load_back_spec(leaf)
+        core.commit_load_back(
+            leaf, torch.tensor([50], dtype=torch.int64), kv_xfer, comp_xfers
+        )
 
-    # Write-through load-back does not pin Full KV against device eviction.
-    core.evict_device_start(ComponentType.FULL, 1)
-    candidate = core.evict_device_next_node(
-        ComponentType.FULL, {ComponentType.FULL: 0}
-    ).node_id
-    core.evict_device_end(ComponentType.FULL)
-    assert candidate == leaf
+        # The source stays pinned until the load-back completion ACK.
+        core.evict_device_start(ComponentType.FULL, 1)
+        candidate = core.evict_device_next_node(
+            ComponentType.FULL, {ComponentType.FULL: 0}
+        ).node_id
+        core.evict_device_end(ComponentType.FULL)
+        assert candidate != leaf
 
-    # insert_host created no stale duplicate entry, so this checks the ack refresh.
-    core.finish_load_back(leaf)
-    core.sanity_check([], [])
+        # insert_host created no stale duplicate entry, so this checks the ack refresh.
+        core.finish_load_back(leaf)
+        core.evict_device_start(ComponentType.FULL, 1)
+        candidate = core.evict_device_next_node(
+            ComponentType.FULL, {ComponentType.FULL: 0}
+        ).node_id
+        core.evict_device_end(ComponentType.FULL)
+        assert candidate == leaf
+        core.sanity_check([], [])
 
 
 def test_insert_host_extends_the_backuped_path():
@@ -2097,6 +2104,33 @@ def test_drive_host_eviction_frees_the_demoted_leaf():
     core.sanity_check([], [])
 
 
+def test_host_duplicate_reclaim_is_disabled_by_default_and_can_be_enabled():
+    core = _tree_core()
+    core.set_hicache_enabled()
+    duplicate = _insert(core, [1], [10]).last_device_node
+    core.commit_backup(duplicate, torch.tensor([100], dtype=torch.int64), {})
+    core.mark_write_through_pending([duplicate], duplicate)
+    core.finish_write_through([duplicate], duplicate)
+
+    assert envs.SGLANG_HICACHE_SKIP_HOST_DUPLICATE_RECLAIM.get()
+    result = core.drive_host_eviction(ComponentType.FULL, 1)
+    assert result.duplicate_reclaimed_tokens == 0
+    assert core.is_backuped(duplicate)
+    core.sanity_check([], [])
+    result.device_frees.clear()
+    result.host_frees.clear()
+    result.cache_actions.clear()
+
+    with envs.SGLANG_HICACHE_SKIP_HOST_DUPLICATE_RECLAIM.override(False):
+        result = core.drive_host_eviction(ComponentType.FULL, 1)
+    assert result.duplicate_reclaimed_tokens == 1
+    assert not core.is_backuped(duplicate)
+    core.sanity_check([], [])
+    result.device_frees.clear()
+    result.host_frees.clear()
+    result.cache_actions.clear()
+
+
 def test_host_duplicate_reclaim_override_preserves_normal_host_eviction():
     core = _tree_core()
     core.set_hicache_enabled()
@@ -2145,6 +2179,7 @@ def test_full_host_duplicates_preserve_backup_order(backend, backup_again):
                 token_to_kv_pool_allocator=None,
                 page_size=1,
                 tree_slots=tree_slots_of((ComponentType.FULL,)),
+                skip_full_duplicate_reclaim=False,
             )
         )
     core = cache.tree_core
@@ -2164,7 +2199,12 @@ def test_full_host_duplicates_preserve_backup_order(backend, backup_again):
     for index, expected_slot in enumerate(expected):
         host_frees = {}
         _accumulate_step(
-            core.drive_host_eviction(ComponentType.FULL, 1), {}, {}, host_frees
+            core.drive_host_eviction(
+                ComponentType.FULL, 1, skip_duplicate_reclaim=False
+            ),
+            {},
+            {},
+            host_frees,
         )
         assert torch.cat(host_frees[ComponentType.FULL]).tolist() == [expected_slot]
         if index == 0 and backup_again:

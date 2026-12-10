@@ -70,6 +70,9 @@ class CacheInitParams:
     # backend's state, a block sidecar).
     component_registry_override: Optional[dict[str, type[TreeComponent]]] = None
     tree_core_backend: Optional[str] = dataclasses.field(default=None, kw_only=True)
+    # Optional per-cache override for native Full host-duplicate reclamation.
+    # None defers to SGLANG_HICACHE_SKIP_HOST_DUPLICATE_RECLAIM.
+    skip_full_duplicate_reclaim: Optional[bool] = None
 
     mtp_draft_device_pools: tuple[object, ...] = ()
     # Draft KV pools that share the target KV slots but are stored apart from it.

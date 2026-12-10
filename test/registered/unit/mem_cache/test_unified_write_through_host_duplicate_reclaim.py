@@ -37,14 +37,30 @@ def _chain(length):
 
 def _core(root, nodes):
     core = mock.Mock(spec=UnifiedTreeCore)
+    core.params = mock.Mock(skip_full_duplicate_reclaim=None)
     core.is_write_back = False
+    core.component_types = (FULL, ComponentType.SWA)
     core.root_node = root
     core.full_host_duplicates = {node.id: node for node in nodes}
     core.evictable_device_leaves = set()
     core.kv_events = mock.Mock()
     core.write_back_duplicate_reclaim_digest = 0
     component = mock.Mock(component_type=BASE_COMPONENT_TYPE)
-    core.components_by_type = {BASE_COMPONENT_TYPE: component}
+    swa_component = mock.Mock(component_type=ComponentType.SWA)
+    core.components_by_type = {BASE_COMPONENT_TYPE: component, ComponentType.SWA: swa_component}
+    core.released = []
+
+    def evict_component(node, component, *, tracker=None, **_kwargs):
+        cd = node.component_data[component.component_type]
+        freed = len(cd.host_value) if cd.host_value is not None else 0
+        cd.host_value = None
+        if tracker is not None:
+            tracker[component.component_type] = (
+                tracker.get(component.component_type, 0) + freed
+            )
+        return (0, freed)
+
+    core._evict_component_and_detach_lru = mock.Mock(side_effect=evict_component)
     core._can_reclaim_full_host_duplicate = mock.Mock(
         side_effect=lambda node, require_host_subtree_leaf=False: (
             UnifiedTreeCore._can_reclaim_full_host_duplicate(
@@ -52,19 +68,19 @@ def _core(root, nodes):
             )
         )
     )
-    core._release_full_host_duplicate = mock.Mock(
-        side_effect=lambda node, tracker, _df, _hf, **_kw: _release(core, node, tracker)
-    )
+    def release(node, tracker, device_frees, host_frees, **kwargs):
+        core.released.append(node)
+        return UnifiedTreeCore._release_full_host_duplicate(
+            core,
+            node,
+            tracker,
+            device_frees,
+            host_frees,
+            kwargs["cache_actions"],
+        )
+
+    core._release_full_host_duplicate = mock.Mock(side_effect=release)
     return core
-
-
-def _release(core, node, tracker):
-    assert UnifiedTreeCore._can_reclaim_full_host_duplicate(
-        core, node, require_host_subtree_leaf=True
-    )
-    node.component_data[FULL].host_value = None
-    tracker[FULL] += 1
-    core.released.append(node)
 
 
 def _is_prefix_closed(root):
@@ -78,7 +94,6 @@ def _is_prefix_closed(root):
 
 
 def _run(core, demand):
-    core.released = []
     tracker = {FULL: 0}
     with envs.SGLANG_HICACHE_SKIP_HOST_DUPLICATE_RECLAIM.override(False):
         UnifiedTreeCore._reclaim_full_host_duplicates(
@@ -114,7 +129,7 @@ class TestWriteThroughHostDuplicateReclaim(CustomTestCase):
         assert released == []
         _is_prefix_closed(root)
 
-    def test_write_through_reclaim_frees_full_only_not_independent_swa_host(self):
+    def test_write_through_reclaim_skips_swa_host_only_copy(self):
         root = UnifiedTreeNode((FULL, ComponentType.SWA))
         node = UnifiedTreeNode((FULL, ComponentType.SWA))
         node.parent = root
@@ -126,10 +141,40 @@ class TestWriteThroughHostDuplicateReclaim(CustomTestCase):
         swa.host_value = torch.tensor([4])
         root.children[0] = node
         core = _core(root, [node])
+        assert UnifiedTreeCore._can_reclaim_full_host_duplicate(core, node)
+        swa.value = None
+        assert not UnifiedTreeCore._can_reclaim_full_host_duplicate(core, node)
+        swa.value = torch.tensor([3])
+        swa.host_lock_ref = 1
+        assert not UnifiedTreeCore._can_reclaim_full_host_duplicate(core, node)
+        swa.host_lock_ref = 0
+        node.write_through_pending_id = 17
+        assert not UnifiedTreeCore._can_reclaim_full_host_duplicate(core, node)
+        node.write_through_pending_id = None
+        node.write_back_queued = True
+        assert not UnifiedTreeCore._can_reclaim_full_host_duplicate(core, node)
+        node.write_back_queued = False
+        node.load_back_pending_id = 7
+        assert not UnifiedTreeCore._can_reclaim_full_host_duplicate(core, node)
+
+    def test_write_through_reclaim_releases_swa_duplicate_before_full(self):
+        root = UnifiedTreeNode((FULL, ComponentType.SWA))
+        node = UnifiedTreeNode((FULL, ComponentType.SWA))
+        node.parent = root
+        node.key = [0]
+        node.component_data[FULL].value = torch.tensor([1])
+        node.component_data[FULL].host_value = torch.tensor([2])
+        swa = node.component_data[ComponentType.SWA]
+        swa.value = torch.tensor([3])
+        swa.host_value = torch.tensor([4])
+        root.children[0] = node
+        core = _core(root, [node])
+        core.is_write_back = False
+
         freed, _ = _run(core, 1)
         assert freed == 1
         assert node.component_data[FULL].host_value is None
-        assert swa.host_value is not None
+        assert swa.host_value is None
         assert swa.value is not None
 
     def test_host_pressure_runs_reclaim_for_write_through_and_honors_skip_switch(self):

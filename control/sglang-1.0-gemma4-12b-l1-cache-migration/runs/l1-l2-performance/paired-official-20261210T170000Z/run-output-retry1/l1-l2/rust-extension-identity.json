@@ -1,0 +1,6 @@
+{
+  "module_file": "/data/sglang-hicache/gemma4-12b/cache/rust_extensions/artifacts/sglang-radix-tree/9181c77f36c12ee439198ddbaad4ea56d061e38e1f406e28558fe41817e68561/mem_cache.cpython-312-x86_64-linux-gnu.so",
+  "binary_sha256": "28ce6dc57210e65570ea5c4287cb9cd24abc67f07b499a7e22d39f02819b40f6",
+  "source_fingerprint": "aa7798d0bb3e479eec04bf9f5124c2756ee7ee3215414e52cd4eb286dbbd2cca",
+  "torch_version": "2.14.1+cu130"
+}
