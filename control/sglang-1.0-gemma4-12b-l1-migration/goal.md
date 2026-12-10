@@ -1,9 +1,9 @@
 # M02 — SGLang v1.0.0 / Gemma4 12B migration
 
-Status: ACTIVE — GGUF production-path restoration (2026-12-09)
+Status: DONE — accepted by user at limited scope (2026-12-10); full model equivalence not claimed
 
 ## Goal
-Restore and validate the production Gemma4 12B QAT Q4_0 GGUF route on the existing SGLang v1.0.0-derived worktree, starting from the established GGUF-to-Humming and Q6_K head work already present. Do not require native GGUF MMQ correctness certification before Humming/Q6_K work. Verify the signed/unsigned packing contract against installed Humming 0.1.18 and real checkpoint data; preserve official v1.0 architecture and make only narrow adaptations. Then validate same-checkpoint outputs against saved llama.cpp requests/reference and proceed to FP8 E5M2, Full/SWA capacity, CTA2, BF16 FA2 ragged extend, graphs, Radix, quality regression and matched T020 performance. Capacity acceptance permits Full KV up to 2% below the 1,146,880-token baseline; record actual Full and SWA capacity and percent delta, do not investigate the earlier ~180 MiB discrepancy, and retain FP8 E5M2 plus original production configuration. CT experiments are closed; preserve their results and valid general fixes, remove only concretely nonessential temporary production changes. Work only in sglang-1.0; preserve the old sglang-hicache tree unchanged. Commit and push coherent WIP results promptly, without waiting for final acceptance. Never lower acceptance thresholds or claim unresolved gates passed.
+Restore and validate the production Gemma4 12B QAT Q4_0 GGUF route on the existing SGLang v1.0.0-derived worktree with narrow adaptations and report limited correctness, capacity, quality and performance evidence without claiming comprehensive equivalence. The user accepted M02 at this finite scope on 2026-12-10 and directed the production recipe to remain frozen for M03. The targeted quality limitation and lack of full logits/model equivalence remain explicit; they are not represented as passed.
 
 ## Scope
 - GitHub repository: `https://github.com/charleslai2000/sglang`, with local `origin` pointing there and `upstream=https://github.com/sgl-project/sglang.git`. Do not make further repository/branch/worktree layout changes.
@@ -20,7 +20,7 @@ Restore and validate the production Gemma4 12B QAT Q4_0 GGUF route on the existi
 - Continue through implementation, builds, tests, repair, targeted quality and matched T020 TPS/TTFT/TPOT acceptance. Do not silently reduce capacity/features; report regressions and blockers accurately. Commit/push authorized small WIP changes to `v1.0-3090-gemma4`. No force push.
 
 ## Completion
-The pinned official Q4_0 GGUF checkpoint runs on SGLang v1.0.0 with verified Humming conversion/dispatch and Q6_K output projection; same-checkpoint correctness/reference evidence is reported, and production FP8 KV, SWA 40,960, Full capacity no more than 2% below 1,146,880 (actual capacity and baseline delta recorded), feature settings, targeted quality and matched T020 performance are measured or concretely blocked. Do not investigate the previously observed ~180 MiB memory difference. Preserve CT results, unrelated diagnostics, worktree layout, and all protected old-worktree content. Report all acceptance gaps and exact commit/remote/worktree state.
+Finite M02 scope accepted by user: production configuration frozen; actual Full/SWA capacity, bounded same-checkpoint parity, sampled Q6_K behavior, graph/Radix feature evidence, targeted 32-case score and matched active-v1 performance documented. Quality regression caveats and unresolved comprehensive equivalence are preserved in `runs/M02-CLOSEOUT-20261209.md`. No claim of full equivalence. Commit/push state recorded in Git.
 
 ## Current gate evidence (2026-12-08)
 - Official W4A16 checkpoint integrity verified; native SGLang BF16-KV/eager/no-Radix/no-Graph baseline completed all three saved prompt-ID requests. Prompt 1 matches the legacy GGUF answer; prompts 2–3 differ, which does not itself establish a model/runtime defect.
