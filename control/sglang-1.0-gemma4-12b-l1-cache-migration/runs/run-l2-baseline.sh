@@ -60,7 +60,7 @@ setsid /usr/bin/timeout --signal=TERM --kill-after=45s 3600s "$VENV/bin/python" 
  --max-total-tokens "$FULL_TOKENS" --context-length 32768 --max-running-requests 8 \
  --swa-full-tokens-ratio .8 --cuda-graph-backend-decode full --cuda-graph-max-bs-decode 32 \
  --disable-prefill-cuda-graph --chunked-prefill-size 2048 --trust-remote-code --load-format gguf \
- --skip-server-warmup --enable-hierarchical-cache --hicache-write-policy "$WRITE_POLICY" \
+ --skip-server-warmup --enable-metrics --enable-hierarchical-cache --hicache-write-policy "$WRITE_POLICY" \
  --hicache-io-backend kernel --hicache-mem-layout page_first --hicache-host-memory-mode cache \
  --hicache-ratio "$HCSIZE" >"$OUT/cell/server.log" 2>&1 &
 PID=$!; echo "server_wrapper_pid=$PID" >>"$OUT/intent.txt"
@@ -71,6 +71,7 @@ for _ in $(seq 1 900); do
 done
 if (( ! ready )); then echo READY_FAILED >"$OUT/status.txt"; exit 1; fi
 curl -fsS "http://127.0.0.1:$PORT/server_info" >"$OUT/cell/server-info.json"
+curl -fsS "http://127.0.0.1:$PORT/metrics" >"$OUT/cell/metrics-before.prom" || true
 LOG="$OUT/cell/server.log"
 awk '/MemTotal:|MemAvailable:|Shmem:|Mlocked:/{print}' /proc/meminfo >"$OUT/host-memory-before.txt"
 FULL_ACTUAL=$(grep 'Use sliding window memory pool' "$LOG" | tail -1 | sed -n 's/.*full_layer_tokens=\([0-9]*\).*/\1/p')
@@ -87,6 +88,25 @@ export L2_TARGET_TOKENS="$TARGET" L2_FILLER_TOKENS="$FILLER_TOKENS" L2_FILLER_CO
 export PYTHONPATH="$ROOT/python:$AOT:$RUNS" PYTHONNOUSERSITE=1
 /usr/bin/timeout --signal=TERM --kill-after=30s 2400s "$VENV/bin/python" "$RUNS/l2_probe.py" "$PORT" "$OUT/l2.json" >"$OUT/l2.log" 2>&1 || { echo L2_PROBE_FAILED >"$OUT/status.txt"; exit 4; }
 cp "$OUT/l2.json" "$OUT/l2-probe-raw.json"
+curl -fsS "http://127.0.0.1:$PORT/metrics" >"$OUT/cell/metrics-after.prom" || true
+"$VENV/bin/python" - "$OUT/cell/metrics-before.prom" "$OUT/cell/metrics-after.prom" "$OUT/cell/l2-counter-delta.json" <<'PY'
+import json, re, sys
+
+def parse(path):
+    values = {}
+    try:
+        lines = open(path).read().splitlines()
+    except OSError:
+        return values
+    for line in lines:
+        match = re.match(r'^(sglang:(?:hicache_backup_bytes_total|load_back_bytes_total|hicache_backup_tokens_total|load_back_tokens_total))(?P<labels>\{[^}]*\})?\s+([0-9.eE+-]+)$', line)
+        if match:
+            values[(match.group(1), match.group('labels') or '')] = float(match.group(3))
+    return values
+before, after = parse(sys.argv[1]), parse(sys.argv[2])
+keys = sorted(set(before) | set(after))
+json.dump({f'{name}{labels}': after.get((name, labels), 0) - before.get((name, labels), 0) for name, labels in keys}, open(sys.argv[3], 'w'), indent=2)
+PY
 echo DONE >"$OUT/status.txt"
 kill -TERM -- -"$PID" 2>/dev/null || true
 wait "$PID" 2>/dev/null || true
