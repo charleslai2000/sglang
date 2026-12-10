@@ -374,6 +374,7 @@ impl TreeComponent<Vec<i64>> for RecordingComponentForTest {
         _device_frees: &mut HashMap<ComponentType, Vec<Tensor>>,
         _host_frees: &mut HashMap<ComponentType, Vec<Tensor>>,
         _cache_actions: &mut CacheActions,
+        _preserve_host_prefix_closure: bool,
     ) {
         let tracked = tracker[&SWA];
         self.host_eviction_calls

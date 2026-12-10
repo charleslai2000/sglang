@@ -490,7 +490,7 @@ pub trait TreeComponent<K: ChildKeyType> {
     }
 
     /// Reclaim host values that coexist with device values before ordinary
-    /// host eviction. Called only under the write-back policy.
+    /// host eviction. Write-through preserves Full's host-prefix closure.
     fn reclaim_coexisting_host_values(
         &self,
         _tree_core: &mut UnifiedTreeCore<K>,
@@ -499,6 +499,7 @@ pub trait TreeComponent<K: ChildKeyType> {
         _device_frees: &mut HashMap<ComponentType, Vec<Tensor>>,
         _host_frees: &mut HashMap<ComponentType, Vec<Tensor>>,
         _cache_actions: &mut CacheActions,
+        _preserve_host_prefix_closure: bool,
     ) {
     }
 

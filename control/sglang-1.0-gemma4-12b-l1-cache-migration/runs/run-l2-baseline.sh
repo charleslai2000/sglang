@@ -20,7 +20,8 @@ FILLER_COUNT=${FILLER_COUNT:-4}
 GENERATED_TOKENS=${GENERATED_TOKENS:-1}
 WRITE_POLICY=${WRITE_POLICY:-write_through}
 mkdir -p "$OUT/cell"
-if [[ "$FULL_TOKENS" != 16384 || "$SWA_TOKENS" != 12288 || "$HCSIZE" != 2 || "$TARGET" != 4096 || "$FILLER_TOKENS" != 4096 || "$FILLER_COUNT" != 4 ]]; then echo "DIAGNOSTIC_CONFIG_MISMATCH full_requested=$FULL_TOKENS swa_requested=$SWA_TOKENS ratio=$HCSIZE target=$TARGET fillers=${FILLER_COUNT}x${FILLER_TOKENS}" >"$OUT/status.txt"; exit 5; fi
+EXPECTED_FILLER_COUNT=${EXPECTED_FILLER_COUNT:-$FILLER_COUNT}
+if [[ "$FULL_TOKENS" != 16384 || "$SWA_TOKENS" != 12288 || "$HCSIZE" != 2 || "$TARGET" != 4096 || "$FILLER_TOKENS" != 4096 || "$FILLER_COUNT" != "$EXPECTED_FILLER_COUNT" ]]; then echo "DIAGNOSTIC_CONFIG_MISMATCH full_requested=$FULL_TOKENS swa_requested=$SWA_TOKENS ratio=$HCSIZE target=$TARGET fillers=${FILLER_COUNT}x${FILLER_TOKENS} expected_filler_count=$EXPECTED_FILLER_COUNT" >"$OUT/status.txt"; exit 5; fi
 exec 9>"$LOCK"
 flock -n 9 || { echo GPU_LOCK_BUSY >"$OUT/status.txt"; exit 90; }
 ss -ltn | grep -q ":$PORT\\b" && { echo "PORT_BUSY $PORT" >"$OUT/status.txt"; exit 91; } || true

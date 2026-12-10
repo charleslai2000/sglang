@@ -745,6 +745,42 @@ fn host_drive_reclaims_coexisting_host_values_while_sparing_the_device_leaf() {
 }
 
 #[test]
+fn write_through_host_reclaim_preserves_prefix_closure_bottom_up() {
+    let mut tc = core();
+    insert(&mut tc, &vec![1, 2], &[10, 11]);
+    insert(&mut tc, &vec![1, 2, 3], &[10, 11, 12]);
+    let leaf_handle = tc
+        .match_prefix(&match_params(&vec![1, 2, 3]))
+        .best_match_node_id;
+    let leaf = tc.arena.resolve(leaf_handle).expect("live leaf");
+    let parent = tc.arena.node(leaf).parent();
+    for (handle, slots) in [
+        (tc.arena.node(parent).id, vec![20i64, 21]),
+        (leaf_handle, vec![22i64]),
+    ] {
+        tc.commit_backup(handle, Tensor::from_slice(&slots), HashMap::new())
+            .expect("live node");
+    }
+    for handle in [tc.arena.node(parent).id, leaf_handle] {
+        tc.mark_write_through_pending(vec![handle], handle).unwrap();
+        tc.finish_write_through(vec![handle], handle).unwrap();
+    }
+
+    let first = tc.drive_host_eviction(FULL, 1);
+    assert_eq!(first.tracker[&FULL], 1);
+    assert!(!tc.arena.node(leaf).has_host_value(FULL));
+    assert!(tc.arena.node(parent).has_host_value(FULL));
+    assert!(tc.is_write_through_compatible());
+    tc.sanity_check(&[], &[]);
+
+    let second = tc.drive_host_eviction(FULL, 1);
+    assert_eq!(second.tracker[&FULL], 2);
+    assert!(!tc.arena.node(parent).has_host_value(FULL));
+    assert!(tc.is_write_through_compatible());
+    tc.sanity_check(&[], &[]);
+}
+
+#[test]
 fn host_reclaim_keeps_insertion_order_across_calls_and_rebackup() {
     let mut tc = write_back_core();
     let mut handles = Vec::new();
