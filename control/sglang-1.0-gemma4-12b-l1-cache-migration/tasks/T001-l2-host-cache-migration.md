@@ -1,6 +1,6 @@
 # M03 T001 — L2 Host Cache migration
 
-Status: ACTIVE
+Status: ACTIVE — implementation integrated; native/runtime acceptance incomplete
 
 ## Work area
 Worktree `/home/ubuntu/workspaces/3rdparty/sglang-1.0`, branch `v1.0-3090-gemma4`. Historical `sglang-hicache` tree is read-only.
@@ -15,17 +15,20 @@ Starting from the frozen M02 Gemma4 production L1 configuration, run the v1-nati
 - GPU serialization lock `/tmp/f1-r16b-gpu-exclusive.lock`.
 
 ## Completion
-- [ ] Run and preserve an L1+L2/no-L3 service recovery baseline before code changes.
-- [ ] Record upstream mechanisms and exact behavior gaps against historical T019.2/r60/r61.
-- [ ] Add narrow fixes and focused lifecycle/unit tests only for verified missing semantics.
-- [ ] Verify real L2 Full/SWA restoration, bytes/coverage and failure/cancel cleanup; test pressure, duplicate reclaim, write_back bounds and async locks/resource ownership.
-- [ ] Complete L1 and L1+L2 fixed-workload performance runs with no failed requests and immutable compute settings.
-- [ ] Write final report, update plan/frontier, commit and push task-owned work; preserve unrelated changes.
+- [x] Run and preserve an L1+L2/no-L3 service recovery baseline before code changes.
+- [x] Record active-v1 behavior gaps; the serving implementation is Rust `RustUnifiedTreeCore`, not Python fallback.
+- [x] Add narrow write-through Full reclaim, preserving prefix closure, plus Python and Rust focused regression tests.
+- [ ] Execute the new native Rust test in a compatible build; current venv PyTorch 2.14.1 is incompatible with tch 0.24/PyTorch 2.11.
+- [x] Verify no-L3 Full/SWA Host restoration and exact scored data/output correctness; run-level transfer volumes recorded.
+- [ ] Demonstrate ON/OFF reclaim under valid Host pressure with observed Full duplicate release; current valid cells show identical counters and the larger cell is rejected by SWA Host capacity guard.
+- [ ] Complete write_back reserve/bounds and async cancellation/ownership lifecycle audit and tests.
+- [ ] Complete L1 and L1+L2 fixed-workload performance runs; gated on valid pressure/reclaim correctness evidence.
+- [ ] Update plan/frontier, commit and push task-owned work; preserve unrelated changes.
 
 ## Result
-The first two L1+L2/no-L3 probes did not establish a Host restore. Runner passed `--hicache-size 2`, a two-byte allocation (not 2 GiB); logs show Host Full=18,085 and SWA=11,303 tokens, too small to retain the intended working set. The corrected-order run's first post-pressure request had only one cached token and no tier attribution, so its logprob mismatch is not evidence of bad H→D data. Ratio 2 startup failed before requests (SWA Host 13.42 GB requested, 8.65 GB available). Ratio 0.5 started and completed, with Full Host 32,769 rows and SWA Host 20,481 rows; after pressure the target had aggregate host=0 and only one device token cached. The 75,842-token working set exceeded twice the Full Host pool capacity (32,769), so the target may have been evicted from Host before scoring; the mismatch is not a restore failure. Probe requests tier details and returned host=0. Inspect Host residency/eviction ordering during fillers; design a pressure workload that evicts from L1 but retains target in Host. Assessment: `runs/l2-valid-host-ratio-20261210T090000Z/assessment.md`. No cache source edits.
+After correcting Host ratio and using diagnostic pools, two no-L3 telemetry runs with identical configurations establish real recovery: first post-pressure target match was 4,095 Host + 1 Device; 64 input-logprob/top-5 positions and greedy output matched exactly. Per-pool run-level D2H/H2D counts and bytes are in `runs/l2-reclaim-ab-20261210.md`. They are not reclaim-effect evidence: ON/OFF counters are identical, four fillers fit within Host capacity, passive residency endpoint is unavailable, and no reclaim-specific count exists. An eight-filler run (36,873 tokens) was rejected before probe because SWA Host capacity is 24,577; no requests sent. Reports and artifacts are under `runs/l2-reclaim-{on,off}-...` and `runs/l2-reclaim-on-pressure-...`.
 
-Source audit confirmed several historical mechanisms are absent from this HEAD: write_through Full duplicate reclaim with prefix closure, demand-driven subtree passes (current implementation walks only two candidate passes without host-subtree leaf rule), floor-aware write_back shortfall/reclaim retry, ACK redrain, and operation-owned async anchor pins. SWA host eviction/LRU, Full duplicate tracking for write_back, host lock/pending transfer barriers, and atomic pool allocation rollback are present. Exact migration remains gated on diagnosing the active restore defect and running focused tests.
+Native Full duplicate reclaim now runs for write-through and write-back, with write-through child-host guard and repeated bottom-up passes to retain Host prefix closure. Pending/settled/load-back/host-lock checks, CacheAction release, Full-only freeing, and independent SWA lifetime remain. Implementation was pushed at `102c974c7f`; follow-up comment clarification at `6bb6a4e639`. Rust regression covers bottom-up prefix-closed reclaim, but native test execution is blocked by local tch/PyTorch mismatch; do not claim it passed. Five Python fallback test functions passed by direct invocation before conversion to `CustomTestCase`; rerun final test file. Detailed evidence and limits: `runs/l2-reclaim-ab-20261210.md`.
 
 ## Remaining
-Repeat valid L2 Full/SWA pressure test with the corrected Host ratio; confirm actual host pool capacities and Host-tier hit attribution before interpreting correctness. Only then investigate a real restore defect and implement source changes with lifecycle tests. Continue source audit and focused CPU tests independently. Run matched performance only after genuine Host restore passes. L3 remains out of scope. WIP commits `c702f48d1d` and `ff87daea71` are pushed on the task branch.
+Next: obtain a capacity-bounded workload that produces actual Host pressure without exceeding the independent SWA Host pool, and expose a safe non-mutating residency or reclaim-specific observation before interpreting ON/OFF differences. Run the final `CustomTestCase` Python file; execute the Rust regression in a compatible native extension build path; complete write_back reservation/backup bounds and async cancel/ownership checks. Only then run matched L1 vs L1+L2 performance. L3 remains out of scope.
