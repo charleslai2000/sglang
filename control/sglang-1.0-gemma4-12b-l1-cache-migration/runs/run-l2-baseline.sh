@@ -11,13 +11,16 @@ LOCK=/tmp/f1-r16b-gpu-exclusive.lock
 OUT=${1:?usage: run-l2-baseline.sh <output-dir>}
 PORT=${PORT:-30596}
 FLOOR=${FLOOR:-40960}
-FULL_TOKENS=${FULL_TOKENS:-65536}
+SWA_TOKENS=${SWA_TOKENS:-$FLOOR}
+FULL_TOKENS=${FULL_TOKENS:-16384}
 HCSIZE=${HCSIZE:-2}
 TARGET=${TARGET_TOKENS:-10306}
 FILLER_TOKENS=${FILLER_TOKENS:-16384}
 FILLER_COUNT=${FILLER_COUNT:-4}
+GENERATED_TOKENS=${GENERATED_TOKENS:-1}
 WRITE_POLICY=${WRITE_POLICY:-write_through}
 mkdir -p "$OUT/cell"
+if [[ "$FULL_TOKENS" != 16384 || "$SWA_TOKENS" != 12288 || "$HCSIZE" != 2 || "$TARGET" != 4096 || "$FILLER_TOKENS" != 4096 || "$FILLER_COUNT" != 4 ]]; then echo "DIAGNOSTIC_CONFIG_MISMATCH full_requested=$FULL_TOKENS swa_requested=$SWA_TOKENS ratio=$HCSIZE target=$TARGET fillers=${FILLER_COUNT}x${FILLER_TOKENS}" >"$OUT/status.txt"; exit 5; fi
 exec 9>"$LOCK"
 flock -n 9 || { echo GPU_LOCK_BUSY >"$OUT/status.txt"; exit 90; }
 ss -ltn | grep -q ":$PORT\\b" && { echo "PORT_BUSY $PORT" >"$OUT/status.txt"; exit 91; } || true
@@ -28,7 +31,7 @@ export LD_LIBRARY_PATH="$VENV/lib/python3.12/site-packages/tvm_ffi/lib:$VENV/lib
 export SGLANG_CACHE_DIR=/data/sglang-hicache/gemma4-12b/cache HF_HOME=/data/sglang-hicache/gemma4-12b/cache/hf-home
 export HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 HF_DATASETS_OFFLINE=1
 export SGLANG_GGUF_HUMMING=1 SGLANG_GGUF_FUSED_Q6K_HEAD=1 SGLANG_HUMMING_DECODE_TUNING=cta2
-export SGLANG_GEMMA4_SWA_POOL_TOKENS=40960 SGLANG_FA2_RAGGED_EXTEND=0
+export SGLANG_GEMMA4_SWA_POOL_TOKENS="$SWA_TOKENS" SGLANG_FA2_RAGGED_EXTEND=0
 export SGLANG_KERNEL_COMMON_OPS_PATH=/home/ubuntu/workspaces/3rdparty/.s3-build/sgl-kernel-v1m02-sm86-gguf/sm86/common_ops.so
 cat >"$OUT/intent.txt" <<EOF
 start=$(date -Is)
@@ -38,13 +41,13 @@ port=$PORT
 model=$GGUF
 compute=official-gguf+humming+fused-q6k+fp8_e5m2+cta2+decode-graph+chunk2048
 full_device_requested=$FULL_TOKENS
-swa_floor=$FLOOR
+swa_tokens=$SWA_TOKENS (temporary diagnostic override only; production remains 40960)
 hicache_ratio=$HCSIZE
 write_policy=$WRITE_POLICY
 storage_backend=none
 probe_tokens=$TARGET filler=$FILLER_TOKENS*$FILLER_COUNT
 workload_timeout_s=3600 expected=l2.json+demotion+restore; cleanup=stop server process group and verify port/gpu/lock
-previous_attempt=l2-baseline-20261210T040000Z failed during probe import before client requests; fixed local import path
+diagnostic_config=Full=16384 SWA=12288 hicache_ratio=2 target=4096 filler=4x4096; frozen production values unchanged
 EOF
 printf '%q ' "$VENV/bin/python" -m sglang.launch_server --model-path "$GGUF" --tokenizer-path "$MODEL" --host 127.0.0.1 --port "$PORT" --tp-size 1 --kv-cache-dtype fp8_e5m2 --mem-fraction-static .96 --max-total-tokens "$FULL_TOKENS" --context-length 32768 --max-running-requests 8 --swa-full-tokens-ratio .8 --cuda-graph-backend-decode full --cuda-graph-max-bs-decode 32 --disable-prefill-cuda-graph --chunked-prefill-size 2048 --enable-hierarchical-cache --hicache-write-policy "$WRITE_POLICY" --hicache-io-backend kernel --hicache-mem-layout page_first --hicache-host-memory-mode cache --hicache-ratio "$HCSIZE" >"$OUT/cell/command.txt"
 PID=
@@ -69,13 +72,18 @@ done
 if (( ! ready )); then echo READY_FAILED >"$OUT/status.txt"; exit 1; fi
 curl -fsS "http://127.0.0.1:$PORT/server_info" >"$OUT/cell/server-info.json"
 LOG="$OUT/cell/server.log"
+awk '/MemTotal:|MemAvailable:|Shmem:|Mlocked:/{print}' /proc/meminfo >"$OUT/host-memory-before.txt"
 FULL_ACTUAL=$(grep 'Use sliding window memory pool' "$LOG" | tail -1 | sed -n 's/.*full_layer_tokens=\([0-9]*\).*/\1/p')
 SWA_ACTUAL=$(grep 'Use sliding window memory pool' "$LOG" | tail -1 | sed -n 's/.*swa_layer_tokens=\([0-9]*\).*/\1/p')
-printf 'full_actual=%s\nswa_actual=%s\n' "$FULL_ACTUAL" "$SWA_ACTUAL" >"$OUT/device-pool.txt"
-if [[ ! $FULL_ACTUAL =~ ^[0-9]+$ || ! $SWA_ACTUAL =~ ^[0-9]+$ || $FULL_ACTUAL -ge $((TARGET+FILLER_TOKENS*FILLER_COUNT)) ]]; then echo "POOL_OR_PRESSURE_GUARD_FAILED full=$FULL_ACTUAL swa=$SWA_ACTUAL" >"$OUT/status.txt"; exit 2; fi
+HOST_FULL=$(grep -E 'Allocating full hierarchical KV host pool:' "$LOG" | tail -1 | sed -n 's/.*pool: \([0-9]*\) tokens.*/\1/p')
+HOST_SWA=$(grep -E 'Allocating swa hierarchical KV host pool:' "$LOG" | tail -1 | sed -n 's/.*pool: \([0-9]*\) tokens.*/\1/p')
+WORKSET=$((TARGET+GENERATED_TOKENS+FILLER_COUNT*(FILLER_TOKENS+GENERATED_TOKENS)))
+printf 'full_device_actual=%s\nswa_device_actual=%s\nfull_host_actual=%s\nswa_host_actual=%s\nworkset_tokens_including_generation=%s\n' "$FULL_ACTUAL" "$SWA_ACTUAL" "$HOST_FULL" "$HOST_SWA" "$WORKSET" >"$OUT/device-pool.txt"
+if [[ ! $FULL_ACTUAL =~ ^[0-9]+$ || ! $SWA_ACTUAL =~ ^[0-9]+$ || ! $HOST_FULL =~ ^[0-9]+$ || ! $HOST_SWA =~ ^[0-9]+$ || $WORKSET -ge $HOST_FULL || $WORKSET -ge $HOST_SWA ]]; then echo "POOL_OR_WORKSET_GUARD_FAILED full_device=$FULL_ACTUAL swa_device=$SWA_ACTUAL full_host=$HOST_FULL swa_host=$HOST_SWA workset=$WORKSET" >"$OUT/status.txt"; exit 2; fi
+awk '/MemTotal:|MemAvailable:|Shmem:|Mlocked:/{print}' /proc/meminfo >"$OUT/host-memory-after-alloc.txt"
 if ! grep -q '"hicache_storage_backend":null' "$OUT/cell/server-info.json" && ! grep -q '"hicache_storage_backend": null' "$OUT/cell/server-info.json"; then echo L3_BACKEND_NOT_NULL >"$OUT/status.txt"; exit 3; fi
-printf 'device_pressure_ok=1\nworkload_tokens=%s\n' "$((TARGET+FILLER_TOKENS*FILLER_COUNT))" >>"$OUT/device-pool.txt"
-export L2_TARGET_TOKENS="$TARGET" L2_FILLER_TOKENS="$FILLER_TOKENS" L2_FILLER_COUNT="$FILLER_COUNT" L2_SUFFIXES="${L2_SUFFIXES:-1,2,4,8,64}" T013_SERVER_LOG="$LOG" T013_SERVED_CONTEXT=32768
+printf 'host_workset_ok=1\n' >>"$OUT/device-pool.txt"
+export L2_TARGET_TOKENS="$TARGET" L2_FILLER_TOKENS="$FILLER_TOKENS" L2_FILLER_COUNT="$FILLER_COUNT" L2_GENERATED_TOKENS="$GENERATED_TOKENS" L2_SUFFIXES="${L2_SUFFIXES:-1,2,4,8,64}" T013_SERVER_LOG="$LOG" T013_SERVED_CONTEXT=32768
 export PYTHONPATH="$ROOT/python:$AOT:$RUNS" PYTHONNOUSERSITE=1
 /usr/bin/timeout --signal=TERM --kill-after=30s 2400s "$VENV/bin/python" "$RUNS/l2_probe.py" "$PORT" "$OUT/l2.json" >"$OUT/l2.log" 2>&1 || { echo L2_PROBE_FAILED >"$OUT/status.txt"; exit 4; }
 cp "$OUT/l2.json" "$OUT/l2-probe-raw.json"

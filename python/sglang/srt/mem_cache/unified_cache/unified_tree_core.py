@@ -103,6 +103,8 @@ logger = logging.getLogger(__name__)
 # overflows int64 with plain (non-wrapping) arithmetic in the Rust port, and
 # the TP consistency check can still all_reduce [digest, -digest] in int64.
 _RECLAIM_DIGEST_MASK = (1 << 42) - 1
+# Host-subtree leaves become eligible at most one ancestry level per pass.
+_HOST_DUPLICATE_RECLAIM_PASSES = 4
 
 
 class StorageBackupSpec(NamedTuple):
@@ -2219,15 +2221,13 @@ class UnifiedTreeCore(UnifiedTreeCoreInterface):
     def drive_host_eviction(
         self, component_type: ComponentType, num_tokens: int
     ) -> DriveHostEvictionResult:
-        """Evict a component's host-side resources; no-op if absent. Under
-        write_back, FULL pressure reclaims redundant Full host copies first
-        (skipped if SGLANG_HICACHE_SKIP_HOST_DUPLICATE_RECLAIM=1)."""
+        """Evict host-side resources; Full duplicate reclamation funds pressure
+        under both policies while preserving their distinct prefix invariants."""
         result = DriveHostEvictionResult()
         comp = self.components_by_type.get(component_type)
         if comp is not None:
             if (
                 not envs.SGLANG_HICACHE_SKIP_HOST_DUPLICATE_RECLAIM.get()
-                and self.is_write_back
                 and component_type == BASE_COMPONENT_TYPE
             ):
                 self._reclaim_full_host_duplicates(
@@ -2236,6 +2236,7 @@ class UnifiedTreeCore(UnifiedTreeCoreInterface):
                     result.device_frees,
                     result.host_frees,
                     cache_actions=result.cache_actions,
+                    require_host_subtree_leaf=not self.is_write_back,
                 )
             comp.drive_host_eviction(
                 num_tokens,
@@ -2267,34 +2268,52 @@ class UnifiedTreeCore(UnifiedTreeCoreInterface):
         device_frees: dict[ComponentType, list[torch.Tensor]],
         host_frees: dict[ComponentType, list[torch.Tensor]],
         cache_actions: list[CacheAction | ComponentAction],
+        *,
+        require_host_subtree_leaf: bool = False,
     ) -> None:
-        """Reclaim Full host duplicates until num_tokens are freed; pass 1
-        spares evictable D-leaves (imminent free demotes), pass 2 takes them."""
-        swept_ids: list[NodeId] = []
-        for spare_imminent_demotes in (True, False):
+        """Reclaim duplicate Full host copies to satisfy this eviction demand.
+
+        Write-through retains a prefix-closed host set, so a host page is
+        released only after all backed-up children have been released. Repeated
+        bottom-up passes expose ancestors without changing tree or SWA state.
+        Write-back keeps the original non-prefix-closed reclaim behavior.
+        """
+        passes = _HOST_DUPLICATE_RECLAIM_PASSES if require_host_subtree_leaf else 1
+        for _ in range(passes):
             if tracker[BASE_COMPONENT_TYPE] >= num_tokens:
-                break
-            for node in self.full_host_duplicates.values():
+                return
+            swept_ids: list[NodeId] = []
+            released = False
+            for spare_imminent_demotes in (True, False):
                 if tracker[BASE_COMPONENT_TYPE] >= num_tokens:
                     break
-                cd = node.component_data[BASE_COMPONENT_TYPE]
-                # Queued victims count as demoted.
-                if cd.value is None or cd.host_value is None or node.write_back_queued:
-                    swept_ids.append(node.id)  # stale entry
-                    continue
-                if spare_imminent_demotes and self._is_device_walk_candidate(node):
-                    continue
-                if not self._can_reclaim_full_host_duplicate(node):
-                    continue
-                self._release_full_host_duplicate(
-                    node, tracker, device_frees, host_frees, cache_actions=cache_actions
-                )
-                swept_ids.append(node.id)  # released -> no longer a duplicate
-        # Sweep after the walk: the dict must not be mutated mid-iteration.
-        for nid in swept_ids:
-            self.full_host_duplicates.pop(nid, None)
+                for node in self.full_host_duplicates.values():
+                    if tracker[BASE_COMPONENT_TYPE] >= num_tokens:
+                        break
+                    cd = node.component_data[BASE_COMPONENT_TYPE]
+                    if cd.value is None or cd.host_value is None:
+                        swept_ids.append(node.id)
+                        continue
+                    if spare_imminent_demotes and self._is_device_walk_candidate(node):
+                        continue
+                    if not self._can_reclaim_full_host_duplicate(
+                        node, require_host_subtree_leaf
+                    ):
+                        continue
+                    self._release_full_host_duplicate(
+                        node, tracker, device_frees, host_frees,
+                        cache_actions=cache_actions,
+                    )
+                    swept_ids.append(node.id)
+                    released = True
+            for nid in swept_ids:
+                self.full_host_duplicates.pop(nid, None)
+            if not released:
+                return
 
-    def _can_reclaim_full_host_duplicate(self, node: UnifiedTreeNode) -> bool:
+    def _can_reclaim_full_host_duplicate(
+        self, node: UnifiedTreeNode, require_host_subtree_leaf: bool = False
+    ) -> bool:
         """Full on both tiers, no in-flight DMA, no Full host lock; checked
         live because tracking may be stale."""
         cd = node.component_data[BASE_COMPONENT_TYPE]
@@ -2303,9 +2322,15 @@ class UnifiedTreeCore(UnifiedTreeCoreInterface):
         if (
             not self._is_full_host_value_settled(node)
             or node.load_back_pending_id is not None
+            or cd.host_lock_ref != 0
         ):
             return False
-        return cd.host_lock_ref == 0
+        if require_host_subtree_leaf and any(
+            child.component_data[BASE_COMPONENT_TYPE].host_value is not None
+            for child in node.children.values()
+        ):
+            return False
+        return True
 
     def _release_full_host_duplicate(
         self,

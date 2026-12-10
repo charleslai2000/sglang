@@ -31,6 +31,7 @@ import requests
 
 MODEL_DIR = "/data/sglang-hicache/gemma4-12b/model"
 SERVED_CONTEXT = int(os.environ.get("T013_SERVED_CONTEXT", "32768"))
+GENERATED_TOKENS = int(os.environ.get("L2_GENERATED_TOKENS", "1"))
 PROBE_DIR = os.path.dirname(os.path.abspath(__file__))
 
 
@@ -193,35 +194,35 @@ def main() -> None:
         int(x) for x in os.environ.get("L2_SUFFIXES", "").split(",") if x.strip()
     ]
 
-    gen("prime", ids, 1)
-    device = gen("device", cont, 1, logprob_start=target)
-    gen("device-greedy", ids, 8)
+    gen("prime", ids, GENERATED_TOKENS)
+    device = gen("device", cont, GENERATED_TOKENS, logprob_start=target)
+    gen("device-greedy", ids, GENERATED_TOKENS)
     # Mirror the restore-side sequence exactly: the restored continuation is
     # scored after a pass that recomputes the final prompt token, so the device
     # reference must be taken after the same pass or the comparison confounds
     # demotion/restore with the recompute-insert.
-    device2 = gen("device-2", cont, 1, logprob_start=target)
+    device2 = gen("device-2", cont, GENERATED_TOKENS, logprob_start=target)
     # Ascending: each pass relies on restored KV strictly older than its own
     # recomputed suffix, so a smaller-n pass must not have repaired it first.
     for n in suffixes:
-        gen(f"device-suffix-{n}", cont, 1, logprob_start=target - n)
+        gen(f"device-suffix-{n}", cont, GENERATED_TOKENS, logprob_start=target - n)
     vocab = len(tokenizer)
     bos = tokenizer.bos_token_id or 2
     for i in range(filler_count):
         filler = filler_ids(filler_tokens, i + 1, vocab, bos)
-        gen(f"filler-{i}", filler, 1)
+        gen(f"filler-{i}", filler, GENERATED_TOKENS)
     # Score the original target immediately after pressure. Do not issue a
     # prompt-only/generation request first: that can recompute and repopulate
     # L1, making a later cached_tokens value look like an L2 restore hit.
-    restored = gen("restored", cont, 1, logprob_start=target)
+    restored = gen("restored", cont, GENERATED_TOKENS, logprob_start=target)
     for n in suffixes:
         # These are post-primary diagnostics; each may warm/recompute part of
         # the target and must not be used as evidence for the primary restore.
-        gen(f"restored-suffix-{n}", cont, 1, logprob_start=target - n)
+        gen(f"restored-suffix-{n}", cont, GENERATED_TOKENS, logprob_start=target - n)
     # Second consumption of the same prefix for repeatability, after recording
     # the primary no-intervening-request result.
-    repeat = gen("restored-repeat", cont, 1, logprob_start=target)
-    gen("restored-greedy", ids, 8)
+    repeat = gen("restored-repeat", cont, GENERATED_TOKENS, logprob_start=target)
+    gen("restored-greedy", ids, GENERATED_TOKENS)
 
     def values(rows):
         return [r for r in (rows or []) if r is not None]
@@ -247,6 +248,7 @@ def main() -> None:
         "continuation_sha256": sha(cont),
         "filler_tokens": filler_tokens,
         "filler_count": filler_count,
+        "generated_tokens_per_request": GENERATED_TOKENS,
         "filler_prompts": [
             {"tag": p["tag"], "sha256": p["request_sha256"], "cached": p["cached_tokens"]}
             for p in passes
