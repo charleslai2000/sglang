@@ -1,0 +1,6 @@
+start=2026-12-10T06:38:42Z
+commit=6bb6a4e639890322a07812f59bc60876a6184a3f
+command=EXPECTED_FILLER_COUNT=8 FULL_TOKENS=16384 SWA_TOKENS=12288 HCSIZE=2 TARGET_TOKENS=4096 FILLER_TOKENS=4096 FILLER_COUNT=8 GENERATED_TOKENS=1 PORT=30596 bash runs/run-l2-baseline.sh
+expected=8 independent 4096 fillers; controlled rejection before probe when host workset exceeds either Host pool
+result=POOL_OR_WORKSET_GUARD_FAILED, no requests sent
+cleanup=wrapper reaped service; port closed, GPU 1 MiB/0%, lock released
