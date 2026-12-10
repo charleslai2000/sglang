@@ -1,0 +1,26 @@
+purpose=Run the Rust radix-tree library unit tests for the current Full/SWA reclaim and load-back pin changes
+command=source /home/ubuntu/venvs/sglang-v1.0-m02/bin/activate; export PYTHONPATH=$ROOT/python PYTHONNOUSERSITE=1; compute torch_build_configuration environment from the active torch and rust/sglang-radix-tree/torch_compat.h; timeout --signal=TERM --kill-after=30s 900s cargo test --manifest-path rust/sglang-radix-tree/Cargo.toml --release --lib --no-default-features
+start=scheduled 2026-12-10
+expected=all rust library unit tests compile and pass, or preserve exact toolchain failure in cargo-test.log
+exit=101
+end=2026-12-10T12:30:26+00:00
+exit=101
+end=2026-12-10T12:34:46+00:00
+exit=101
+end=2026-12-10T12:35:12+00:00
+exit=101
+end=2026-12-10T12:37:24+00:00
+exit=101
+end=2026-12-10T12:38:47+00:00
+exit=101
+end=2026-12-10T12:42:23+00:00
+exit=101
+end=2026-12-10T12:44:08+00:00
+exit=101
+end=2026-12-10T12:47:26+00:00
+exit=101
+end=2026-12-10T12:49:12+00:00
+focused_exit=0
+end=2026-12-10T12:51:03+00:00
+clean_exit=0
+end=2026-12-10T12:52:02+00:00

@@ -1,0 +1,10 @@
+M03 matched L1 vs L1+L2 benchmark intent
+workload: official one_batch_server, batch=32, distinct random prompts, seed=42, input=1024 tokens, output=128, repeatable paired cell
+compute: frozen Gemma4 12B Q4_0 GGUF, Humming, fused eligible Q6_K head+fallback, FP8 E5M2 KV, CTA2, full decode graph bs32, chunked prefill 2048
+pools: preserve M02 production SWA=40960; request max_total_tokens=1146880; static fraction=.96; omit explicit hicache ratio so default=2.0 auto-sizes within default host-memory fraction=0.8 after reserve; record actual Full/SWA/Host capacities
+only treatment: L1 arm has HiCache off; L1+L2 arm has native HiCache write_through, kernel/page_first, host mode cache, default ratio=2 with memory guard, no L3 storage backend; duplicate reclaim disabled in both arms via default-off policy and explicit benchmark override
+pools: requested max_total_tokens=1146880; accepted M02 server_info reports actual Full=1123829 and SWA=40960; paired runner requires those actual capacities in both arms
+output_acceptance: --disable-ignore-eos allows early stops; require all 32 requests complete without client/finish-reason errors, record actual output tokens and early-stop count, and require both values match between arms (not necessarily 4096 tokens/zero early stops)
+Runner: runs/run-matched-l1-l2-performance.sh; starts/stops service per arm and wraps the official one_batch_server only to capture its seeded input token IDs; no custom workload replaces it
+preflight: inspect prior jobs, port, GPU, and /tmp/f1-r16b-gpu-exclusive.lock; never overlap GPU cells. GPU authorization is per project Goal. Each cell bound 3600s server + 1800s benchmark, durable logs and process-tree cleanup
+acceptance: client exit 0, 32 completed requests/no failed requests, exact same prompt-token fixture hash and launcher compute settings, actual pool/config identity recorded, L3 disabled and source/binary identity for L2, full cleanup

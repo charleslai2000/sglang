@@ -309,6 +309,7 @@ fn host_drivers_forward_component_actions_in_order() {
                 &mut device_frees,
                 &mut host_frees,
                 &mut actions,
+                /* preserve_host_prefix_closure = */ false,
             );
         } else {
             FullComponent.drive_host_eviction(

@@ -1,0 +1,6 @@
+arm=l1-l2 port=31651 hicache=1 start=2026-12-10T17:13:34+00:00
+head=eeb59a19dabcbe137ae31c1d52e2b5c936612b2d
+hicache_ratio_argument=omitted; default ratio and host-memory auto-sizing apply
+dataset=/data/sglang-hicache/datasets/ShareGPT_V3_unfiltered_cleaned_split.json
+expected_device_capacity=Full:1123829 SWA:40960 (M02 accepted server_info)
+server_process_group=136281

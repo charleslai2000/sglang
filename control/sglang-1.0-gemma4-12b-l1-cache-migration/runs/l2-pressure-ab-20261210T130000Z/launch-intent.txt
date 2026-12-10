@@ -1,0 +1,9 @@
+M03 diagnostic pressure A/B; production M02 pool settings remain unchanged.
+
+Planned serial cells (same model/compute/pools/workset; only duplicate-reclaim switch differs):
+- reclaim ON: WRITE_POLICY=write_through PRESSURE_MODE=1 FULL_TOKENS=16384 SWA_TOKENS=12288 HCSIZE=2 TARGET_TOKENS=4096 FILLER_TOKENS=4096 FILLER_COUNT=8 EXPECTED_FILLER_COUNT=8 GENERATED_TOKENS=1 EXPECTED_DUPLICATE_RECLAIM=1 SGLANG_HICACHE_SKIP_HOST_DUPLICATE_RECLAIM=0
+- reclaim OFF: same configuration with EXPECTED_DUPLICATE_RECLAIM=0 and SGLANG_HICACHE_SKIP_HOST_DUPLICATE_RECLAIM=1
+
+Each individual sequence (target/filler plus one generated token) must fit both actual host pools and served context. Aggregate workset is 36,873 tokens, deliberately over Full Host=32,769 and SWA Host=24,577 to trigger pressure. Diagnostic capacities only; frozen production SWA pool remains 40,960. Expected acceptance per cell: real requests sent; server_info confirms no L3; source fingerprint equals official loader digest; restore scored data exactly matches; on metric delta >0, off metric delta=0; process tree/port/GPU/lock cleaned.
+
+Recheck before each cell: no model server/probe, no listener on 30596, GPU idle, /tmp/f1-r16b-gpu-exclusive.lock unowned. Wrapper command and timestamp will be appended at launch. Workload timeout: runner server 3,600s, probe 2,400s, outer wrapper 4,800s with cleanup.

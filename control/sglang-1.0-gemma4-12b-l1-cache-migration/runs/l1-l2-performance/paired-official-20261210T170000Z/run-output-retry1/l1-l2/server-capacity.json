@@ -1,0 +1,40 @@
+{
+  "enable_hierarchical_cache": true,
+  "hicache_write_policy": "write_through",
+  "hicache_io_backend": "kernel",
+  "hicache_mem_layout": "page_first",
+  "hicache_host_memory_mode": "cache",
+  "hicache_storage_backend": null,
+  "hicache_ratio": 0.2749736754072206,
+  "hicache_host_memory_fraction": 0.8,
+  "max_total_tokens": 1146880,
+  "token_capacity": 1123829,
+  "token_capacity_swa": 40960,
+  "token_capacity_window": {
+    "window_1023": 40960
+  },
+  "max_running_requests": 32,
+  "chunked_prefill_size": 2048,
+  "kv_cache_dtype": "fp8_e5m2",
+  "cuda_graph_backend_decode": "full",
+  "cuda_graph_max_bs_decode": 32,
+  "context_length": 32768,
+  "mem_fraction_static": 0.96,
+  "swa_full_tokens_ratio": 0.8,
+  "hicache_expected": true,
+  "host_capacity_full": 309024,
+  "host_memory_full_gb": 2.53,
+  "allocated_ratio_full": 0.2749742176078389,
+  "host_capacity_swa": 11263,
+  "host_memory_swa_gb": 1.85,
+  "allocated_ratio_swa": 0.2749755859375,
+  "effective_ratio_from_allocated_pools": 0.2749742176078389,
+  "hicache_auto_sizing": {
+    "requested_ratio": 2.0,
+    "effective_ratio_from_allocated_pools": 0.2749742176078389,
+    "logged_requested_ratio": 2.0,
+    "logged_effective_ratio": 0.2749742176078389,
+    "host_budget_gib_per_rank": 4.3,
+    "evidence": "server log resolved the default requested ratio of 2.0 to this effective ratio and actual allocated pools"
+  }
+}

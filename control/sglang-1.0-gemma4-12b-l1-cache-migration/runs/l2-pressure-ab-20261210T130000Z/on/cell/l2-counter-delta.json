@@ -1,0 +1,8 @@
+{
+  "sglang:hicache_backup_bytes_total{cache_type=\"UnifiedRadixCache\",dp_rank=\"0\",pp_rank=\"0\",tp_rank=\"0\"}": 4841799680.0,
+  "sglang:hicache_backup_tokens_total{cache_type=\"UnifiedRadixCache\",dp_rank=\"0\",pool=\"kv\",pp_rank=\"0\",tp_rank=\"0\"}": 36920.0,
+  "sglang:hicache_backup_tokens_total{cache_type=\"UnifiedRadixCache\",dp_rank=\"0\",pool=\"swa\",pp_rank=\"0\",tp_rank=\"0\"}": 27706.0,
+  "sglang:load_back_bytes_total{cache_type=\"UnifiedRadixCache\",dp_rank=\"0\",pp_rank=\"0\",tp_rank=\"0\"}": 369090560.0,
+  "sglang:load_back_tokens_total{cache_type=\"UnifiedRadixCache\",dp_rank=\"0\",pool=\"kv\",pp_rank=\"0\",tp_rank=\"0\"}": 4095.0,
+  "sglang:load_back_tokens_total{cache_type=\"UnifiedRadixCache\",dp_rank=\"0\",pool=\"swa\",pp_rank=\"0\",tp_rank=\"0\"}": 2048.0
+}

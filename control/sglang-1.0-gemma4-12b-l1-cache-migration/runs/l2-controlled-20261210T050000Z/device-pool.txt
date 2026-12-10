@@ -1,0 +1,6 @@
+full_device_actual=16384
+swa_device_actual=12288
+full_host_actual=32769
+swa_host_actual=24577
+workset_tokens_including_generation=20485
+host_workset_ok=1

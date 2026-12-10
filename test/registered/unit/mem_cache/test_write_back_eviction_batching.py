@@ -440,6 +440,7 @@ class _WriteBackBatchingSuite:
             swa_host_tokens=BATCH_TOKENS,
             sliding_window=3 * PAGE,
             enable_kv_cache_events=True,
+            skip_full_duplicate_reclaim=False,
         )
         seq = batch_seqs(0)[0]
         insert_hybrid_seq(cache, allocator, seq[:PAGE])
@@ -464,7 +465,9 @@ class _WriteBackBatchingSuite:
         copied = cache.ongoing_write_through[leaf].publish_node_ids
         self.assertIn(parent, copied)
         cache.tree_core.mark_write_back_queued(leaf, copied)
-        self.assertEqual(cache.evict_host(PAGE), PAGE)
+        self.assertEqual(
+            cache.evict_host(PAGE, skip_duplicate_reclaim=False), PAGE
+        )
         self.assertFalse(cache.tree_core.is_backuped(parent))
         removed = [
             event

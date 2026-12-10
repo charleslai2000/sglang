@@ -193,6 +193,8 @@ def main() -> None:
             "cached_tokens": meta.get("cached_tokens"),
             "cached_tokens_details": meta.get("cached_tokens_details"),
             "transfer_counter_lines": counter_lines,
+            "time_to_first_token_ms": meta.get("time_to_first_token_ms"),
+            "ttft": meta.get("ttft"),
             "output_ids": payload.get("output_ids") or meta.get("output_ids"),
             "input_logprobs": meta.get("input_token_logprobs"),
             "input_top_logprobs": meta.get("input_top_logprobs"),
@@ -240,6 +242,7 @@ def main() -> None:
         filler = filler_ids(filler_tokens, i + 1, vocab, bos)
         gen(f"filler-{i}", filler, GENERATED_TOKENS)
         residency.append({"after": f"filler-{i}", **residency_snapshot(f"filler-{i}")})
+
     # Score the original target immediately after pressure. Do not issue a
     # prompt-only/generation request first: that can recompute and repopulate
     # L1, making a later cached_tokens value look like an L2 restore hit.
@@ -266,18 +269,27 @@ def main() -> None:
         )
 
     pa, pb = [lp(r) for r in a], [lp(r) for r in b]
+    by_tag = lambda tag: next(p for p in passes if p["tag"] == tag)
     diffs = [
         (i, x, y)
         for i, (x, y) in enumerate(zip(pa, pb))
         if x is not None and y is not None and x != y
     ]
     report = {
+        "run_identity": {
+            "pid": os.getpid(),
+            "python": sys.executable,
+            "torch_version": __import__("torch").__version__,
+            "rust_backend": os.environ.get("SGLANG_UNIFIED_RADIX_TREE_CORE_BACKEND"),
+            "rust_build_mode": os.environ.get("SGLANG_RUST_BUILD_MODE"),
+        },
         "target_tokens": target,
         "prompt_sha256": sha(ids),
         "continuation_sha256": sha(cont),
         "filler_tokens": filler_tokens,
         "filler_count": filler_count,
         "generated_tokens_per_request": GENERATED_TOKENS,
+        "expected_restore": os.environ.get("L2_REQUIRE_RESTORE", "1") == "1",
         "filler_prompts": [
             {"tag": p["tag"], "sha256": p["request_sha256"], "cached": p["cached_tokens"]}
             for p in passes
@@ -285,6 +297,14 @@ def main() -> None:
         ],
         "passes": passes,
         "residency_snapshots": residency,
+        "ttft_summary": {
+            tag: {
+                "elapsed_s": by_tag(tag)["elapsed_s"],
+                "time_to_first_token_ms": by_tag(tag)["time_to_first_token_ms"],
+                "ttft": by_tag(tag)["ttft"],
+            }
+            for tag in ("device", "restored")
+        },
         "correctness": {
             "device_scored_positions": len(a),
             "restored_scored_positions": len(b),
@@ -309,9 +329,6 @@ def main() -> None:
             ],
         },
     }
-    def by_tag(tag):
-        return next(p for p in passes if p["tag"] == tag)
-
     def compare_tail(dev_tag, res_tag, n=64):
         dd = [lp(r) for r in values(by_tag(dev_tag)["input_logprobs"])[-n:]]
         rr = [lp(r) for r in values(by_tag(res_tag)["input_logprobs"])[-n:]]
@@ -352,14 +369,13 @@ def main() -> None:
         for n in suffixes
     }
     c = report["correctness"]
-    c["pass"] = all(
-        (
-            c["device_full_hit"],
-            c["restored_full_hit"],
-            c["logprobs_equal"],
-            c["top5_equal"],
-            c["greedy_ids_equal"],
-        )
+    expected_restore = report["expected_restore"]
+    c["pass"] = c["device_full_hit"] and c["greedy_ids_equal"] and (
+        c["restored_full_hit"]
+        and c["logprobs_equal"]
+        and c["top5_equal"]
+        if expected_restore
+        else not c["restored_full_hit"]
     )
     os.makedirs(os.path.dirname(out_path), exist_ok=True)
     with open(out_path, "w") as handle:

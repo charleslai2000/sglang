@@ -1,0 +1,21 @@
+[transformers] The tokenizer you are loading from '/data/sglang-hicache/gemma4-12b/model' with an incorrect regex pattern: https://huggingface.co/mistralai/Mistral-Small-3.1-24B-Instruct-2503/discussions/84#69121093e8b480e709447d5e. This will lead to incorrect tokenization. You should set the `fix_mistral_regex=True` flag when loading this tokenizer to fix this issue.
+max_running_requests_per_dp=32
+num_dp_ranks=1
+skip_max_running_requests_threshold=32
+skip_token_capacity_threshold=1123829
+#Input tokens: 32768
+#Output tokens: 4096
+batch size: 32
+input_len: 1024
+output_len: 128
+latency: 13.22 s
+input throughput: 3124.63 tok/s
+output throughput: 1474.21 tok/s
+last_ttft: 10.49 s
+last generation throughput: 1497.84 tok/s
+cache hit rate: 0.0002
+total output tokens: 4096 (requested 4096)
+early-stopped requests: 0/32
+steady-state output throughput: 1475.27 tok/s over a 2.73 s full-batch window
+
+Results are saved to /home/ubuntu/workspaces/3rdparty/sglang-1.0/control/sglang-1.0-gemma4-12b-l1-cache-migration/runs/l1-l2-performance/paired-official-20261210T170000Z/run-output-retry1/l1/one-batch.jsonl

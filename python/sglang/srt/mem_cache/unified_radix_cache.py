@@ -1914,15 +1914,28 @@ class UnifiedRadixCache(BasePrefixCache):
             self.components[ct].free_host_values(host_frees.pop(ct))
 
     def evict_host(
-        self, num_tokens: int, component_type: ComponentType = BASE_COMPONENT_TYPE
+        self,
+        num_tokens: int,
+        component_type: ComponentType = BASE_COMPONENT_TYPE,
+        *,
+        skip_duplicate_reclaim: Optional[bool] = None,
     ) -> int:
         """Evict host resources for a specific component to free host pool space."""
         if self.host_memory_mode == "buffer_only":
             # The tree never holds host values in buffer mode, and staging
             # is operation-owned (freed at each ack): nothing is evictable.
             return 0
-        result = self.tree_core.drive_host_eviction(component_type, num_tokens)
+        result = self.tree_core.drive_host_eviction(
+            component_type, num_tokens, skip_duplicate_reclaim=skip_duplicate_reclaim
+        )
         self._apply_eviction_result(result)
+        if (
+            self.metrics_collector is not None
+            and result.duplicate_reclaimed_tokens > 0
+        ):
+            self.metrics_collector.increment_host_duplicate_reclaimed_tokens(
+                result.duplicate_reclaimed_tokens
+            )
         return result.tracker.get(component_type, 0)
 
     # ---- Decode retraction ----

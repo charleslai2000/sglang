@@ -1,0 +1,2 @@
+[2026-12-10 17:16:16 PID136424] Allocating full hierarchical KV host pool: 309024 tokens, 2.53 GB host memory.
+[2026-12-10 17:16:18 PID136424] Allocating swa hierarchical KV host pool: 11263 tokens, 1.85 GB host memory.

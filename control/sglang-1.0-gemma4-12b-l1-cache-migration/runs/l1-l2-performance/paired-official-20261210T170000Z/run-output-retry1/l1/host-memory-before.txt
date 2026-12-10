@@ -1,0 +1,4 @@
+MemTotal:       32906588 kB
+MemAvailable:   24869944 kB
+Mlocked:           27320 kB
+Shmem:              2000 kB
