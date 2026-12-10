@@ -608,10 +608,10 @@ class UnifiedTreeCore(UnifiedTreeCoreInterface):
             )
             for ct in self.component_types
         }
-        # Full KV on both tiers -> redundant host copy, reclaimed first by
-        # write_back; insertion-ordered dict keeps victims TP-deterministic.
+        # Full KV on both tiers -> redundant host copy, reclaimed first under
+        # host pressure; insertion-ordered dict keeps victims TP-deterministic.
         self.full_host_duplicates: dict[NodeId, UnifiedTreeNode] = {}
-        # Rolling digest of reclaim victim ids, cross-checked across TP ranks.
+        # Rolling digest of Full reclaim victim ids, cross-checked across TP ranks.
         self.write_back_duplicate_reclaim_digest: int = 0
 
         self._empty_device_indices = torch.empty(

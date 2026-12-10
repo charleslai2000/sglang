@@ -636,6 +636,7 @@ pub struct UnifiedTreeCore<K: ChildKeyType> {
     pub(crate) evictable_host_leaves: NodeSet,
     /// Full has no device LRU; track host/device duplicates in insertion order.
     pub(crate) full_coexisting_host_nodes: NodeSet,
+    /// Order-sensitive reclaim digest, cross-checked across TP ranks.
     pub(crate) write_back_coexist_reclaim_digest: i64,
     write_back_queued_count: usize,
     /// Present only during a device-eviction step, including its cascades.

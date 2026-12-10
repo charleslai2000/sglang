@@ -783,8 +783,8 @@ class UnifiedTreeCoreInterface(ABC):
         """
         ...
 
-    # Order-sensitive digest of write_back duplicate-reclaim victim ids,
-    # cross-checked across TP ranks; cores that never reclaim keep 0.
+    # Order-sensitive digest of Full duplicate-reclaim victim ids, cross-checked
+    # across TP ranks; cores that never reclaim keep 0.
     write_back_duplicate_reclaim_digest: int = 0
 
     @abstractmethod
