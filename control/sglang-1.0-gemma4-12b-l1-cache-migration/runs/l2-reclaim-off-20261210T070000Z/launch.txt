@@ -1,0 +1,4 @@
+command=SGLANG_HICACHE_SKIP_HOST_DUPLICATE_RECLAIM=1 FULL_TOKENS=16384 SWA_TOKENS=12288 HCSIZE=2 TARGET_TOKENS=4096 FILLER_TOKENS=4096 FILLER_COUNT=4 GENERATED_TOKENS=1 PORT=30596 runs/run-l2-baseline.sh control/sglang-1.0-gemma4-12b-l1-cache-migration/runs/l2-reclaim-off-20261210T070000Z
+reclaim=OFF (skip switch=1)
+start=2026-12-10T05:49:32+00:00
+expected=same no-L3 restore correctness, per-tier attribution, capacities, cleanup; timeout=3600s

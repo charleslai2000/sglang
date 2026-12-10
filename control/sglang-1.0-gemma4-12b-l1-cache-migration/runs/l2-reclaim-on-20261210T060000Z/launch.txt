@@ -1,0 +1,4 @@
+command=FULL_TOKENS=16384 SWA_TOKENS=12288 HCSIZE=2 TARGET_TOKENS=4096 FILLER_TOKENS=4096 FILLER_COUNT=4 GENERATED_TOKENS=1 PORT=30596 runs/run-l2-baseline.sh control/sglang-1.0-gemma4-12b-l1-cache-migration/runs/l2-reclaim-on-20261210T060000Z
+reclaim=ON (SGLANG_HICACHE_SKIP_HOST_DUPLICATE_RECLAIM=0)
+start=2026-12-10T05:42:37+00:00
+expected=host restore correctness; reclaim counters if exposed; cleanup service; timeout=3600s
