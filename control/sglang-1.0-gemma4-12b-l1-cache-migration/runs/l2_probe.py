@@ -118,6 +118,19 @@ def main() -> None:
     session = wait_health(port)
     passes = []
 
+    def residency_snapshot(tag):
+        """Read-only scheduler inspection; never performs a cache match/touch."""
+        try:
+            response = session.get(
+                f"http://127.0.0.1:{port}/debug/unified-cache-residency",
+                timeout=5,
+            )
+            if response.status_code == 200:
+                return {"available": True, "data": response.json()}
+        except requests.RequestException:
+            pass
+        return {"available": False, "reason": "no read-only residency endpoint"}
+
     def log_offset():
         try:
             return len(open(log_path, errors="ignore").read())
@@ -222,9 +235,11 @@ def main() -> None:
         gen(f"device-suffix-{n}", cont, GENERATED_TOKENS, logprob_start=target - n)
     vocab = len(tokenizer)
     bos = tokenizer.bos_token_id or 2
+    residency = [{"after": "device-reference", **residency_snapshot("before-pressure")}]
     for i in range(filler_count):
         filler = filler_ids(filler_tokens, i + 1, vocab, bos)
         gen(f"filler-{i}", filler, GENERATED_TOKENS)
+        residency.append({"after": f"filler-{i}", **residency_snapshot(f"filler-{i}")})
     # Score the original target immediately after pressure. Do not issue a
     # prompt-only/generation request first: that can recompute and repopulate
     # L1, making a later cached_tokens value look like an L2 restore hit.
@@ -269,6 +284,7 @@ def main() -> None:
             if p["tag"].startswith("filler-")
         ],
         "passes": passes,
+        "residency_snapshots": residency,
         "correctness": {
             "device_scored_positions": len(a),
             "restored_scored_positions": len(b),
