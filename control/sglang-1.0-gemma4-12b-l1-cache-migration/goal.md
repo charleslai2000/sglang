@@ -1,6 +1,6 @@
 # M03 — Gemma4 12B L2 Host Cache migration
 
-Status: ACTIVE
+Status: DONE
 
 ## Goal
 On the `v1.0-3090-gemma4` branch, establish the actual native SGLang v1.0 L1+L2 HiCache behavior on top of the user-frozen M02 production configuration, with L3 disabled. Preserve the official `UnifiedRadixCache`, `UnifiedTreeCore`, `HybridCacheController`, resource ownership model, and current component/pool architecture. Compare exact v1 code against historical r60/r61 and accepted T019.2 evidence, then narrowly fill confirmed gaps using existing mechanisms. Validate L2 Host↔Device restoration, Full/SWA bytes and lifetimes, capacity pressure, duplicate reclamation, write_back reserve/backup bounds, and asynchronous cancellation/ownership. Finish paired L1 vs L1+L2 performance cells on fixed workloads. No new cache algorithm and no L3 Extent migration.
