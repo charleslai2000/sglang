@@ -202,13 +202,18 @@ def main() -> None:
     for i in range(filler_count):
         filler = filler_ids(filler_tokens, i + 1, vocab, bos)
         gen(f"filler-{i}", filler, 1)
-    for n in suffixes:
-        gen(f"restored-suffix-{n}", cont, 1, logprob_start=target - n)
-    gen("restored-greedy", ids, 8)
+    # Score the original target immediately after pressure. Do not issue a
+    # prompt-only/generation request first: that can recompute and repopulate
+    # L1, making a later cached_tokens value look like an L2 restore hit.
     restored = gen("restored", cont, 1, logprob_start=target)
-    # Second consumption of the same restored prefix with nothing in between:
-    # exact here proves the first pass raced an in-flight H->D copy.
+    for n in suffixes:
+        # These are post-primary diagnostics; each may warm/recompute part of
+        # the target and must not be used as evidence for the primary restore.
+        gen(f"restored-suffix-{n}", cont, 1, logprob_start=target - n)
+    # Second consumption of the same prefix for repeatability, after recording
+    # the primary no-intervening-request result.
     repeat = gen("restored-repeat", cont, 1, logprob_start=target)
+    gen("restored-greedy", ids, 8)
 
     def values(rows):
         return [r for r in (rows or []) if r is not None]
