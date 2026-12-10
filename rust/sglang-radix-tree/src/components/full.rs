@@ -210,40 +210,67 @@ impl<K: ChildKeyType> TreeComponent<K> for FullComponent {
         device_frees: &mut HashMap<ComponentType, Vec<Tensor>>,
         host_frees: &mut HashMap<ComponentType, Vec<Tensor>>,
         cache_actions: &mut CacheActions,
+        preserve_host_prefix_closure: bool,
     ) {
-        for spare_imminent_demotes in [true, false] {
+        let max_passes = if preserve_host_prefix_closure {
+            tree_core.arena.len().max(1)
+        } else {
+            1
+        };
+        for _ in 0..max_passes {
             if tracker[&FULL] >= num_tokens {
-                break;
+                return;
             }
-            let candidates: Vec<NodeIdx_> = tree_core.full_coexisting_host_nodes.iter().collect();
-            for node_id in candidates {
+            let mut released_in_pass = false;
+            for spare_imminent_demotes in [true, false] {
                 if tracker[&FULL] >= num_tokens {
                     break;
                 }
-                let node = tree_core.arena.node(node_id);
-                // Queued victims count as demoted.
-                if !node.has_device_value(FULL)
-                    || !node.has_host_value(FULL)
-                    || node.write_back_queued
-                {
+                let candidates: Vec<NodeIdx_> =
+                    tree_core.full_coexisting_host_nodes.iter().collect();
+                for node_id in candidates {
+                    if tracker[&FULL] >= num_tokens {
+                        break;
+                    }
+                    // Reborrow the arena for each candidate so a release can
+                    // mutate the cache tree before the next candidate is read.
+                    let node = tree_core.arena.node(node_id);
+                    // Queued victims count as demoted.
+                    if !node.has_device_value(FULL)
+                        || !node.has_host_value(FULL)
+                        || node.write_back_queued
+                    {
+                        tree_core.full_coexisting_host_nodes.discard(node_id);
+                        continue;
+                    }
+                    if spare_imminent_demotes && tree_core.is_device_walk_candidate_(node_id) {
+                        continue;
+                    }
+                    if preserve_host_prefix_closure
+                        && node
+                            .children
+                            .values()
+                            .any(|child| tree_core.arena.node(*child).has_host_value(FULL))
+                    {
+                        continue;
+                    }
+                    if !tree_core.can_reclaim_coexisting_host_value_(node_id, FULL) {
+                        continue;
+                    }
+                    tree_core.release_coexisting_host_value_(
+                        node_id,
+                        FULL,
+                        tracker,
+                        device_frees,
+                        host_frees,
+                        cache_actions,
+                    );
                     tree_core.full_coexisting_host_nodes.discard(node_id);
-                    continue;
+                    released_in_pass = true;
                 }
-                if spare_imminent_demotes && tree_core.is_device_walk_candidate_(node_id) {
-                    continue;
-                }
-                if !tree_core.can_reclaim_coexisting_host_value_(node_id, FULL) {
-                    continue;
-                }
-                tree_core.release_coexisting_host_value_(
-                    node_id,
-                    FULL,
-                    tracker,
-                    device_frees,
-                    host_frees,
-                    cache_actions,
-                );
-                tree_core.full_coexisting_host_nodes.discard(node_id);
+            }
+            if !released_in_pass {
+                return;
             }
         }
     }

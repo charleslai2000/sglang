@@ -3319,7 +3319,7 @@ impl<K: ChildKeyType> UnifiedTreeCore<K> {
         if let Some(component) = self.try_component_by_type_(component_type) {
             // The drive gates on the driven component's entry, so seed it.
             result.tracker.insert(component_type, 0);
-            if self.is_write_back
+            if component_type == BASE_COMPONENT_TYPE
                 && !(skip_full_duplicate_reclaim && component_type == BASE_COMPONENT_TYPE)
             {
                 component.reclaim_coexisting_host_values(
@@ -3329,6 +3329,7 @@ impl<K: ChildKeyType> UnifiedTreeCore<K> {
                     &mut result.device_frees,
                     &mut result.host_frees,
                     &mut result.cache_actions,
+                    /* preserve_host_prefix_closure = */ !self.is_write_back,
                 );
             }
             component.drive_host_eviction(
