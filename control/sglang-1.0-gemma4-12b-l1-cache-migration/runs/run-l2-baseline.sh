@@ -75,7 +75,7 @@ printf 'full_actual=%s\nswa_actual=%s\n' "$FULL_ACTUAL" "$SWA_ACTUAL" >"$OUT/dev
 if [[ ! $FULL_ACTUAL =~ ^[0-9]+$ || ! $SWA_ACTUAL =~ ^[0-9]+$ || $FULL_ACTUAL -ge $((TARGET+FILLER_TOKENS*FILLER_COUNT)) ]]; then echo "POOL_OR_PRESSURE_GUARD_FAILED full=$FULL_ACTUAL swa=$SWA_ACTUAL" >"$OUT/status.txt"; exit 2; fi
 if ! grep -q '"hicache_storage_backend":null' "$OUT/cell/server-info.json" && ! grep -q '"hicache_storage_backend": null' "$OUT/cell/server-info.json"; then echo L3_BACKEND_NOT_NULL >"$OUT/status.txt"; exit 3; fi
 printf 'device_pressure_ok=1\nworkload_tokens=%s\n' "$((TARGET+FILLER_TOKENS*FILLER_COUNT))" >>"$OUT/device-pool.txt"
-export L2_TARGET_TOKENS="$TARGET" L2_FILLER_TOKENS="$FILLER_TOKENS" L2_FILLER_COUNT="$FILLER_COUNT" T013_SERVER_LOG="$LOG"
+export L2_TARGET_TOKENS="$TARGET" L2_FILLER_TOKENS="$FILLER_TOKENS" L2_FILLER_COUNT="$FILLER_COUNT" L2_SUFFIXES="${L2_SUFFIXES:-1,2,4,8,64}" T013_SERVER_LOG="$LOG"
 export PYTHONPATH="$ROOT/python:$AOT:$RUNS" PYTHONNOUSERSITE=1
 /usr/bin/timeout --signal=TERM --kill-after=30s 2400s "$VENV/bin/python" "$RUNS/l2_probe.py" "$PORT" "$OUT/l2.json" >"$OUT/l2.log" 2>&1 || { echo L2_PROBE_FAILED >"$OUT/status.txt"; exit 4; }
 cp "$OUT/l2.json" "$OUT/l2-probe-raw.json"
