@@ -158,6 +158,19 @@ def main() -> None:
             segment = open(log_path, errors="ignore").read()[offset:]
         except OSError:
             segment = ""
+        counter_lines = [
+            line.strip()
+            for line in segment.splitlines()
+            if any(
+                marker in line
+                for marker in (
+                    "load_back_num_bytes",
+                    "load_back_num_tokens",
+                    "backup_num_bytes",
+                    "backup_num_tokens",
+                )
+            )
+        ]
         record = {
             "tag": tag,
             "request_tokens": len(request_ids),
@@ -166,6 +179,7 @@ def main() -> None:
             "prompt_tokens": meta.get("prompt_tokens"),
             "cached_tokens": meta.get("cached_tokens"),
             "cached_tokens_details": meta.get("cached_tokens_details"),
+            "transfer_counter_lines": counter_lines,
             "output_ids": payload.get("output_ids") or meta.get("output_ids"),
             "input_logprobs": meta.get("input_token_logprobs"),
             "input_top_logprobs": meta.get("input_top_logprobs"),
