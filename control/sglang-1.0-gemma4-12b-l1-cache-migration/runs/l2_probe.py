@@ -30,6 +30,7 @@ import time
 import requests
 
 MODEL_DIR = "/data/sglang-hicache/gemma4-12b/model"
+SERVED_CONTEXT = int(os.environ.get("T013_SERVED_CONTEXT", "32768"))
 PROBE_DIR = os.path.dirname(os.path.abspath(__file__))
 
 
@@ -123,6 +124,11 @@ def main() -> None:
             return 0
 
     def gen(tag, request_ids, max_new, logprob_start=None):
+        if len(request_ids) + max_new > SERVED_CONTEXT:
+            raise ValueError(
+                f"{tag} exceeds served context: input={len(request_ids)} "
+                f"output={max_new} context={SERVED_CONTEXT}"
+            )
         offset = log_offset()
         body = {
             "input_ids": request_ids,
