@@ -132,6 +132,7 @@ def main() -> None:
         offset = log_offset()
         body = {
             "input_ids": request_ids,
+            "return_cached_tokens_details": True,
             "sampling_params": {
                 "temperature": 0.0,
                 "max_new_tokens": max_new,
@@ -163,6 +164,7 @@ def main() -> None:
             "elapsed_s": round(time.time() - started, 3),
             "prompt_tokens": meta.get("prompt_tokens"),
             "cached_tokens": meta.get("cached_tokens"),
+            "cached_tokens_details": meta.get("cached_tokens_details"),
             "output_ids": payload.get("output_ids") or meta.get("output_ids"),
             "input_logprobs": meta.get("input_token_logprobs"),
             "input_top_logprobs": meta.get("input_top_logprobs"),
@@ -255,7 +257,9 @@ def main() -> None:
             "device_scored_positions": len(a),
             "restored_scored_positions": len(b),
             "device_cached": device["cached_tokens"],
+            "device_cache_details": device.get("cached_tokens_details"),
             "restored_cached": restored["cached_tokens"],
+            "restored_cache_details": restored.get("cached_tokens_details"),
             "device_full_hit": device["cached_tokens"] == len(ids),
             "restored_full_hit": (restored["cached_tokens"] or 0) >= len(ids) - 1,
             "logprobs_equal": a == b and len(a) >= 50 and len(a) == len(b),

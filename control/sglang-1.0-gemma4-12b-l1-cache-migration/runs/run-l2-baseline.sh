@@ -39,14 +39,14 @@ model=$GGUF
 compute=official-gguf+humming+fused-q6k+fp8_e5m2+cta2+decode-graph+chunk2048
 full_device_requested=$FULL_TOKENS
 swa_floor=$FLOOR
-hicache_gib=$HCSIZE
+hicache_ratio=$HCSIZE
 write_policy=$WRITE_POLICY
 storage_backend=none
 probe_tokens=$TARGET filler=$FILLER_TOKENS*$FILLER_COUNT
 workload_timeout_s=3600 expected=l2.json+demotion+restore; cleanup=stop server process group and verify port/gpu/lock
 previous_attempt=l2-baseline-20261210T040000Z failed during probe import before client requests; fixed local import path
 EOF
-printf '%q ' "$VENV/bin/python" -m sglang.launch_server --model-path "$GGUF" --tokenizer-path "$MODEL" --host 127.0.0.1 --port "$PORT" --tp-size 1 --kv-cache-dtype fp8_e5m2 --mem-fraction-static .96 --max-total-tokens "$FULL_TOKENS" --context-length 32768 --max-running-requests 8 --swa-full-tokens-ratio .8 --cuda-graph-backend-decode full --cuda-graph-max-bs-decode 32 --disable-prefill-cuda-graph --chunked-prefill-size 2048 --enable-hierarchical-cache --hicache-write-policy "$WRITE_POLICY" --hicache-io-backend kernel --hicache-mem-layout page_first --hicache-host-memory-mode cache --hicache-size "$HCSIZE" >"$OUT/cell/command.txt"
+printf '%q ' "$VENV/bin/python" -m sglang.launch_server --model-path "$GGUF" --tokenizer-path "$MODEL" --host 127.0.0.1 --port "$PORT" --tp-size 1 --kv-cache-dtype fp8_e5m2 --mem-fraction-static .96 --max-total-tokens "$FULL_TOKENS" --context-length 32768 --max-running-requests 8 --swa-full-tokens-ratio .8 --cuda-graph-backend-decode full --cuda-graph-max-bs-decode 32 --disable-prefill-cuda-graph --chunked-prefill-size 2048 --enable-hierarchical-cache --hicache-write-policy "$WRITE_POLICY" --hicache-io-backend kernel --hicache-mem-layout page_first --hicache-host-memory-mode cache --hicache-ratio "$HCSIZE" >"$OUT/cell/command.txt"
 PID=
 cleanup(){ local rc=$?; trap - EXIT INT TERM; set +e; if [[ -n $PID ]]; then kill -TERM -- -"$PID" 2>/dev/null; wait "$PID" 2>/dev/null; fi; ss -ltnp | grep ":$PORT\\b" >"$OUT/port-after.txt" 2>&1 || true; nvidia-smi --query-gpu=memory.used,utilization.gpu --format=csv,noheader >"$OUT/gpu-after.txt"; echo "end=$(date -Is) exit=$rc" >>"$OUT/intent.txt"; }; trap cleanup EXIT INT TERM
 mkdir -p "$OUT/cell"; rm -f "$OUT/cell/hold"; touch "$OUT/cell/hold"
@@ -59,7 +59,7 @@ setsid /usr/bin/timeout --signal=TERM --kill-after=45s 3600s "$VENV/bin/python" 
  --disable-prefill-cuda-graph --chunked-prefill-size 2048 --trust-remote-code --load-format gguf \
  --skip-server-warmup --enable-hierarchical-cache --hicache-write-policy "$WRITE_POLICY" \
  --hicache-io-backend kernel --hicache-mem-layout page_first --hicache-host-memory-mode cache \
- --hicache-size "$HCSIZE" >"$OUT/cell/server.log" 2>&1 &
+ --hicache-ratio "$HCSIZE" >"$OUT/cell/server.log" 2>&1 &
 PID=$!; echo "server_wrapper_pid=$PID" >>"$OUT/intent.txt"
 ready=0
 for _ in $(seq 1 900); do
