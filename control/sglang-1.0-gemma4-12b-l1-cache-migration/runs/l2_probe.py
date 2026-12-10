@@ -34,7 +34,7 @@ PROBE_DIR = os.path.dirname(os.path.abspath(__file__))
 
 
 def _load_reference_probe():
-    path = os.path.join(os.path.dirname(PROBE_DIR), "t016_l3_probe.py")
+    path = os.path.join(PROBE_DIR, "t016_l3_probe.py")
     spec = importlib.util.spec_from_file_location("t016_l3_probe", path)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)

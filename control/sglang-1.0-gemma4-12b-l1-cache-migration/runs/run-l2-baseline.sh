@@ -44,6 +44,7 @@ write_policy=$WRITE_POLICY
 storage_backend=none
 probe_tokens=$TARGET filler=$FILLER_TOKENS*$FILLER_COUNT
 workload_timeout_s=3600 expected=l2.json+demotion+restore; cleanup=stop server process group and verify port/gpu/lock
+previous_attempt=l2-baseline-20261210T040000Z failed during probe import before client requests; fixed local import path
 EOF
 printf '%q ' "$VENV/bin/python" -m sglang.launch_server --model-path "$GGUF" --tokenizer-path "$MODEL" --host 127.0.0.1 --port "$PORT" --tp-size 1 --kv-cache-dtype fp8_e5m2 --mem-fraction-static .96 --max-total-tokens "$FULL_TOKENS" --context-length 32768 --max-running-requests 8 --swa-full-tokens-ratio .8 --cuda-graph-backend-decode full --cuda-graph-max-bs-decode 32 --disable-prefill-cuda-graph --chunked-prefill-size 2048 --enable-hierarchical-cache --hicache-write-policy "$WRITE_POLICY" --hicache-io-backend kernel --hicache-mem-layout page_first --hicache-host-memory-mode cache --hicache-size "$HCSIZE" >"$OUT/cell/command.txt"
 PID=
