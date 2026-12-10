@@ -1,0 +1,3 @@
+command=metrics enabled; reclaim ON; device Full=16384 SWA=12288; hicache_ratio=2; target=4096; fillers=4x4096; max-new=1; lock=/tmp/f1-r16b-gpu-exclusive.lock; port=30596
+start=2026-12-10T05:53:39+00:00
+expected=host-hit restoration + ACK transfer counter deltas; bounded 3600s with server-group cleanup
