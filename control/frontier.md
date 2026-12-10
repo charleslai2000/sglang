@@ -1,6 +1,6 @@
 # Frontier
 
-## sglang-1.0-gemma4-12b-l1-cache-migration
-- T001 L2 Host Cache migration — ACTIVE; native Rust (978 passed/0 failed/1 ignored), focused Python reclaim (6/6), transfer lifecycle (14/14 plus 4 subtests), write-back batching (34/34 plus 8 subtests), reserve/bounds parity (RustCore and PythonCore each 17/17 plus 4 subtests), rollback (5/5), and observability (17/17) acceptance passed; bounded pressure A/B demonstrates reclaim efficacy.
-  - frontier: pressure ON reclaimed 5,118 Full duplicate tokens and restored 4,095 Host + 1 Device with exact scored/greedy match; OFF reclaimed zero and produced expected Host miss (`runs/l2-pressure-ab-20261210T130000Z/assessment.md`). Matched official performance pair completed with identical workload/capacities/no L3 and zero early stops; output throughput was 1,474.21 tok/s L1 vs 1,468.93 tok/s L1+L2, small/mixed and no general benefit claim (`runs/l1-l2-performance/README.txt`). Remaining: final integration, diff/syntax/whitespace/resource checks and commit task-owned files only. Duplicate reclaim remains default-off because PythonCore reclaim-enabled write-back parity is unresolved; M02 settings and GGUF quality/equivalence caveat remain frozen.
-  - task: control/sglang-1.0-gemma4-12b-l1-cache-migration/tasks/T001-l2-host-cache-migration.md
+No active Goal/Task frontier items.
+
+## Intentionally deferred
+- **M03 PythonCore duplicate-reclaim write-back parity** — default remains disabled via `SGLANG_HICACHE_SKIP_HOST_DUPLICATE_RECLAIM=True`; reclaim-disabled parity passes. Reopen only if PythonCore becomes a production serving route or reclaim is to be enabled there. Evidence and disposition: `control/sglang-1.0-gemma4-12b-l1-cache-migration/runs/M03-CLOSEOUT-20261210.md` and `tasks/T001-l2-host-cache-migration.md`.
