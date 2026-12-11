@@ -1,24 +1,45 @@
-# M04 Plan — L3 Extent Storage migration
+# M04 Plan — L3 Extent Storage migration (closeout)
 
-## Current state
-- M03 native Rust L1+L2/no-L3 acceptance is user-accepted. Commits `f9cc74fee1`, `f36a97ecfa`, and `746df7c368` are pushed; do not rerun M03 tests or GPU cells.
-- M03 disposition remains duplicate reclaim default-off via `SGLANG_HICACHE_SKIP_HOST_DUPLICATE_RECLAIM=True`. PythonCore write-back parity is unresolved; do not change this policy in M04.
-- v1.0 has official `fast_file`, `file`, `StorageBackendFactory`, pool-aware v1/v2 storage APIs, host buffer-page metadata and `HybridCacheController._page_backup_with_stable_layout` under `layout_lease`. Current `fast_file` explicitly rejects unified suffix keys, but the failed baseline used `rank-suffix` and initialized `fast_file`; it did not establish an incompatibility. Do not patch the official backends.
-- Native baseline attempt `native-baseline-20261210T204710Z` failed before any backup because selected `common_ops.so` is GGUF-only and lacks `transfer_kv_all_layer_direct_lf_pf`; this was not FastFile incompatibility. Task-local SM86 supplemental ops now build from exact v1 transfer source and load alongside GGUF `common_ops.so`; parent and spawned-child schemas verified (`runs/kvcacheio-aux/`).
-- Attempt `native-baseline-20261210T211000Z` produced substantial but incomplete evidence: with official FastFile/rank-suffix, Full/SWA write-through stored 4K and 8K prompts and `/flush_cache` completed. Cold restart then restored 4K from FastFile (`cached_tokens_details.storage=4095`, storage-prefetch delta 4095, prefetch delta 4095, Host→Device load-back delta 5118) and returned the same greedy ID `[236771]`. The run is NOT accepted: probe incorrectly required Host/Device source-tier fields on an L3-origin lookup and stopped before 8K; the wrapper's group-wide SIGTERM also caused detokenizer exit/SIGQUIT before KILL escalation. Full details: `runs/native-baseline-20261210T211000Z/diagnosis.md`.
-- Corrected the restore probe to use storage/prefetch/load-back counters. The native baseline `runs/native-baseline-20261210T213000Z/output/restore-verdict.json` passes on official `fast_file` with `rank-suffix`, `write_through`, `page_first_direct`, direct I/O, same isolated namespace and frozen M02/M03 settings. Prime and cold-process restore used identical independent prompts: 4K SHA256 `dee6cc54106f8b5e83909eeb42ddddaa0e3a162aaa0593c6976feec1bd7717f9`; 8K SHA256 `c99e751c1e12b1eb5e42a1ae50d0a1a4ecd7c5935c10836b5730ff824ead8c2e`. Both restored cached prefixes and greedy ID `[236771]`; restore deltas: 4K storage/prefetch 4095, Host→Device 5118; 8K storage/prefetch 8191, Host→Device 9213. Write-through recorded 12,288 backup tokens, 19,456 backup pages and 1,275,224,064 bytes; namespace has 19,458 files / 1,275,396,096 bytes. `restore-verdict.json` is PASS. Stop audit: restore server logged `Application shutdown complete` and `Finished server process`; prime stop forwarded SIGTERM to detokenizer, triggered SIGQUIT diagnostics, and the shell reported its timeout wrapper Killed. Both phase process/port checks are empty, GPU returned to 1 MiB, wrapper exit/cleanup are 0 and lock is free. Thus recovery baseline passes, but prime was not an application-level orderly shutdown; do not claim orderly shutdown for that phase. No further baseline rerun is needed for native recovery.
-- The v1.0 worktree currently has **no** `python/sglang/srt/mem_cache/storage/extent/` files. The read-only sibling contains the Extent implementation. The original backend/allocator source commit is `e281df36359904a05980275613f38954e1b9c349`; T019.2 checkpoint/close fix is `fe04ad4d88f1fefe7f707aa78e72bc6fd6f1d7c8`. `git blame` attributes the inspected group-transaction implementation to `e2f272f193ec90ccf2657de1616b86fb73459b9d` (later WAL checkpoint signal tweak `1ab91c507dc`). User-provided E052 revisions `fe82c69d99` and `a1f4f7c913` still have not been resolved; do not claim those revisions as provenance or guess their contents.
-- Narrow group API/WAL slice: `HiCacheStorage` has optional open/commit/abort defaults and the failure injector forwards the methods; injected `open_group` failure raises rather than returning the unsupported/no-op `None` sentinel. `batch_exists_v2` docstring headings/wording are corrected. No call sites or Full/SWA atomicity are implemented. Syntax and diff checks passed; no tests or runtime workloads were run. Focused API/injector and backend transaction tests remain required before relying on this interface.
+## Outcome
+M04 is complete with limitations. Extent is registered as a native L3 backend, Full+SWA backup is one fail-closed group transaction, normal restart and real process-crash recovery pass, reclaim preserves surviving group members, and the warm-cache paired restore was measured for both FastFile and Extent. Physical-media cold I/O was not measured.
 
-## Frontier / ordered execution
-1. **M03 push completed:** local HEAD and fetched `origin/v1.0-3090-gemma4` both equal `746df7c368458c71dda5b74a3ec1dc79b60b440c`. M02 unrelated worktree edits remain untouched.
-2. Read exact legacy Extent implementation, tests and T019.2 fixes from the read-only sibling. Identify/verify E052 source history and inspect the v1.0 backend/transaction semantics before modifying production code.
-3. **Native recovery baseline complete:** `runs/native-baseline-20261210T213000Z/output/restore-verdict.json` proves 4K/8K official FastFile cold-process L3→Host→Device recovery with matching input hashes and greedy outputs. Restore server shut down cleanly; prime shutdown had detokenizer SIGTERM→SIGQUIT and timeout-wrapper KILL, although both services were reaped, ports cleared, GPU returned to 1 MiB and the lock released. Record this limitation accurately; recovery acceptance does not claim orderly shutdown for the prime phase. No active GPU workload remains. Keep frozen M02/M03 settings, official write-through/page_first_direct and rank-suffix; use official `file` only after demonstrated FastFile incompatibility.
-4. Map old Extent responsibilities to current `HiCacheStorage`, `StorageBackendFactory`, HostPool buffer metadata, `layout_lease`, and close path. Implement namespace/version validation, page-span transfers, allocator/generation, aggregation, WAL/Manifest/checkpoint, safe reclaim and existence-cache invalidation without changing ownership above storage.
-5. Complete Extent-only transaction support carried through existing `HiCacheStorageExtraInfo.extra_info`: the base optional group API and failure-injector forwarding exist, but there are no callers yet. Open a group while `layout_lease` is held; make all Full/SWA batches join; verify every result; commit; only then publish completion/results. On failure/exception/stop abort and publish zero. Gate behavior strictly to Extent so other backends preserve their behavior.
-6. Implement the legal restore-point intersection and generation checks; test no visibility before commit, committed Full+SWA restore, process crash, normal close/checkpoint, repeated reclaim/reuse, missing/corrupt page and transaction failure/abort.
-7. Run equivalent-prefix fast_file-or-file vs Extent cells, reporting TTFT, storage calls, byte counts, restore counts and cache state. Separate cold storage from OS page-cache-warm runs; no disk-performance claim from warm reads.
-8. Update task/report/frontier with accepted measurements, push coherent task-owned commits, and leave M02 unrelated changes untouched.
+Task-owned commits, all pushed to `origin/v1.0-3090-gemma4`:
 
-## Durable artifacts
-Task and run evidence live under `control/sglang-1.0-gemma4-12b-l3-extent-migration/`. GPU artifacts must record command, start time, process/task identity, deadline, actual service config, backend namespace and cleanup. Do not store large tensor dumps or copy old runtime artifacts as local qualification.
+- `b91f84791e` — optional storage group API + failure-injector forwarding.
+- `cc8ccd9a08` — Extent migration/registration, WAL/manifest/checkpoint/reclaim, native aggregated I/O, controller Full+SWA group transaction.
+- `832a2d3773` — replay fix: preserve surviving committed-group members across `DROP_SLOT`; install grouped/ungrouped entries in WAL commit order; five regressions.
+
+HEAD and remote branch: `832a2d3773`.
+
+## Accepted evidence
+- Native FastFile L3→Host→Device baseline: `runs/native-baseline-20261210T213000Z/output/restore-verdict.json` (`pass: true`; 4K/8K cold-process restore, output `[236771]`; prime shutdown was not fully orderly but was reaped).
+- Extent restart recovery: `runs/extent-recovery-20261211T071000Z/restore/probe.json` (4,095/8,191 cached tokens, matching output).
+- Replay RCA and correction: `runs/paired-performance-20261211T073000Z/warm-restore-rca.md` and the dated postscript in `assessment.md`. Old replay invalidated group 4 when slot 1 was reclaimed; fixed replay returns 4K 4,096/4,096, 8K 8,192/8,192 at seq 405.
+- Corrective fresh-service replay on a sparse copy: `runs/extent-warm-replay-20261211T100800Z/replay-verdict.json` (functional pass; 3,434 preadv / 499,441,664 B; source hashes unchanged; clean stop).
+- Matched FastFile restore on a sparse copy: `runs/fast-file-warm-replay-20261211T102000Z/replay-verdict.json` (functional pass; 14,332 readv / 435,863,552 B; clean stop).
+- Paired comparison: `runs/matched-restore-io.md`. Warm-cache trigger TTFT Extent 1.602/2.889 s vs FastFile 18.923/29.670 s; replay TTFT 0.130/0.130 vs 0.128/0.136 s; restore volume identical (4,095/8,191; load-back 5,118/9,213).
+- Tests: Extent suite **139 passed, 1 skipped**; grouped-backup controller 9, backup settlement 7, write-back ordering 2, unified HiCache regressions 8, storage format tag 6. Regressions include partial group reclaim, later ungrouped rewrite, real `os._exit` crash with committed/uncommitted groups, and short aggregate/vectored reads as misses.
+
+## Constraints preserved
+- M02 compute/capacity/quality settings unchanged: `max_total_tokens=1146880`, Full capacity 1,123,829, SWA 40,960, `max_running_requests=32`, `swa_full_tokens_ratio=0.8`.
+- M03 Rust TreeCore and `SGLANG_HICACHE_SKIP_HOST_DUPLICATE_RECLAIM=True` unchanged; M03 not rerun.
+- No official backend modified to force compatibility; FastFile baseline uses rank-suffix keys.
+- Native writes remain default-off (the `l3wal` crate is unavailable).
+- Scheduler/SWA staging read amplification was observed but not changed; it is M02-frozen.
+
+## Legacy source provenance
+- Extent backend/allocator: `e281df36359904a05980275613f38954e1b9c349`.
+- Checkpoint/close fix: `fe04ad4d88f1fefe7f707aa78e72bc6fd6f1d7c8`.
+- Group transaction: `e2f272f193ec90ccf2657de1616b86fb73459b9d`.
+- Checkpoint signal change: `1ab91c507dc5a8cf41f23dfb1e8968f858ffd42c`.
+- E052 refs `fe82c69d99` and `a1f4f7c913` remain unresolved and were not used.
+
+## Residual limits
+- No per-page checksum; arbitrary corruption is undetectable, short/missing reads become misses.
+- Warm fixtures are copies of a mutated namespace, not fresh primes; no physical-media cold I/O or drop-caches.
+- FastFile used one read worker; Extent uses buffered aggregated I/O. One pair per size, not a throughput benchmark.
+- `recency_order` checkpoint indexes apply to the post-replay entry list; LRU order after replay may differ (eviction only).
+- Optional follow-up: reduce the 4K SWA staging over-read (1,410 read vs 1,023 loaded) without touching frozen scheduler policy.
+
+## Artifacts / workspace
+All evidence is under `control/sglang-1.0-gemma4-12b-l3-extent-migration/`. Fixture services are stopped and reaped; ports 31678/31679 free; GPU 1 MiB/0%; designated lock free; 6.2 GiB free at closeout. Unrelated M02/control worktree changes remain unstaged; do not rewrite them.
