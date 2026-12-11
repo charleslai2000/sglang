@@ -24,6 +24,8 @@ register_cpu_ci(est_time=20, suite="base-a-test-cpu")
 
 import os
 import shutil
+import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -842,6 +844,182 @@ class TestExtentV1(ExtentBackendTestBase):
             _make_config(extra_config={"storage_dir": self.tmpdir, "extent_size": "16Ki", "file_size": "64Ki"})
         )
         self.assertFalse(self.backend.exists("incomplete"))
+
+    def test_replay_reclaim_preserves_surviving_member_of_committed_group(self):
+        """Reclaiming one extent must not erase other members of an older group.
+
+        Full and sidecar pages commit atomically, but later cache reclaim is
+        intentionally per extent. Dropping the Full member's slot must not
+        make replay discard an SWA page that still points at a live generation.
+        """
+        group_id = self.backend.open_group()
+        full_key = self.backend._storage_key("reclaim-full")
+        swa_key = self.backend._component_key(PoolName.SWA, "reclaim-full")
+        full_bytes = 12 * 1024
+        swa_bytes = 5 * 1024
+        self.assertTrue(
+            self.backend._write_pages(
+                [full_key],
+                [bytearray(b"F" * full_bytes)],
+                group_id=group_id,
+                component=component_from_pool_name(PoolName.KV),
+            )
+        )
+        self.assertTrue(
+            self.backend._write_pages(
+                [swa_key],
+                [bytearray(b"S" * swa_bytes)],
+                group_id=group_id,
+                component=component_from_pool_name(PoolName.SWA),
+            )
+        )
+        self.assertTrue(self.backend.commit_group(group_id))
+        self.assertEqual(self.backend._allocator.lookup(full_key).extent_id, 0)
+        self.assertEqual(self.backend._allocator.lookup(swa_key).extent_id, 1)
+
+        # Force one LRU slot reclaim after the atomic group is committed.
+        # Slot 0 contains the 12 KiB Full page; slot 1's independent SWA page
+        # must remain live. This is a normal watermark eviction, not corruption.
+        self.backend._max_size_bytes = 24 * 1024
+        self.backend._eviction_ratio = 0.5
+        self.assertTrue(self.backend.set("gc-trigger", bytearray(b"N" * 1024)))
+        self.assertIsNone(self.backend._allocator.lookup(full_key))
+        self.assertIsNotNone(self.backend._allocator.lookup(swa_key))
+
+        self.backend._constructor_complete = False
+        self.backend.close()
+        self.backend = ExtentFileBackend(
+            _make_config(
+                extra_config={
+                    "storage_dir": self.tmpdir,
+                    "extent_size": "16Ki",
+                    "file_size": "64Ki",
+                }
+            )
+        )
+        self.assertFalse(self.backend.exists("reclaim-full"))
+        self.assertTrue(self.backend.exists("gc-trigger"))
+        self.assertIsNotNone(self.backend._allocator.lookup(swa_key))
+        restored_swa = self.backend._read_pages([swa_key])[0]
+        self.assertEqual(bytes(restored_swa), b"S" * swa_bytes)
+
+    def test_ungrouped_rewrite_after_group_commit_wins_on_replay(self):
+        """WAL order, not grouping, decides the last writer of a key.
+
+        A grouped backup followed by an ungrouped rewrite of the same storage
+        key must reopen with the later bytes. Folding every committed group
+        after every ungrouped batch would silently resurrect the older value.
+        """
+        group_id = self.backend.open_group()
+        key = "rewritten"
+        self.assertTrue(
+            self.backend._write_pages(
+                [self.backend._storage_key(key)],
+                [bytearray(b"G" * 1000)],
+                group_id=group_id,
+                component=component_from_pool_name(PoolName.KV),
+            )
+        )
+        self.assertTrue(self.backend.commit_group(group_id))
+        self.assertEqual(
+            bytes(self.backend.get(key, bytearray(1000))), b"G" * 1000
+        )
+        # Ungrouped single-key rewrite: a later SET + BATCH_COMMIT frame.
+        self.assertTrue(self.backend.set(key, bytearray(b"U" * 1000)))
+
+        self.backend._constructor_complete = False
+        self.backend.close()
+        self.backend = ExtentFileBackend(
+            _make_config(
+                extra_config={
+                    "storage_dir": self.tmpdir,
+                    "extent_size": "16Ki",
+                    "file_size": "64Ki",
+                }
+            )
+        )
+        self.assertEqual(
+            bytes(self.backend.get(key, bytearray(1000))), b"U" * 1000
+        )
+
+    def test_real_process_crash_recovery_honors_group_commit(self):
+        """A killed writer leaves exactly its durably committed group members.
+
+        The in-process crash cases skip the shutdown checkpoint; this case
+        lets the OS terminate the writer via os._exit after the WAL frames are
+        appended, so recovery depends only on the durable WAL prefix. An
+        uncommitted group must stay invisible, and a committed sibling must
+        survive with its bytes.
+        """
+        child = r'''
+import os, sys
+from sglang.srt.mem_cache.hicache_storage import HiCacheStorageConfig
+from sglang.srt.mem_cache.storage.extent.extent_file_backend import ExtentFileBackend
+storage_dir, key, commit = sys.argv[1], sys.argv[2], sys.argv[3] == "commit"
+config = HiCacheStorageConfig(
+    extra_config={"storage_dir": storage_dir, "extent_size": "16Ki", "file_size": "64Ki"},
+    tp_rank=0, tp_size=1, pp_rank=0, pp_size=1,
+    attn_cp_rank=0, attn_cp_size=1, is_mla_model=False,
+    enable_storage_metrics=False, is_page_first_layout=True,
+    model_name="crash-child", logical_page_size=1,
+)
+backend = ExtentFileBackend(config)
+group = backend.open_group()
+assert backend._write_pages(
+    [backend._storage_key(key)], [bytearray(b"C" * 1000)], group_id=group
+)
+if commit:
+    assert backend.commit_group(group)
+# Kill this process without close(), atexit, or any shutdown checkpoint.
+os._exit(0)
+'''
+        for mode, visible in (("commit", True), ("uncommitted", False)):
+            storage_dir = tempfile.mkdtemp(prefix=f"extent_crash_{mode}_")
+            self.addCleanup(shutil.rmtree, storage_dir, True)
+            subprocess.run(
+                [sys.executable, "-c", child, storage_dir, "crash-key", mode],
+                check=True,
+                env=os.environ.copy(),
+                capture_output=True,
+                timeout=120,
+            )
+            reopened = ExtentFileBackend(
+                _make_config(
+                    model_name="crash-child",
+                    extra_config={
+                        "storage_dir": storage_dir,
+                        "extent_size": "16Ki",
+                        "file_size": "64Ki",
+                    },
+                )
+            )
+            try:
+                self.assertEqual(reopened.exists("crash-key"), visible)
+                if visible:
+                    self.assertEqual(
+                        bytes(reopened.get("crash-key", bytearray(1000))),
+                        b"C" * 1000,
+                    )
+            finally:
+                reopened.close()
+
+    def test_short_aggregate_read_returns_cache_miss(self):
+        self.assertTrue(self.backend.set("short-read", self._page_bytes(7)))
+        self.assertTrue(self.backend.exists("short-read"))
+        with mock.patch.object(
+            self.backend,
+            "_pread_full",
+            side_effect=lambda buffer, offset: len(buffer) - 1,
+        ):
+            self.assertIsNone(
+                self.backend.get("short-read", bytearray(1000))
+            )
+        # Storage lookup remains metadata-positive, but payload read failure is
+        # reported as a miss so no partially populated page is consumed.
+        self.assertTrue(self.backend.exists("short-read"))
+        self.assertIsNone(
+            self.backend.get("not-written", bytearray(1000))
+        )
 
     def test_group_commit_member_count_mismatch_stays_invisible_after_restart(self):
         group_id = self.backend.open_group()
@@ -2787,6 +2965,18 @@ class TestExtentV1ZeroCopy(ExtentBackendTestBase):
             s3["last_batch_requested_bytes"], 2 * self.PAGE_BYTES
         )
         self.assertEqual(s3["last_batch_physical_bytes"], 2 * self.PAGE_BYTES)
+
+    def test_v1_short_vectored_read_marks_pages_as_misses(self):
+        self._fill_pool()
+        key = self._make_keys(1)[0]
+        indices = self._host_indices(1)
+        self.assertEqual(self.backend.batch_set_v1([key], indices), [True])
+        with mock.patch.object(
+            self.backend,
+            "_preadv_full",
+            side_effect=lambda offset, buffers: sum(len(buffer) for buffer in buffers) - 1,
+        ):
+            self.assertEqual(self.backend.batch_get_v1([key], indices), [False])
 
     def test_v1_stored_page_length_mismatch_refused(self):
         # A page stored under a different byte length (layout drift) must not
