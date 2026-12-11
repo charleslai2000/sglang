@@ -1,0 +1,53 @@
+M05 test log (2026-12-11)
+
+Environment: /home/ubuntu/venvs/sglang-v1.0-m02/bin/python, PYTHONPATH=python
+Code commit under test: 6fde544834 (plus the new io_finished regression
+committed with this report).
+
+1) test_storage_prefetch_lifecycle.py
+   Ran 28 tests in 86.718s
+   OK
+   (8 in TestRecoveryReliability, including
+    test_stalled_retirement_waits_for_io_finished)
+
+2) test_buffer_mode_sidecar.py
+   Ran 7 tests in 0.096s
+   OK
+
+3) test_hicache_controller_request_id_unit.py
+   Ran 8 tests in 0.010s
+   OK
+
+4) test_hicache_grouped_backup.py
+   Ran 10 tests in 0.234s
+   OK
+
+5) test_hicache_backup_settlement.py
+   First concurrent run: 7 tests, 1 error (transient; output not retained).
+   Rerun 1: Ran 7 tests in 43.020s, OK.
+   Rerun 2: Ran 7 tests in 41.381s, OK.
+
+6) test_hicache_sidecar_restore.py (pytest shim from sglang-3090 venv)
+   6 passed in 14.51s.
+
+7) test_extent_file_backend_unit.py (M04 regression)
+   Ran 139 tests in 10.330s
+   OK (skipped=1)
+
+8) c32 stress (c32-stress-20261211T123500Z)
+   functional_pass=true, 7 rounds, 0 failed rounds.
+   normal1: 3 rounds; fault: 2 rounds with failure=0.05/delay=0.05;
+   normal2: 2 rounds. All 32 requests succeeded each round.
+   Final recovery: storage hit 16352, prefetched 16352, load-back 8896,
+   recompute 32 tokens, TTFT p50 13.58 s / p95 15.04 s.
+   Fault logs: 15 failed page retrievals, 16 hybrid discards
+   (reason=storage_transfer), 3 backup failures, 0 requests failed.
+
+9) matched c1 (c1-matched-20261211T124500Z)
+   outputs_stable=true, diff_count=0, count=32.
+   First restore read 511 tokens from storage; the next 31 requests used the
+   device-shared 384-token prefix and recomputed 128 tokens.
+
+Resource cleanup after c32: port 31680 free, no sglang/probe process,
+GPU 1 MiB / 0%, designated lock free. The recorded cleanup_exit=1 is the
+bookkeeping artifact documented in cleanup-audit.txt; stop_reaped rc=0.

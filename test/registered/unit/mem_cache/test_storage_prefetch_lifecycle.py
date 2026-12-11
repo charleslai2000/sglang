@@ -1135,6 +1135,20 @@ class TestRecoveryReliability(unittest.TestCase):
             cache.check_hicache_events()
             self.assertTrue(operation.prefetch_stalled)
 
+    def test_stalled_retirement_waits_for_io_finished(self):
+        cache, operation = _timeout_fixture(policy="wait_complete")
+        operation.host_indices = torch.arange(8)
+        operation.prefetch_stalled = True
+        operation.mark_terminate()
+        cache.cache_controller.terminate_prefetch = Mock()
+        cache._handle_prefetch_result = Mock()
+        _arm_tick(cache)
+        self.assertFalse(cache.check_prefetch_progress(_REQ))
+        cache._handle_prefetch_result.assert_not_called()
+        operation.io_finished = True
+        self.assertTrue(cache.check_prefetch_progress(_REQ))
+        cache._handle_prefetch_result.assert_called_once_with(operation)
+
     def test_full_completion_with_pending_swa_does_not_count_as_complete(self):
         cache, operation = _timeout_fixture(policy="wait_complete")
         cache.prefetch_stall_min_s = 0.0
