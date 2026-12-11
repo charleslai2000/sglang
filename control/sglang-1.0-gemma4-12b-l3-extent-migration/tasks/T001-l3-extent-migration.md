@@ -22,7 +22,7 @@ Establish a native L3 baseline, migrate Extent storage into SGLang v1.0's storag
 - [x] Create versioned namespace binding model, logical KV dtype, page size, Full/SWA layouts and format; reject mismatched identity and never read old Extent paths.
 - [x] Within existing `layout_lease`, transact all Full and SWA backup batches under one `group_id` carried through `HiCacheStorageExtraInfo.extra_info`; only commit after every batch/pool succeeds, then publish `completed_tokens` and per-pool success. Failure, exception, cancellation or stop aborts and publishes no partial frontier. Non-Extent backends retain current semantics.
 - [x] Implement legal v1.0 recovery-point intersection for `batch_exists_v2`, generation validation and existence-hint invalidation on reclaim; checkpoint on normal official close path.
-- [x] Test Full/SWA data integrity; normal restart and process-crash recovery; uncommitted group invisibility; allocator generation; aggregation and WAL/manifest/checkpoint; space recycle/reuse; missing/corrupt pages and failure fallback. Buffered I/O only.
+- [x] Test Full/SWA data integrity; normal restart and process-crash recovery; uncommitted group invisibility; allocator generation; aggregation and WAL/manifest/checkpoint; space recycle/reuse; missing-page and short-read failure fallback. The format has no per-page checksum, so arbitrary corruption is not detectable. Buffered I/O only.
 - [x] Finish paired storage qualification. Warm-cache matched restore cells are in `runs/extent-warm-replay-20261211T100800Z/` and `runs/fast-file-warm-replay-20261211T102000Z/` with TTFT, I/O counts, bytes and restore volume; cold trigger/replay observations from the original paired run are separately identified. Physical-media cold I/O was not measured.
 - [x] Write final report, run relevant tests and final resource/cleanup checks, commit and push task-owned M04 changes only. Preserve unrelated M02 changes.
 
@@ -46,7 +46,7 @@ Task-owned commits: `b91f84791e` (group API), `cc8ccd9a08` (Extent migration + g
 | read bytes | 499,441,664 | 435,863,552 | (combined) | (combined) |
 | restored tokens | 4,095 | 4,095 | 8,191 | 8,191 |
 
-Extent returns the restore-trigger first token about 11.8×/10.3× sooner at 4K/8K with 4.2× fewer read syscalls, at the cost of 14.5% more bytes read: its 4K restore read the equivalent of 1,410 SWA pages while loading back 1,023, an extra 386 SWA pages plus one Full page. That is a staging/read-amplification observation, not a replay correctness defect; scheduler/SWA staging is M02-frozen and was not changed. Full record: `runs/matched-restore-io.md`.
+Extent returns the restore-trigger first token about 11.8×/10.3× sooner at 4K/8K with 4.2× fewer read syscalls, at the cost of 14.5% more bytes read: the excess is exactly 388 SWA pages plus one Full page, matching the 389 refs relocated at startup, which suggests those refs were read twice. That is a read-amplification observation, not a replay correctness defect; scheduler/SWA staging is M02-frozen and was not changed. Full record: `runs/matched-restore-io.md`.
 
 **Tests.** Extent suite **139 passed, 1 skipped**. New regressions: partial committed-group survival across reclaim; later ungrouped rewrite wins; real `os._exit` crash with committed/uncommitted groups; short aggregate read = miss; short vectored read = miss. Dependent suites: grouped-backup controller 9, backup settlement 7, write-back ordering 2, unified HiCache regressions 8, storage format tag 6. Python compilation passed for `extent_metadata.py`, `extent_file_backend.py`, and the test file.
 
@@ -56,7 +56,7 @@ Extent returns the restore-trigger first token about 11.8×/10.3× sooner at 4K/
 
 ## Remaining
 - Physical-media cold I/O and a fresh-prime matched pair remain unmeasured; warm-cache matched I/O is the accepted evidence for item 5.
-- Optional future work: reduce the 4K SWA staging over-read (1,410 read vs 1,023 loaded) without touching frozen scheduler policy.
+- Optional future work: reduce the 4K restore over-read (excess equals the 389 relocated refs) without touching frozen scheduler policy.
 - Preserve all run artifacts. Unrelated M02/control worktree changes remain unstaged and must not be rewritten.
 
 ## Historical result (pre-closeout)

@@ -47,7 +47,7 @@ Extent's 395 writes / 64.1 MB are dominated by the 63.58 MB startup reclaim relo
 
 ## Why Extent reads more bytes with far fewer calls
 
-Extent requested exactly 63,250,432 B more than FastFile (14.5%), equal to 386 SWA pages of 163,840 B, plus 8,192 B (one Full page). The 4K restore read the equivalent of 1,410 SWA pages while only 1,023 were loaded back; the 8K restore read 1,024. The extra 387 SWA/Full pages correspond exactly to the 389 refs relocated at startup, but the over-read is not duplicate replay keys: all 19,458 replayed keys are unique and the same replay returns complete 4K/8K prefixes. It is consistent with the 4K SWA transfer's trailing window being wider than the pages actually loaded back. Extent still issues 4.2× fewer read syscalls because it merges contiguous page ranges; FastFile opens and reads one file per page plus a separate `stat`.
+Extent requested exactly 63,250,432 B more than FastFile (14.5%): 388 SWA pages of 163,840 B plus one Full page of 8,192 B. That composition is exactly the 389 live refs relocated at startup (388 SWA + 1 Full), so the most likely explanation is that the restore transfer read those refs twice; it is not duplicate replay keys, because all 19,458 replayed keys are unique and the same replay returns complete 4K/8K prefixes. Per-key reads were not instrumented, so a wider 4K SWA trailing window is not excluded. Extent still issues 4.2× fewer read syscalls because it merges contiguous page ranges; FastFile opens and reads one file per page plus a separate `stat`.
 
 This is a read-amplification observation, not a correctness defect in the replay fix. Do not change scheduler/SWA staging behavior under M04; it is M02-frozen.
 
