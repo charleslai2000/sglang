@@ -801,6 +801,7 @@ class HiCacheController:
                     "mori",
                     "tensorcast",
                     "seaweedfs",
+                    "extent",
                     "fast_file",
                 ]
             ) or (
@@ -984,7 +985,7 @@ class HiCacheController:
             unified_chunk_spans=unified_chunk_spans,
             dcp_size=dcp_size,
             dcp_rank=get_parallel().attn_dcp_rank,
-            logical_page_size=self.page_size if dcp_size > 1 else None,
+            logical_page_size=self.page_size,
         )
 
     def _build_unified_plan(

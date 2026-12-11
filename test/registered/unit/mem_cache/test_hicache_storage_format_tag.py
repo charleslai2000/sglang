@@ -141,6 +141,9 @@ class TestStorageModelName(CustomTestCase):
             enable_storage_metrics=False,
             mem_pool_host=SimpleNamespace(layout="page_first"),
             storage_host_pool=LogicalHostPool(size=4, page_size=2),
+            # Every real controller carries its page size; Extent also folds it
+            # into its namespace identity.
+            page_size=2,
             get_attn_cp_rank_and_size=lambda: (0, 1),
             _build_unified_plan=lambda *_: None,
         )
