@@ -2321,6 +2321,8 @@ class StorageMetricsCollector(_StatLoggerDIMixin):
             "cache_admission_shortfall means an L3-loaded L2 span was no longer "
             "reusable when cache-mode admission ran; deadline means the "
             "storage prefetch stop policy ended the read before it completed; "
+            "prefetch_stalled means wait_complete saw no acknowledged stage "
+            "progress for its stall budget and terminated the read; "
             "already_cached means another request cached the span while the "
             "read was in flight, so the loaded copy was freed as a duplicate.",
             labelnames=list(labels.keys()) + ["reason"],
@@ -2332,6 +2334,7 @@ class StorageMetricsCollector(_StatLoggerDIMixin):
             "device_covered",
             "storage_transfer",
             "deadline",
+            "prefetch_stalled",
             "anchor_lost",
             "aux_window_trim",
             "device_overlap",

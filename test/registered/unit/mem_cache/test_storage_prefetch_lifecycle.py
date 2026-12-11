@@ -12,6 +12,7 @@ from unittest.mock import Mock, patch
 
 import torch
 
+from sglang.srt.managers.cache_controller import PrefetchAck
 from sglang.srt.managers.schedule_batch import ReqKvInfo, split_cached_prefix_by_tier
 from sglang.srt.mem_cache.base_prefix_cache import (
     BasePrefixCache,
@@ -22,9 +23,15 @@ from sglang.srt.mem_cache.buffer_mode.pipeline import (
     BufferModePipeline,
     _StagedPrefetch,
 )
-from sglang.srt.mem_cache.hicache_storage import PoolName, PoolTransfer
+from sglang.srt.mem_cache.hicache_storage import (
+    HiCacheStorageFailureInjector,
+    PoolName,
+    PoolTransfer,
+    count_pool_hits,
+)
 from sglang.srt.mem_cache.hybrid_cache.hybrid_cache_controller import (
     HybridCacheController,
+    PrefetchOperation,
 )
 from sglang.srt.mem_cache.radix_cache import RadixKey
 from sglang.srt.mem_cache.storage_prefetch import StoragePrefetchRetries
@@ -344,7 +351,7 @@ def _two_rank_uneven_polls(rank, rendezvous):
         torch.distributed.destroy_process_group()
 
 
-def _two_rank_divergent_live_sets(rank, rendezvous):
+def _two_rank_divergent_live_sets(rank, rendezvous, policy="timeout"):
     """The #30760 shape after a verdict: a True poll retires per rank, so a
     rank that left the admission loop early holds one more live prefetch than
     its peer. The next tick must raise on both ranks at the ready-count sync
@@ -358,7 +365,9 @@ def _two_rank_divergent_live_sets(rank, rendezvous):
         timeout=timedelta(seconds=30),
     )
     try:
-        cache, _ = _timeout_fixture()
+        cache, _ = _timeout_fixture(policy=policy)
+        if policy == "wait_complete":
+            cache.prefetch_stall_min_s = 0.0
         _arm_tick(cache, sync_counts=True)
         reduces = []
         cache._all_reduce = _counting_all_reduce(reduces)
@@ -510,14 +519,19 @@ class TestStoragePrefetchTimeout(unittest.TestCase):
         self.assertEqual(cache.storage_prefetch_retries._pending, {})
         self.assertEqual(len(reduces), 2)
 
-        # The other policies never vote, and no live prefetch means no collective.
-        for policy in ("best_effort", "wait_complete"):
-            cache.prefetch_stop_policy = policy
-            cache.check_hicache_events()
+        # best_effort never votes. wait_complete votes after the drain even
+        # before any peer has started a wait: the gate must be rank-identical,
+        # so it cannot depend on rank-local wait state.
+        cache.prefetch_stop_policy = "best_effort"
+        cache.check_hicache_events()
+        self.assertEqual(len(reduces), 2)
+        cache.prefetch_stop_policy = "wait_complete"
+        cache.check_hicache_events()
+        self.assertEqual(reduces[2][0], [0], reduces)
         cache.prefetch_stop_policy = "timeout"
         cache.ongoing_prefetch.clear()
         cache.check_hicache_events()
-        self.assertEqual(len(reduces), 2)
+        self.assertEqual(len(reduces), 3)
 
     def test_expiry_is_agreed_even_before_a_peer_starts_waiting(self):
         """A rank that has not reached its admission poll must still adopt
@@ -550,6 +564,16 @@ class TestStoragePrefetchTimeout(unittest.TestCase):
             torch.multiprocessing.spawn(
                 _two_rank_divergent_live_sets,
                 args=(f"{tmpdir}/gloo",),
+                nprocs=2,
+            )
+
+    def test_wait_complete_divergent_sets_raise_before_its_stall_vote(self):
+        """The wait_complete stall vote has the same packed-length contract as
+        the timeout vote; the digest must catch a divergent live set first."""
+        with tempfile.TemporaryDirectory() as tmpdir:
+            torch.multiprocessing.spawn(
+                _two_rank_divergent_live_sets,
+                args=(f"{tmpdir}/gloo", "wait_complete"),
                 nprocs=2,
             )
 
@@ -1020,6 +1044,162 @@ class TestStagedPrefetchLifecycle(unittest.TestCase):
         collector.log_storage_prefetch_unfulfilled_tokens.assert_called_once_with(
             6, "unservable_prefix"
         )
+
+
+class TestRecoveryReliability(unittest.TestCase):
+    """M05: faults, late ACKs, and wait_complete no-progress ownership."""
+
+    def test_late_final_ack_releases_untransferred_tail_once(self):
+        cache = _hit_drain_fixture()
+        cc = cache.cache_controller
+        cc.append_host_mem_release = Mock()
+        operation = PrefetchOperation(CacheRequestHandle("late", 0), list(range(8)))
+        operation.host_indices = torch.arange(8)
+        operation.completed_tokens = 2
+        # The operation is no longer current (retired or superseded), but its
+        # final ACK still owns the untransferred tail.
+        for _ in range(2):
+            cc.ack_prefetch_queue.put(
+                PrefetchAck(
+                    rid="late", operation=operation, completed_req=True
+                )
+            )
+            cache._drain_storage_control_queues_impl(
+                n_storage_hit=0,
+                n_ack_prefetch=1,
+                n_backup=0,
+                n_release=0,
+                extra_release_counts={},
+                log_metrics=False,
+            )
+        cc.append_host_mem_release.assert_called_once()
+        released = cc.append_host_mem_release.call_args.args[0]
+        torch.testing.assert_close(released, torch.arange(2, 8))
+
+    def test_late_final_ack_without_a_bounce_does_not_raise(self):
+        cache = _hit_drain_fixture()
+        cc = cache.cache_controller
+        cc.append_host_mem_release = Mock()
+        operation = PrefetchOperation(CacheRequestHandle("miss", 0), list(range(8)))
+        operation.host_indices = None
+        cc.ack_prefetch_queue.put(
+            PrefetchAck(rid="miss", operation=operation, completed_req=True)
+        )
+        cache._drain_storage_control_queues_impl(
+            n_storage_hit=0,
+            n_ack_prefetch=1,
+            n_backup=0,
+            n_release=0,
+            extra_release_counts={},
+            log_metrics=False,
+        )
+        cc.append_host_mem_release.assert_not_called()
+
+    def test_wait_complete_stalls_without_progress(self):
+        cache, operation = _timeout_fixture(policy="wait_complete")
+        cache.prefetch_stall_min_s = 0.0
+        cache.storage_metrics_collector = Mock()
+        cache._storage_prefetch_hit_remaining_by_reqid[_REQ] = 8
+        _arm_tick(cache)
+        cache._finish_storage_prefetch = Mock()
+        with patch("time.perf_counter", return_value=100.0):
+            self.assertFalse(cache.check_prefetch_progress(_REQ))
+        self.assertIn(_REQ, cache._storage_prefetch_wait)
+        with patch("time.perf_counter", return_value=103.0):
+            cache.check_hicache_events()
+            self.assertTrue(operation.prefetch_stalled)
+            self.assertTrue(cache._storage_prefetch_wait[_REQ].stalled)
+            self.assertTrue(cache.check_prefetch_progress(_REQ))
+        reasons = [
+            call.kwargs.get("reason")
+            for call in cache._finish_storage_prefetch.call_args_list
+        ]
+        self.assertIn("prefetch_stalled", reasons)
+        self.assertNotIn("storage_transfer", reasons)
+        self.assertFalse(cache.storage_prefetch_retries._pending)
+
+    def test_real_progress_refreshes_wait_complete_budget(self):
+        cache, operation = _timeout_fixture(policy="wait_complete")
+        cache.prefetch_stall_min_s = 0.0
+        _arm_tick(cache)
+        with patch("time.perf_counter", return_value=100.0):
+            self.assertFalse(cache.check_prefetch_progress(_REQ))
+        operation.completed_tokens = 2
+        with patch("time.perf_counter", return_value=102.5):
+            cache.check_hicache_events()
+            self.assertFalse(operation.prefetch_stalled)
+        with patch("time.perf_counter", return_value=104.0):
+            cache.check_hicache_events()
+            self.assertFalse(operation.prefetch_stalled)
+        with patch("time.perf_counter", return_value=105.0):
+            cache.check_hicache_events()
+            self.assertTrue(operation.prefetch_stalled)
+
+    def test_full_completion_with_pending_swa_does_not_count_as_complete(self):
+        cache, operation = _timeout_fixture(policy="wait_complete")
+        cache.prefetch_stall_min_s = 0.0
+        operation.completed_tokens = operation.stats_requested_tokens
+        operation.pool_transfers_done = False
+        _arm_tick(cache)
+        with patch("time.perf_counter", return_value=100.0):
+            self.assertFalse(cache.check_prefetch_progress(_REQ))
+        with patch("time.perf_counter", return_value=103.0):
+            cache.check_hicache_events()
+            self.assertTrue(operation.prefetch_stalled)
+            self.assertFalse(operation.deadline_expired)
+
+    def test_swa_shortfall_discards_the_whole_hybrid_result(self):
+        cache = UnifiedRadixCache.__new__(UnifiedRadixCache)
+        cache.tree_core = SimpleNamespace(page_size=2)
+        cache.page_size = 2
+        cache.host_memory_mode = "cache"
+        cache.prefetch_loaded_tokens_by_reqid = {}
+        cache.prefetch_loaded_storage_start_by_reqid = {}
+        cache._storage_prefetch_hit_remaining_by_reqid = {}
+        cache.storage_existence_cache = Mock()
+        cache._finish_storage_prefetch = Mock()
+        cache._retire_ongoing_prefetch = Mock()
+        cache._belief_policy = Mock(return_value=Mock())
+        handle = CacheRequestHandle("swa-short", 0)
+        transfer = PoolTransfer(
+            name=PoolName.SWA, keys=["a", "b", "c", "d"], host_indices=torch.arange(4)
+        )
+        operation = PrefetchOperation(
+            handle, list(range(8)), pool_transfers=[transfer]
+        )
+        operation.hash_value = ["h0", "h1", "h2", "h3"]
+        operation.completed_tokens = 8
+        operation.pool_transfers_done = True
+        operation.pool_storage_result.update_extra_pool_hit_pages(
+            {PoolName.SWA: 1}
+        )
+
+        self.assertFalse(
+            cache._check_hybrid_prefetch_result(
+                handle, operation, operation.hash_value, torch.arange(8)
+            )
+        )
+        cache._finish_storage_prefetch.assert_called_once_with(
+            handle, fulfilled_tokens=0, reason="storage_transfer"
+        )
+        cache._retire_ongoing_prefetch.assert_called_once()
+        retired = cache._retire_ongoing_prefetch.call_args
+        self.assertIs(retired.args[0], handle)
+        torch.testing.assert_close(retired.args[1], torch.arange(8))
+
+    def test_failure_injector_short_hit_is_not_a_partial_swa_success(self):
+        backend = Mock()
+        backend.batch_get_v2.return_value = {PoolName.SWA: [True, False, True, True]}
+        injector = HiCacheStorageFailureInjector(
+            backend, random_delay_limit=0.0, failure_prob=0.0
+        )
+        transfer = PoolTransfer(name=PoolName.SWA, keys=["a", "b", "c", "d"])
+        results = injector.batch_get_v2([transfer])
+        self.assertEqual(count_pool_hits(results), {PoolName.SWA: 1})
+        with patch.object(injector, "_inject_failure", return_value=True):
+            failed = injector.batch_get_v2([transfer])
+        self.assertEqual(failed, {PoolName.SWA: [False] * 4})
+        self.assertEqual(count_pool_hits(failed), {PoolName.SWA: 0})
 
 
 if __name__ == "__main__":

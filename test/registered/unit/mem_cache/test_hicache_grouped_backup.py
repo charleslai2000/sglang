@@ -371,6 +371,16 @@ class _ExtentCase(CustomTestCase):
 
 
 class _DegradedBackendCase(CustomTestCase):
+    def test_backend_without_the_group_attribute_is_non_transactional(self):
+        """A legacy/custom backend that predates the optional API keeps its
+        publish-as-you-go behavior instead of failing with AttributeError."""
+        harness = _Harness(SimpleNamespace(), backend_type="file")
+        self.assertIsNone(harness._open_backup_group())
+
+        harness.storage_backend_type = "extent"
+        with self.assertRaisesRegex(RuntimeError, "transaction group"):
+            harness._open_backup_group()
+
     def test_backend_without_groups_keeps_publish_as_you_go(self):
         """Non-transactional backends still publish each accepted batch."""
         backend = _NoTransactionBackend(fail_after=1)

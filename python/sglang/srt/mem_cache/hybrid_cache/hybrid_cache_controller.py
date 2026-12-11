@@ -242,6 +242,17 @@ class PrefetchOperation(StorageOperation):
         self.sidecar_hit_pages = 0
         # Cut by the stop policy, not a storage shortfall: the span is still stored.
         self.deadline_expired = False
+        # No acknowledged stage progress for the wait_complete stall budget.
+        # This is also not a storage shortfall: the span may still be stored.
+        self.prefetch_stalled = False
+        # The ACK drain owns the untransferred tail only until its final ACK
+        # releases it once. A duplicate or late completed_req must not free it
+        # again (it may already belong to a later attempt).
+        self.ack_released_incomplete_host_indices = False
+        # Set by the transfer worker in its finally block, before the final
+        # completed_req ACK. The scheduler may retire a stalled operation only
+        # after this confirms that no batch is still writing its host rows.
+        self.io_finished = False
 
     def mark_terminate(self):
         with self._lock:
@@ -2009,8 +2020,15 @@ class HybridCacheController(BaseHiCacheController):
         per-call write behavior. Extent must never degrade that way: a
         ``None`` from it would let a partial Full+SWA set become visible.
         """
-        group_id = self.storage_backend.open_group()
-        if group_id is None and self.storage_backend_type == "extent":
+        open_group = getattr(self.storage_backend, "open_group", None)
+        if open_group is None:
+            if getattr(self, "storage_backend_type", None) == "extent":
+                raise RuntimeError(
+                    "Extent storage backend did not open a backup transaction group."
+                )
+            return None
+        group_id = open_group()
+        if group_id is None and getattr(self, "storage_backend_type", None) == "extent":
             raise RuntimeError(
                 "Extent storage backend did not open a backup transaction group."
             )
