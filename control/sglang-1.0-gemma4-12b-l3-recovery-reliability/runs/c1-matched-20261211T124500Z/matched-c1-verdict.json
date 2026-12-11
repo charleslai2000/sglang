@@ -1,0 +1,1739 @@
+{
+  "count": 32,
+  "fresh_cached_tokens": [
+    0,
+    384,
+    384,
+    384,
+    384,
+    384,
+    384,
+    384,
+    384,
+    384,
+    384,
+    384,
+    384,
+    384,
+    384,
+    384,
+    384,
+    384,
+    384,
+    384,
+    384,
+    384,
+    384,
+    384,
+    384,
+    384,
+    384,
+    384,
+    384,
+    384,
+    384,
+    384
+  ],
+  "restore_cached_tokens": [
+    511,
+    384,
+    384,
+    384,
+    384,
+    384,
+    384,
+    384,
+    384,
+    384,
+    384,
+    384,
+    384,
+    384,
+    384,
+    384,
+    384,
+    384,
+    384,
+    384,
+    384,
+    384,
+    384,
+    384,
+    384,
+    384,
+    384,
+    384,
+    384,
+    384,
+    384,
+    384
+  ],
+  "restore_cached_details": [
+    {
+      "device": 0,
+      "host": 0,
+      "storage": 511,
+      "storage_backend": "HiCacheFastFile"
+    },
+    {
+      "device": 384,
+      "host": 0,
+      "storage": 0,
+      "storage_backend": "HiCacheFastFile"
+    },
+    {
+      "device": 384,
+      "host": 0,
+      "storage": 0,
+      "storage_backend": "HiCacheFastFile"
+    },
+    {
+      "device": 384,
+      "host": 0,
+      "storage": 0,
+      "storage_backend": "HiCacheFastFile"
+    },
+    {
+      "device": 384,
+      "host": 0,
+      "storage": 0,
+      "storage_backend": "HiCacheFastFile"
+    },
+    {
+      "device": 384,
+      "host": 0,
+      "storage": 0,
+      "storage_backend": "HiCacheFastFile"
+    },
+    {
+      "device": 384,
+      "host": 0,
+      "storage": 0,
+      "storage_backend": "HiCacheFastFile"
+    },
+    {
+      "device": 384,
+      "host": 0,
+      "storage": 0,
+      "storage_backend": "HiCacheFastFile"
+    },
+    {
+      "device": 384,
+      "host": 0,
+      "storage": 0,
+      "storage_backend": "HiCacheFastFile"
+    },
+    {
+      "device": 384,
+      "host": 0,
+      "storage": 0,
+      "storage_backend": "HiCacheFastFile"
+    },
+    {
+      "device": 384,
+      "host": 0,
+      "storage": 0,
+      "storage_backend": "HiCacheFastFile"
+    },
+    {
+      "device": 384,
+      "host": 0,
+      "storage": 0,
+      "storage_backend": "HiCacheFastFile"
+    },
+    {
+      "device": 384,
+      "host": 0,
+      "storage": 0,
+      "storage_backend": "HiCacheFastFile"
+    },
+    {
+      "device": 384,
+      "host": 0,
+      "storage": 0,
+      "storage_backend": "HiCacheFastFile"
+    },
+    {
+      "device": 384,
+      "host": 0,
+      "storage": 0,
+      "storage_backend": "HiCacheFastFile"
+    },
+    {
+      "device": 384,
+      "host": 0,
+      "storage": 0,
+      "storage_backend": "HiCacheFastFile"
+    },
+    {
+      "device": 384,
+      "host": 0,
+      "storage": 0,
+      "storage_backend": "HiCacheFastFile"
+    },
+    {
+      "device": 384,
+      "host": 0,
+      "storage": 0,
+      "storage_backend": "HiCacheFastFile"
+    },
+    {
+      "device": 384,
+      "host": 0,
+      "storage": 0,
+      "storage_backend": "HiCacheFastFile"
+    },
+    {
+      "device": 384,
+      "host": 0,
+      "storage": 0,
+      "storage_backend": "HiCacheFastFile"
+    },
+    {
+      "device": 384,
+      "host": 0,
+      "storage": 0,
+      "storage_backend": "HiCacheFastFile"
+    },
+    {
+      "device": 384,
+      "host": 0,
+      "storage": 0,
+      "storage_backend": "HiCacheFastFile"
+    },
+    {
+      "device": 384,
+      "host": 0,
+      "storage": 0,
+      "storage_backend": "HiCacheFastFile"
+    },
+    {
+      "device": 384,
+      "host": 0,
+      "storage": 0,
+      "storage_backend": "HiCacheFastFile"
+    },
+    {
+      "device": 384,
+      "host": 0,
+      "storage": 0,
+      "storage_backend": "HiCacheFastFile"
+    },
+    {
+      "device": 384,
+      "host": 0,
+      "storage": 0,
+      "storage_backend": "HiCacheFastFile"
+    },
+    {
+      "device": 384,
+      "host": 0,
+      "storage": 0,
+      "storage_backend": "HiCacheFastFile"
+    },
+    {
+      "device": 384,
+      "host": 0,
+      "storage": 0,
+      "storage_backend": "HiCacheFastFile"
+    },
+    {
+      "device": 384,
+      "host": 0,
+      "storage": 0,
+      "storage_backend": "HiCacheFastFile"
+    },
+    {
+      "device": 384,
+      "host": 0,
+      "storage": 0,
+      "storage_backend": "HiCacheFastFile"
+    },
+    {
+      "device": 384,
+      "host": 0,
+      "storage": 0,
+      "storage_backend": "HiCacheFastFile"
+    },
+    {
+      "device": 384,
+      "host": 0,
+      "storage": 0,
+      "storage_backend": "HiCacheFastFile"
+    }
+  ],
+  "outputs_stable": true,
+  "diff_count": 0,
+  "diffs": [],
+  "fresh": [
+    {
+      "elapsed_s": 0.446,
+      "output_ids": [
+        236771
+      ],
+      "cached_tokens": 0,
+      "cached_tokens_details": null,
+      "first_token_latency_s": 0.4336387205985375,
+      "output_token_logprobs": [
+        [
+          -0.5781450271606445,
+          236771,
+          null
+        ]
+      ],
+      "tag": "fresh-0",
+      "prompt_sha256": "738d93266c0ebcfc2a701801173d5adc9a5366875ac2663ec70439b10f8b5343"
+    },
+    {
+      "elapsed_s": 0.229,
+      "output_ids": [
+        236771
+      ],
+      "cached_tokens": 384,
+      "cached_tokens_details": {
+        "device": 384,
+        "host": 0,
+        "storage": 0,
+        "storage_backend": "HiCacheFastFile"
+      },
+      "first_token_latency_s": 0.22102137966430746,
+      "output_token_logprobs": [
+        [
+          -0.7715402841567993,
+          236771,
+          null
+        ]
+      ],
+      "tag": "fresh-1",
+      "prompt_sha256": "4a36ebb759baa0ced14ee0ccf070307a4a9082230f5821ed32f20b0a552c8fed"
+    },
+    {
+      "elapsed_s": 0.214,
+      "output_ids": [
+        236771
+      ],
+      "cached_tokens": 384,
+      "cached_tokens_details": {
+        "device": 384,
+        "host": 0,
+        "storage": 0,
+        "storage_backend": "HiCacheFastFile"
+      },
+      "first_token_latency_s": 0.2064555280667264,
+      "output_token_logprobs": [
+        [
+          -0.5478911399841309,
+          236771,
+          null
+        ]
+      ],
+      "tag": "fresh-2",
+      "prompt_sha256": "cafaef52eb4efe36c30efb1ef07e2f704a7d73eb4ac1d421f2df41ede2e7f28c"
+    },
+    {
+      "elapsed_s": 0.224,
+      "output_ids": [
+        236771
+      ],
+      "cached_tokens": 384,
+      "cached_tokens_details": {
+        "device": 384,
+        "host": 0,
+        "storage": 0,
+        "storage_backend": "HiCacheFastFile"
+      },
+      "first_token_latency_s": 0.21652287637698464,
+      "output_token_logprobs": [
+        [
+          -0.8188688158988953,
+          236771,
+          null
+        ]
+      ],
+      "tag": "fresh-3",
+      "prompt_sha256": "e29098dcff963f03b29be18c0902512759a5ab581a3532b106b93039055e31a7"
+    },
+    {
+      "elapsed_s": 0.228,
+      "output_ids": [
+        236771
+      ],
+      "cached_tokens": 384,
+      "cached_tokens_details": {
+        "device": 384,
+        "host": 0,
+        "storage": 0,
+        "storage_backend": "HiCacheFastFile"
+      },
+      "first_token_latency_s": 0.22099082826753147,
+      "output_token_logprobs": [
+        [
+          -0.791412889957428,
+          236771,
+          null
+        ]
+      ],
+      "tag": "fresh-4",
+      "prompt_sha256": "19bb753109ebd2ce4e4c5ecc095f92b2669212f01fc0260635a4ee11b0d92006"
+    },
+    {
+      "elapsed_s": 0.179,
+      "output_ids": [
+        236771
+      ],
+      "cached_tokens": 384,
+      "cached_tokens_details": {
+        "device": 384,
+        "host": 0,
+        "storage": 0,
+        "storage_backend": "HiCacheFastFile"
+      },
+      "first_token_latency_s": 0.1715489938214887,
+      "output_token_logprobs": [
+        [
+          -1.1434153318405151,
+          236771,
+          null
+        ]
+      ],
+      "tag": "fresh-5",
+      "prompt_sha256": "c7b7fd7dec6e76d52c54d0eb596895888ca1df4898ff77301edcdfa6c50566ec"
+    },
+    {
+      "elapsed_s": 0.227,
+      "output_ids": [
+        236771
+      ],
+      "cached_tokens": 384,
+      "cached_tokens_details": {
+        "device": 384,
+        "host": 0,
+        "storage": 0,
+        "storage_backend": "HiCacheFastFile"
+      },
+      "first_token_latency_s": 0.2202042784774676,
+      "output_token_logprobs": [
+        [
+          -0.4253360331058502,
+          236771,
+          null
+        ]
+      ],
+      "tag": "fresh-6",
+      "prompt_sha256": "97cff4db4a1939a61ba37c99bc7a5414cfaecf33f303a6bfa79b7bc6fb994ac3"
+    },
+    {
+      "elapsed_s": 0.16,
+      "output_ids": [
+        236771
+      ],
+      "cached_tokens": 384,
+      "cached_tokens_details": {
+        "device": 384,
+        "host": 0,
+        "storage": 0,
+        "storage_backend": "HiCacheFastFile"
+      },
+      "first_token_latency_s": 0.15237777720903978,
+      "output_token_logprobs": [
+        [
+          -0.7018988132476807,
+          236771,
+          null
+        ]
+      ],
+      "tag": "fresh-7",
+      "prompt_sha256": "2dd80d4458e78ed4a84aa862e041a30d25a73c69977b1c08f2ef547c16d5e45c"
+    },
+    {
+      "elapsed_s": 0.187,
+      "output_ids": [
+        236771
+      ],
+      "cached_tokens": 384,
+      "cached_tokens_details": {
+        "device": 384,
+        "host": 0,
+        "storage": 0,
+        "storage_backend": "HiCacheFastFile"
+      },
+      "first_token_latency_s": 0.17938065715134144,
+      "output_token_logprobs": [
+        [
+          -0.579250693321228,
+          236771,
+          null
+        ]
+      ],
+      "tag": "fresh-8",
+      "prompt_sha256": "19c2f77545eff10d74cebdc717c706578d4471289b104247ece09adbfeaee7ba"
+    },
+    {
+      "elapsed_s": 0.187,
+      "output_ids": [
+        236771
+      ],
+      "cached_tokens": 384,
+      "cached_tokens_details": {
+        "device": 384,
+        "host": 0,
+        "storage": 0,
+        "storage_backend": "HiCacheFastFile"
+      },
+      "first_token_latency_s": 0.17946615011896938,
+      "output_token_logprobs": [
+        [
+          -1.1700732707977295,
+          236771,
+          null
+        ]
+      ],
+      "tag": "fresh-9",
+      "prompt_sha256": "7856659d56183e7ed8a455d837899bb73b67dbfb0518dac36f40769c63af3804"
+    },
+    {
+      "elapsed_s": 0.223,
+      "output_ids": [
+        236812
+      ],
+      "cached_tokens": 384,
+      "cached_tokens_details": {
+        "device": 384,
+        "host": 0,
+        "storage": 0,
+        "storage_backend": "HiCacheFastFile"
+      },
+      "first_token_latency_s": 0.21613589447224513,
+      "output_token_logprobs": [
+        [
+          -1.3279767036437988,
+          236812,
+          null
+        ]
+      ],
+      "tag": "fresh-10",
+      "prompt_sha256": "395da8c1969ddc6d6c62a6cdc67cdc739009123301495a6b4f18dcaf5fc1f772"
+    },
+    {
+      "elapsed_s": 0.157,
+      "output_ids": [
+        236771
+      ],
+      "cached_tokens": 384,
+      "cached_tokens_details": {
+        "device": 384,
+        "host": 0,
+        "storage": 0,
+        "storage_backend": "HiCacheFastFile"
+      },
+      "first_token_latency_s": 0.14932536802371033,
+      "output_token_logprobs": [
+        [
+          -0.933793306350708,
+          236771,
+          null
+        ]
+      ],
+      "tag": "fresh-11",
+      "prompt_sha256": "adede837678d7837b27814e6bf785d328038e29415289a12bd21847437f9491e"
+    },
+    {
+      "elapsed_s": 0.222,
+      "output_ids": [
+        568
+      ],
+      "cached_tokens": 384,
+      "cached_tokens_details": {
+        "device": 384,
+        "host": 0,
+        "storage": 0,
+        "storage_backend": "HiCacheFastFile"
+      },
+      "first_token_latency_s": 0.21542240647249855,
+      "output_token_logprobs": [
+        [
+          -3.491217613220215,
+          568,
+          null
+        ]
+      ],
+      "tag": "fresh-12",
+      "prompt_sha256": "e1ed9bd24dc8b25374bb9482f434b9d009637e36c1ac8df3822f7991ee715612"
+    },
+    {
+      "elapsed_s": 0.155,
+      "output_ids": [
+        236770
+      ],
+      "cached_tokens": 384,
+      "cached_tokens_details": {
+        "device": 384,
+        "host": 0,
+        "storage": 0,
+        "storage_backend": "HiCacheFastFile"
+      },
+      "first_token_latency_s": 0.14795481431065127,
+      "output_token_logprobs": [
+        [
+          -1.3585726022720337,
+          236770,
+          null
+        ]
+      ],
+      "tag": "fresh-13",
+      "prompt_sha256": "58618d4cbef1a70c5a776cd7bbf405d0f148376d4016682444396262715b8e15"
+    },
+    {
+      "elapsed_s": 0.185,
+      "output_ids": [
+        236771
+      ],
+      "cached_tokens": 384,
+      "cached_tokens_details": {
+        "device": 384,
+        "host": 0,
+        "storage": 0,
+        "storage_backend": "HiCacheFastFile"
+      },
+      "first_token_latency_s": 0.17771086483844556,
+      "output_token_logprobs": [
+        [
+          -0.3955438435077667,
+          236771,
+          null
+        ]
+      ],
+      "tag": "fresh-14",
+      "prompt_sha256": "2d6ecf586f290de9e9f55e0c8098966708b92af39f36a053db33e0db206f4680"
+    },
+    {
+      "elapsed_s": 0.188,
+      "output_ids": [
+        236771
+      ],
+      "cached_tokens": 384,
+      "cached_tokens_details": {
+        "device": 384,
+        "host": 0,
+        "storage": 0,
+        "storage_backend": "HiCacheFastFile"
+      },
+      "first_token_latency_s": 0.18075263561331667,
+      "output_token_logprobs": [
+        [
+          -1.0536203384399414,
+          236771,
+          null
+        ]
+      ],
+      "tag": "fresh-15",
+      "prompt_sha256": "9a77565c9b0aa7332de64aa15bfab953021593cf1cfdc63ce2a889f5c871206e"
+    },
+    {
+      "elapsed_s": 0.186,
+      "output_ids": [
+        236771
+      ],
+      "cached_tokens": 384,
+      "cached_tokens_details": {
+        "device": 384,
+        "host": 0,
+        "storage": 0,
+        "storage_backend": "HiCacheFastFile"
+      },
+      "first_token_latency_s": 0.1782695684232749,
+      "output_token_logprobs": [
+        [
+          -0.9462312459945679,
+          236771,
+          null
+        ]
+      ],
+      "tag": "fresh-16",
+      "prompt_sha256": "418c157a1b984e2eb0c3cfc5733e9d1af662774d429ba9123d5003322a0e2fd2"
+    },
+    {
+      "elapsed_s": 0.188,
+      "output_ids": [
+        874
+      ],
+      "cached_tokens": 384,
+      "cached_tokens_details": {
+        "device": 384,
+        "host": 0,
+        "storage": 0,
+        "storage_backend": "HiCacheFastFile"
+      },
+      "first_token_latency_s": 0.18107698045787401,
+      "output_token_logprobs": [
+        [
+          -1.5068870782852173,
+          874,
+          null
+        ]
+      ],
+      "tag": "fresh-17",
+      "prompt_sha256": "6df8bae03a9d1876c63f3315a3c40bb0097420d4f0491f96da2eebb13190e1ee"
+    },
+    {
+      "elapsed_s": 0.221,
+      "output_ids": [
+        236771
+      ],
+      "cached_tokens": 384,
+      "cached_tokens_details": {
+        "device": 384,
+        "host": 0,
+        "storage": 0,
+        "storage_backend": "HiCacheFastFile"
+      },
+      "first_token_latency_s": 0.21415966757922433,
+      "output_token_logprobs": [
+        [
+          -0.6435313820838928,
+          236771,
+          null
+        ]
+      ],
+      "tag": "fresh-18",
+      "prompt_sha256": "3697163a32d45056b4011c804791b0aa8b6df9a4b89d4c060042a6a999429d93"
+    },
+    {
+      "elapsed_s": 0.155,
+      "output_ids": [
+        236771
+      ],
+      "cached_tokens": 384,
+      "cached_tokens_details": {
+        "device": 384,
+        "host": 0,
+        "storage": 0,
+        "storage_backend": "HiCacheFastFile"
+      },
+      "first_token_latency_s": 0.14821378997294232,
+      "output_token_logprobs": [
+        [
+          -0.6610333919525146,
+          236771,
+          null
+        ]
+      ],
+      "tag": "fresh-19",
+      "prompt_sha256": "4d9e0125005fa571979feea86e74d81063d173c391ef5c1a7f5e730e5c6dd818"
+    },
+    {
+      "elapsed_s": 0.186,
+      "output_ids": [
+        236771
+      ],
+      "cached_tokens": 384,
+      "cached_tokens_details": {
+        "device": 384,
+        "host": 0,
+        "storage": 0,
+        "storage_backend": "HiCacheFastFile"
+      },
+      "first_token_latency_s": 0.1785324095399119,
+      "output_token_logprobs": [
+        [
+          -0.28012439608573914,
+          236771,
+          null
+        ]
+      ],
+      "tag": "fresh-20",
+      "prompt_sha256": "6ddf7e67eb00eb44718cc6d925cdcb24e4d1fe45c1145c533303f0ff1b786f8d"
+    },
+    {
+      "elapsed_s": 0.186,
+      "output_ids": [
+        236771
+      ],
+      "cached_tokens": 384,
+      "cached_tokens_details": {
+        "device": 384,
+        "host": 0,
+        "storage": 0,
+        "storage_backend": "HiCacheFastFile"
+      },
+      "first_token_latency_s": 0.1784603072446771,
+      "output_token_logprobs": [
+        [
+          -0.6694426536560059,
+          236771,
+          null
+        ]
+      ],
+      "tag": "fresh-21",
+      "prompt_sha256": "f340ec1057044ff27af8986ae429912aa712f790069a9eefcf4a0e66947e372a"
+    },
+    {
+      "elapsed_s": 0.186,
+      "output_ids": [
+        236771
+      ],
+      "cached_tokens": 384,
+      "cached_tokens_details": {
+        "device": 384,
+        "host": 0,
+        "storage": 0,
+        "storage_backend": "HiCacheFastFile"
+      },
+      "first_token_latency_s": 0.1784031322458759,
+      "output_token_logprobs": [
+        [
+          -0.6289507746696472,
+          236771,
+          null
+        ]
+      ],
+      "tag": "fresh-22",
+      "prompt_sha256": "0790cae103e34ccc2d554fceed1976849c3078682c80adbbd343e38a6cf221b0"
+    },
+    {
+      "elapsed_s": 0.184,
+      "output_ids": [
+        236771
+      ],
+      "cached_tokens": 384,
+      "cached_tokens_details": {
+        "device": 384,
+        "host": 0,
+        "storage": 0,
+        "storage_backend": "HiCacheFastFile"
+      },
+      "first_token_latency_s": 0.17616795556386933,
+      "output_token_logprobs": [
+        [
+          -0.3964518904685974,
+          236771,
+          null
+        ]
+      ],
+      "tag": "fresh-23",
+      "prompt_sha256": "ab50d0a5779ae10c52242e0bd44442034c5a129d4f27f33a66d312b19b2bd9bf"
+    },
+    {
+      "elapsed_s": 0.223,
+      "output_ids": [
+        236771
+      ],
+      "cached_tokens": 384,
+      "cached_tokens_details": {
+        "device": 384,
+        "host": 0,
+        "storage": 0,
+        "storage_backend": "HiCacheFastFile"
+      },
+      "first_token_latency_s": 0.21580074878875166,
+      "output_token_logprobs": [
+        [
+          -0.6576328277587891,
+          236771,
+          null
+        ]
+      ],
+      "tag": "fresh-24",
+      "prompt_sha256": "f7b8def7cd45adcea68d52e2eb7ff44ee014949644d843973287b9b7227bd05d"
+    },
+    {
+      "elapsed_s": 0.155,
+      "output_ids": [
+        236771
+      ],
+      "cached_tokens": 384,
+      "cached_tokens_details": {
+        "device": 384,
+        "host": 0,
+        "storage": 0,
+        "storage_backend": "HiCacheFastFile"
+      },
+      "first_token_latency_s": 0.1479699505143799,
+      "output_token_logprobs": [
+        [
+          -0.438685804605484,
+          236771,
+          null
+        ]
+      ],
+      "tag": "fresh-25",
+      "prompt_sha256": "f0bff08ea1c56242435cbdfdf082dd8147151a86cb32a75eea617de893a44af6"
+    },
+    {
+      "elapsed_s": 0.216,
+      "output_ids": [
+        236771
+      ],
+      "cached_tokens": 384,
+      "cached_tokens_details": {
+        "device": 384,
+        "host": 0,
+        "storage": 0,
+        "storage_backend": "HiCacheFastFile"
+      },
+      "first_token_latency_s": 0.20912790985312313,
+      "output_token_logprobs": [
+        [
+          -1.393690586090088,
+          236771,
+          null
+        ]
+      ],
+      "tag": "fresh-26",
+      "prompt_sha256": "4acf37cd1704c517080787ed2777fdefc7ca995f5265ca19af739d424053852e"
+    },
+    {
+      "elapsed_s": 0.149,
+      "output_ids": [
+        236761
+      ],
+      "cached_tokens": 384,
+      "cached_tokens_details": {
+        "device": 384,
+        "host": 0,
+        "storage": 0,
+        "storage_backend": "HiCacheFastFile"
+      },
+      "first_token_latency_s": 0.14136213419260457,
+      "output_token_logprobs": [
+        [
+          -1.0634452104568481,
+          236761,
+          null
+        ]
+      ],
+      "tag": "fresh-27",
+      "prompt_sha256": "90dadb4a72f1bad7696e2480558d73bef6e55cae2322baef61c1e7aec59f767d"
+    },
+    {
+      "elapsed_s": 0.18,
+      "output_ids": [
+        236771
+      ],
+      "cached_tokens": 384,
+      "cached_tokens_details": {
+        "device": 384,
+        "host": 0,
+        "storage": 0,
+        "storage_backend": "HiCacheFastFile"
+      },
+      "first_token_latency_s": 0.17133893683785573,
+      "output_token_logprobs": [
+        [
+          -0.8680047392845154,
+          236771,
+          null
+        ]
+      ],
+      "tag": "fresh-28",
+      "prompt_sha256": "c9af749a6da19c1cfe77a2e1b491f8c391c793e3138d276905677ee955a77284"
+    },
+    {
+      "elapsed_s": 0.18,
+      "output_ids": [
+        236771
+      ],
+      "cached_tokens": 384,
+      "cached_tokens_details": {
+        "device": 384,
+        "host": 0,
+        "storage": 0,
+        "storage_backend": "HiCacheFastFile"
+      },
+      "first_token_latency_s": 0.17252773806103505,
+      "output_token_logprobs": [
+        [
+          -0.5320293307304382,
+          236771,
+          null
+        ]
+      ],
+      "tag": "fresh-29",
+      "prompt_sha256": "df7505437224f8d675e2b24455ae18fdbc3daa276c68052241b826a1ab7060ee"
+    },
+    {
+      "elapsed_s": 0.179,
+      "output_ids": [
+        236771
+      ],
+      "cached_tokens": 384,
+      "cached_tokens_details": {
+        "device": 384,
+        "host": 0,
+        "storage": 0,
+        "storage_backend": "HiCacheFastFile"
+      },
+      "first_token_latency_s": 0.17123862987500615,
+      "output_token_logprobs": [
+        [
+          -0.20777654647827148,
+          236771,
+          null
+        ]
+      ],
+      "tag": "fresh-30",
+      "prompt_sha256": "19a2f28fcb9f77f795c095cc353509bcab31bc91608ddd1d71169ec4df7f4abc"
+    },
+    {
+      "elapsed_s": 0.18,
+      "output_ids": [
+        236750
+      ],
+      "cached_tokens": 384,
+      "cached_tokens_details": {
+        "device": 384,
+        "host": 0,
+        "storage": 0,
+        "storage_backend": "HiCacheFastFile"
+      },
+      "first_token_latency_s": 0.1722398963465821,
+      "output_token_logprobs": [
+        [
+          -1.8628723621368408,
+          236750,
+          null
+        ]
+      ],
+      "tag": "fresh-31",
+      "prompt_sha256": "6094f9a79d6904da181d763e9758c6cb481bf173a4e97404a5221981b3c78e77"
+    }
+  ],
+  "restore": [
+    {
+      "elapsed_s": 0.992,
+      "output_ids": [
+        236771
+      ],
+      "cached_tokens": 511,
+      "cached_tokens_details": {
+        "device": 0,
+        "host": 0,
+        "storage": 511,
+        "storage_backend": "HiCacheFastFile"
+      },
+      "first_token_latency_s": 0.9850193689344451,
+      "output_token_logprobs": [
+        [
+          -0.7351458072662354,
+          236771,
+          null
+        ]
+      ],
+      "tag": "restore-0",
+      "prompt_sha256": "738d93266c0ebcfc2a701801173d5adc9a5366875ac2663ec70439b10f8b5343"
+    },
+    {
+      "elapsed_s": 0.14,
+      "output_ids": [
+        236771
+      ],
+      "cached_tokens": 384,
+      "cached_tokens_details": {
+        "device": 384,
+        "host": 0,
+        "storage": 0,
+        "storage_backend": "HiCacheFastFile"
+      },
+      "first_token_latency_s": 0.13300116587197408,
+      "output_token_logprobs": [
+        [
+          -0.7715402841567993,
+          236771,
+          null
+        ]
+      ],
+      "tag": "restore-1",
+      "prompt_sha256": "4a36ebb759baa0ced14ee0ccf070307a4a9082230f5821ed32f20b0a552c8fed"
+    },
+    {
+      "elapsed_s": 0.148,
+      "output_ids": [
+        236771
+      ],
+      "cached_tokens": 384,
+      "cached_tokens_details": {
+        "device": 384,
+        "host": 0,
+        "storage": 0,
+        "storage_backend": "HiCacheFastFile"
+      },
+      "first_token_latency_s": 0.13822143094148487,
+      "output_token_logprobs": [
+        [
+          -0.5478911399841309,
+          236771,
+          null
+        ]
+      ],
+      "tag": "restore-2",
+      "prompt_sha256": "cafaef52eb4efe36c30efb1ef07e2f704a7d73eb4ac1d421f2df41ede2e7f28c"
+    },
+    {
+      "elapsed_s": 0.152,
+      "output_ids": [
+        236771
+      ],
+      "cached_tokens": 384,
+      "cached_tokens_details": {
+        "device": 384,
+        "host": 0,
+        "storage": 0,
+        "storage_backend": "HiCacheFastFile"
+      },
+      "first_token_latency_s": 0.14462890799040906,
+      "output_token_logprobs": [
+        [
+          -0.8188688158988953,
+          236771,
+          null
+        ]
+      ],
+      "tag": "restore-3",
+      "prompt_sha256": "e29098dcff963f03b29be18c0902512759a5ab581a3532b106b93039055e31a7"
+    },
+    {
+      "elapsed_s": 0.147,
+      "output_ids": [
+        236771
+      ],
+      "cached_tokens": 384,
+      "cached_tokens_details": {
+        "device": 384,
+        "host": 0,
+        "storage": 0,
+        "storage_backend": "HiCacheFastFile"
+      },
+      "first_token_latency_s": 0.13713017452391796,
+      "output_token_logprobs": [
+        [
+          -0.791412889957428,
+          236771,
+          null
+        ]
+      ],
+      "tag": "restore-4",
+      "prompt_sha256": "19bb753109ebd2ce4e4c5ecc095f92b2669212f01fc0260635a4ee11b0d92006"
+    },
+    {
+      "elapsed_s": 0.149,
+      "output_ids": [
+        236771
+      ],
+      "cached_tokens": 384,
+      "cached_tokens_details": {
+        "device": 384,
+        "host": 0,
+        "storage": 0,
+        "storage_backend": "HiCacheFastFile"
+      },
+      "first_token_latency_s": 0.1412667811382562,
+      "output_token_logprobs": [
+        [
+          -1.1434153318405151,
+          236771,
+          null
+        ]
+      ],
+      "tag": "restore-5",
+      "prompt_sha256": "c7b7fd7dec6e76d52c54d0eb596895888ca1df4898ff77301edcdfa6c50566ec"
+    },
+    {
+      "elapsed_s": 0.152,
+      "output_ids": [
+        236771
+      ],
+      "cached_tokens": 384,
+      "cached_tokens_details": {
+        "device": 384,
+        "host": 0,
+        "storage": 0,
+        "storage_backend": "HiCacheFastFile"
+      },
+      "first_token_latency_s": 0.14354007705696858,
+      "output_token_logprobs": [
+        [
+          -0.4253360331058502,
+          236771,
+          null
+        ]
+      ],
+      "tag": "restore-6",
+      "prompt_sha256": "97cff4db4a1939a61ba37c99bc7a5414cfaecf33f303a6bfa79b7bc6fb994ac3"
+    },
+    {
+      "elapsed_s": 0.152,
+      "output_ids": [
+        236771
+      ],
+      "cached_tokens": 384,
+      "cached_tokens_details": {
+        "device": 384,
+        "host": 0,
+        "storage": 0,
+        "storage_backend": "HiCacheFastFile"
+      },
+      "first_token_latency_s": 0.1425820471777115,
+      "output_token_logprobs": [
+        [
+          -0.7018988132476807,
+          236771,
+          null
+        ]
+      ],
+      "tag": "restore-7",
+      "prompt_sha256": "2dd80d4458e78ed4a84aa862e041a30d25a73c69977b1c08f2ef547c16d5e45c"
+    },
+    {
+      "elapsed_s": 0.15,
+      "output_ids": [
+        236771
+      ],
+      "cached_tokens": 384,
+      "cached_tokens_details": {
+        "device": 384,
+        "host": 0,
+        "storage": 0,
+        "storage_backend": "HiCacheFastFile"
+      },
+      "first_token_latency_s": 0.14185502563486807,
+      "output_token_logprobs": [
+        [
+          -0.579250693321228,
+          236771,
+          null
+        ]
+      ],
+      "tag": "restore-8",
+      "prompt_sha256": "19c2f77545eff10d74cebdc717c706578d4471289b104247ece09adbfeaee7ba"
+    },
+    {
+      "elapsed_s": 0.154,
+      "output_ids": [
+        236771
+      ],
+      "cached_tokens": 384,
+      "cached_tokens_details": {
+        "device": 384,
+        "host": 0,
+        "storage": 0,
+        "storage_backend": "HiCacheFastFile"
+      },
+      "first_token_latency_s": 0.14469221103354357,
+      "output_token_logprobs": [
+        [
+          -1.1700732707977295,
+          236771,
+          null
+        ]
+      ],
+      "tag": "restore-9",
+      "prompt_sha256": "7856659d56183e7ed8a455d837899bb73b67dbfb0518dac36f40769c63af3804"
+    },
+    {
+      "elapsed_s": 0.15,
+      "output_ids": [
+        236812
+      ],
+      "cached_tokens": 384,
+      "cached_tokens_details": {
+        "device": 384,
+        "host": 0,
+        "storage": 0,
+        "storage_backend": "HiCacheFastFile"
+      },
+      "first_token_latency_s": 0.1422086740785744,
+      "output_token_logprobs": [
+        [
+          -1.3279767036437988,
+          236812,
+          null
+        ]
+      ],
+      "tag": "restore-10",
+      "prompt_sha256": "395da8c1969ddc6d6c62a6cdc67cdc739009123301495a6b4f18dcaf5fc1f772"
+    },
+    {
+      "elapsed_s": 0.152,
+      "output_ids": [
+        236771
+      ],
+      "cached_tokens": 384,
+      "cached_tokens_details": {
+        "device": 384,
+        "host": 0,
+        "storage": 0,
+        "storage_backend": "HiCacheFastFile"
+      },
+      "first_token_latency_s": 0.14263509603915736,
+      "output_token_logprobs": [
+        [
+          -0.933793306350708,
+          236771,
+          null
+        ]
+      ],
+      "tag": "restore-11",
+      "prompt_sha256": "adede837678d7837b27814e6bf785d328038e29415289a12bd21847437f9491e"
+    },
+    {
+      "elapsed_s": 0.15,
+      "output_ids": [
+        568
+      ],
+      "cached_tokens": 384,
+      "cached_tokens_details": {
+        "device": 384,
+        "host": 0,
+        "storage": 0,
+        "storage_backend": "HiCacheFastFile"
+      },
+      "first_token_latency_s": 0.14180011817370541,
+      "output_token_logprobs": [
+        [
+          -3.491217613220215,
+          568,
+          null
+        ]
+      ],
+      "tag": "restore-12",
+      "prompt_sha256": "e1ed9bd24dc8b25374bb9482f434b9d009637e36c1ac8df3822f7991ee715612"
+    },
+    {
+      "elapsed_s": 0.157,
+      "output_ids": [
+        236770
+      ],
+      "cached_tokens": 384,
+      "cached_tokens_details": {
+        "device": 384,
+        "host": 0,
+        "storage": 0,
+        "storage_backend": "HiCacheFastFile"
+      },
+      "first_token_latency_s": 0.1472214826499112,
+      "output_token_logprobs": [
+        [
+          -1.3585726022720337,
+          236770,
+          null
+        ]
+      ],
+      "tag": "restore-13",
+      "prompt_sha256": "58618d4cbef1a70c5a776cd7bbf405d0f148376d4016682444396262715b8e15"
+    },
+    {
+      "elapsed_s": 0.151,
+      "output_ids": [
+        236771
+      ],
+      "cached_tokens": 384,
+      "cached_tokens_details": {
+        "device": 384,
+        "host": 0,
+        "storage": 0,
+        "storage_backend": "HiCacheFastFile"
+      },
+      "first_token_latency_s": 0.14138819015352055,
+      "output_token_logprobs": [
+        [
+          -0.3955438435077667,
+          236771,
+          null
+        ]
+      ],
+      "tag": "restore-14",
+      "prompt_sha256": "2d6ecf586f290de9e9f55e0c8098966708b92af39f36a053db33e0db206f4680"
+    },
+    {
+      "elapsed_s": 0.148,
+      "output_ids": [
+        236771
+      ],
+      "cached_tokens": 384,
+      "cached_tokens_details": {
+        "device": 384,
+        "host": 0,
+        "storage": 0,
+        "storage_backend": "HiCacheFastFile"
+      },
+      "first_token_latency_s": 0.14082765951752663,
+      "output_token_logprobs": [
+        [
+          -1.0536203384399414,
+          236771,
+          null
+        ]
+      ],
+      "tag": "restore-15",
+      "prompt_sha256": "9a77565c9b0aa7332de64aa15bfab953021593cf1cfdc63ce2a889f5c871206e"
+    },
+    {
+      "elapsed_s": 0.149,
+      "output_ids": [
+        236771
+      ],
+      "cached_tokens": 384,
+      "cached_tokens_details": {
+        "device": 384,
+        "host": 0,
+        "storage": 0,
+        "storage_backend": "HiCacheFastFile"
+      },
+      "first_token_latency_s": 0.14038304274436086,
+      "output_token_logprobs": [
+        [
+          -0.9462312459945679,
+          236771,
+          null
+        ]
+      ],
+      "tag": "restore-16",
+      "prompt_sha256": "418c157a1b984e2eb0c3cfc5733e9d1af662774d429ba9123d5003322a0e2fd2"
+    },
+    {
+      "elapsed_s": 0.155,
+      "output_ids": [
+        874
+      ],
+      "cached_tokens": 384,
+      "cached_tokens_details": {
+        "device": 384,
+        "host": 0,
+        "storage": 0,
+        "storage_backend": "HiCacheFastFile"
+      },
+      "first_token_latency_s": 0.14759786240756512,
+      "output_token_logprobs": [
+        [
+          -1.5068870782852173,
+          874,
+          null
+        ]
+      ],
+      "tag": "restore-17",
+      "prompt_sha256": "6df8bae03a9d1876c63f3315a3c40bb0097420d4f0491f96da2eebb13190e1ee"
+    },
+    {
+      "elapsed_s": 0.148,
+      "output_ids": [
+        236771
+      ],
+      "cached_tokens": 384,
+      "cached_tokens_details": {
+        "device": 384,
+        "host": 0,
+        "storage": 0,
+        "storage_backend": "HiCacheFastFile"
+      },
+      "first_token_latency_s": 0.14016427320893854,
+      "output_token_logprobs": [
+        [
+          -0.6435313820838928,
+          236771,
+          null
+        ]
+      ],
+      "tag": "restore-18",
+      "prompt_sha256": "3697163a32d45056b4011c804791b0aa8b6df9a4b89d4c060042a6a999429d93"
+    },
+    {
+      "elapsed_s": 0.152,
+      "output_ids": [
+        236771
+      ],
+      "cached_tokens": 384,
+      "cached_tokens_details": {
+        "device": 384,
+        "host": 0,
+        "storage": 0,
+        "storage_backend": "HiCacheFastFile"
+      },
+      "first_token_latency_s": 0.14374609955120832,
+      "output_token_logprobs": [
+        [
+          -0.6610333919525146,
+          236771,
+          null
+        ]
+      ],
+      "tag": "restore-19",
+      "prompt_sha256": "4d9e0125005fa571979feea86e74d81063d173c391ef5c1a7f5e730e5c6dd818"
+    },
+    {
+      "elapsed_s": 0.15,
+      "output_ids": [
+        236771
+      ],
+      "cached_tokens": 384,
+      "cached_tokens_details": {
+        "device": 384,
+        "host": 0,
+        "storage": 0,
+        "storage_backend": "HiCacheFastFile"
+      },
+      "first_token_latency_s": 0.14088736948906444,
+      "output_token_logprobs": [
+        [
+          -0.28012439608573914,
+          236771,
+          null
+        ]
+      ],
+      "tag": "restore-20",
+      "prompt_sha256": "6ddf7e67eb00eb44718cc6d925cdcb24e4d1fe45c1145c533303f0ff1b786f8d"
+    },
+    {
+      "elapsed_s": 0.149,
+      "output_ids": [
+        236771
+      ],
+      "cached_tokens": 384,
+      "cached_tokens_details": {
+        "device": 384,
+        "host": 0,
+        "storage": 0,
+        "storage_backend": "HiCacheFastFile"
+      },
+      "first_token_latency_s": 0.13956798595609143,
+      "output_token_logprobs": [
+        [
+          -0.6694426536560059,
+          236771,
+          null
+        ]
+      ],
+      "tag": "restore-21",
+      "prompt_sha256": "f340ec1057044ff27af8986ae429912aa712f790069a9eefcf4a0e66947e372a"
+    },
+    {
+      "elapsed_s": 0.15,
+      "output_ids": [
+        236771
+      ],
+      "cached_tokens": 384,
+      "cached_tokens_details": {
+        "device": 384,
+        "host": 0,
+        "storage": 0,
+        "storage_backend": "HiCacheFastFile"
+      },
+      "first_token_latency_s": 0.14126007395680062,
+      "output_token_logprobs": [
+        [
+          -0.6289507746696472,
+          236771,
+          null
+        ]
+      ],
+      "tag": "restore-22",
+      "prompt_sha256": "0790cae103e34ccc2d554fceed1976849c3078682c80adbbd343e38a6cf221b0"
+    },
+    {
+      "elapsed_s": 0.15,
+      "output_ids": [
+        236771
+      ],
+      "cached_tokens": 384,
+      "cached_tokens_details": {
+        "device": 384,
+        "host": 0,
+        "storage": 0,
+        "storage_backend": "HiCacheFastFile"
+      },
+      "first_token_latency_s": 0.14115894760470837,
+      "output_token_logprobs": [
+        [
+          -0.3964518904685974,
+          236771,
+          null
+        ]
+      ],
+      "tag": "restore-23",
+      "prompt_sha256": "ab50d0a5779ae10c52242e0bd44442034c5a129d4f27f33a66d312b19b2bd9bf"
+    },
+    {
+      "elapsed_s": 0.146,
+      "output_ids": [
+        236771
+      ],
+      "cached_tokens": 384,
+      "cached_tokens_details": {
+        "device": 384,
+        "host": 0,
+        "storage": 0,
+        "storage_backend": "HiCacheFastFile"
+      },
+      "first_token_latency_s": 0.13712519445107318,
+      "output_token_logprobs": [
+        [
+          -0.6576328277587891,
+          236771,
+          null
+        ]
+      ],
+      "tag": "restore-24",
+      "prompt_sha256": "f7b8def7cd45adcea68d52e2eb7ff44ee014949644d843973287b9b7227bd05d"
+    },
+    {
+      "elapsed_s": 0.152,
+      "output_ids": [
+        236771
+      ],
+      "cached_tokens": 384,
+      "cached_tokens_details": {
+        "device": 384,
+        "host": 0,
+        "storage": 0,
+        "storage_backend": "HiCacheFastFile"
+      },
+      "first_token_latency_s": 0.14542351636919193,
+      "output_token_logprobs": [
+        [
+          -0.438685804605484,
+          236771,
+          null
+        ]
+      ],
+      "tag": "restore-25",
+      "prompt_sha256": "f0bff08ea1c56242435cbdfdf082dd8147151a86cb32a75eea617de893a44af6"
+    },
+    {
+      "elapsed_s": 0.148,
+      "output_ids": [
+        236771
+      ],
+      "cached_tokens": 384,
+      "cached_tokens_details": {
+        "device": 384,
+        "host": 0,
+        "storage": 0,
+        "storage_backend": "HiCacheFastFile"
+      },
+      "first_token_latency_s": 0.1387867827725131,
+      "output_token_logprobs": [
+        [
+          -1.393690586090088,
+          236771,
+          null
+        ]
+      ],
+      "tag": "restore-26",
+      "prompt_sha256": "4acf37cd1704c517080787ed2777fdefc7ca995f5265ca19af739d424053852e"
+    },
+    {
+      "elapsed_s": 0.147,
+      "output_ids": [
+        236761
+      ],
+      "cached_tokens": 384,
+      "cached_tokens_details": {
+        "device": 384,
+        "host": 0,
+        "storage": 0,
+        "storage_backend": "HiCacheFastFile"
+      },
+      "first_token_latency_s": 0.13759306207066402,
+      "output_token_logprobs": [
+        [
+          -1.0634452104568481,
+          236761,
+          null
+        ]
+      ],
+      "tag": "restore-27",
+      "prompt_sha256": "90dadb4a72f1bad7696e2480558d73bef6e55cae2322baef61c1e7aec59f767d"
+    },
+    {
+      "elapsed_s": 0.148,
+      "output_ids": [
+        236771
+      ],
+      "cached_tokens": 384,
+      "cached_tokens_details": {
+        "device": 384,
+        "host": 0,
+        "storage": 0,
+        "storage_backend": "HiCacheFastFile"
+      },
+      "first_token_latency_s": 0.13949847701587714,
+      "output_token_logprobs": [
+        [
+          -0.8680047392845154,
+          236771,
+          null
+        ]
+      ],
+      "tag": "restore-28",
+      "prompt_sha256": "c9af749a6da19c1cfe77a2e1b491f8c391c793e3138d276905677ee955a77284"
+    },
+    {
+      "elapsed_s": 0.151,
+      "output_ids": [
+        236771
+      ],
+      "cached_tokens": 384,
+      "cached_tokens_details": {
+        "device": 384,
+        "host": 0,
+        "storage": 0,
+        "storage_backend": "HiCacheFastFile"
+      },
+      "first_token_latency_s": 0.14258721526130103,
+      "output_token_logprobs": [
+        [
+          -0.5320293307304382,
+          236771,
+          null
+        ]
+      ],
+      "tag": "restore-29",
+      "prompt_sha256": "df7505437224f8d675e2b24455ae18fdbc3daa276c68052241b826a1ab7060ee"
+    },
+    {
+      "elapsed_s": 0.148,
+      "output_ids": [
+        236771
+      ],
+      "cached_tokens": 384,
+      "cached_tokens_details": {
+        "device": 384,
+        "host": 0,
+        "storage": 0,
+        "storage_backend": "HiCacheFastFile"
+      },
+      "first_token_latency_s": 0.13978991538169794,
+      "output_token_logprobs": [
+        [
+          -0.20777654647827148,
+          236771,
+          null
+        ]
+      ],
+      "tag": "restore-30",
+      "prompt_sha256": "19a2f28fcb9f77f795c095cc353509bcab31bc91608ddd1d71169ec4df7f4abc"
+    },
+    {
+      "elapsed_s": 0.149,
+      "output_ids": [
+        236750
+      ],
+      "cached_tokens": 384,
+      "cached_tokens_details": {
+        "device": 384,
+        "host": 0,
+        "storage": 0,
+        "storage_backend": "HiCacheFastFile"
+      },
+      "first_token_latency_s": 0.13969949199235998,
+      "output_token_logprobs": [
+        [
+          -1.8628723621368408,
+          236750,
+          null
+        ]
+      ],
+      "tag": "restore-31",
+      "prompt_sha256": "6094f9a79d6904da181d763e9758c6cb481bf173a4e97404a5221981b3c78e77"
+    }
+  ]
+}

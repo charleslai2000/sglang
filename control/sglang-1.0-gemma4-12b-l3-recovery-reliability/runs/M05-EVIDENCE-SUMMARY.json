@@ -1,0 +1,98 @@
+{
+  "functional_pass": true,
+  "round_count": 7,
+  "rows": [
+    {
+      "phase": "normal1",
+      "round": 1,
+      "errors": 0,
+      "outputs_stable": true,
+      "cross_regime_diffs": 0,
+      "storage_hit": 0.0,
+      "prefetched": 0.0,
+      "load_back": 0.0,
+      "recompute": 6016.0,
+      "ttft_p50": 2.4956,
+      "ttft_p95": 2.7816234966448974
+    },
+    {
+      "phase": "normal1",
+      "round": 2,
+      "errors": 0,
+      "outputs_stable": true,
+      "cross_regime_diffs": 32,
+      "storage_hit": 16352.0,
+      "prefetched": 16352.0,
+      "load_back": 8896.0,
+      "recompute": 32.0,
+      "ttft_p50": 13.3816,
+      "ttft_p95": 14.810675499553327
+    },
+    {
+      "phase": "normal1",
+      "round": 3,
+      "errors": 0,
+      "outputs_stable": true,
+      "cross_regime_diffs": 0,
+      "storage_hit": 16352.0,
+      "prefetched": 16352.0,
+      "load_back": 8896.0,
+      "recompute": 32.0,
+      "ttft_p50": 13.9797,
+      "ttft_p95": 15.556710527685937
+    },
+    {
+      "phase": "fault",
+      "round": 4,
+      "errors": 0,
+      "outputs_stable": true,
+      "cross_regime_diffs": 0,
+      "storage_hit": 13797.0,
+      "prefetched": 9709.0,
+      "load_back": 5594.0,
+      "recompute": 1683.0,
+      "ttft_p50": 13.8131,
+      "ttft_p95": 20.58245175195043
+    },
+    {
+      "phase": "fault",
+      "round": 5,
+      "errors": 0,
+      "outputs_stable": true,
+      "cross_regime_diffs": 16,
+      "storage_hit": 15841.0,
+      "prefetched": 11753.0,
+      "load_back": 6610.0,
+      "recompute": 1175.0,
+      "ttft_p50": 15.2786,
+      "ttft_p95": 22.764001389587065
+    },
+    {
+      "phase": "normal2",
+      "round": 6,
+      "errors": 0,
+      "outputs_stable": true,
+      "cross_regime_diffs": 0,
+      "storage_hit": 16352.0,
+      "prefetched": 16352.0,
+      "load_back": 8896.0,
+      "recompute": 32.0,
+      "ttft_p50": 15.6695,
+      "ttft_p95": 18.690746993437642
+    },
+    {
+      "phase": "normal2",
+      "round": 7,
+      "errors": 0,
+      "outputs_stable": true,
+      "cross_regime_diffs": 0,
+      "storage_hit": 16352.0,
+      "prefetched": 16352.0,
+      "load_back": 8896.0,
+      "recompute": 32.0,
+      "ttft_p50": 13.5827,
+      "ttft_p95": 15.043101415911224
+    }
+  ],
+  "c1": true
+}

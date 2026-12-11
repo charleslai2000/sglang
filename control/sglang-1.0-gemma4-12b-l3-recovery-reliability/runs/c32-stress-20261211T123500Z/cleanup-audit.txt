@@ -1,0 +1,6 @@
+Recorded cleanup_exit=1 is a false accounting artifact: the EXIT trap's
+`[[ -n "$SERVER_PID" ]] && stop_service ... || crc=$?` treated the already-empty
+SERVER_PID (normal phase stop had completed) as a non-zero cleanup. The final
+service was in fact stopped cleanly: stop_reaped rc=0, port 31680 free, no
+sglang/probe process, GPU 1 MiB/0%, lock free. The runner now uses an explicit
+if-block; no workload rerun is needed for this bookkeeping fix.
