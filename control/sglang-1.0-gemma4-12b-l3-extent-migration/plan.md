@@ -11,7 +11,7 @@ Task-owned commits, all pushed to `origin/v1.0-3090-gemma4`:
 - `b467a9484b` — closeout reports, RCA, matched restore measurement, fixture runners, tracer/probe.
 - `48d1fc57b5` — read-amplification attribution correction and checksum caveat.
 
-HEAD and remote branch: `48d1fc57b5`.
+Remote branch contains task commits through `c8ef9fc515`; this documentation commit is later.
 
 ## Accepted evidence
 - Native FastFile L3→Host→Device baseline: `runs/native-baseline-20261210T213000Z/output/restore-verdict.json` (`pass: true`; 4K/8K cold-process restore, output `[236771]`; prime shutdown was not fully orderly but was reaped).
