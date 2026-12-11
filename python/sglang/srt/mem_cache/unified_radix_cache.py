@@ -205,6 +205,29 @@ class _StoragePrefetchWait(msgspec.Struct):
     timeout_s: float = 0.0
     # Rank-agreed verdict of the per-tick vote; admission polls only read it.
     expired: bool = False
+    # wait_complete: stall budget measured from the last real joint progress,
+    # not from the first poll. Full completion is one progress step, never
+    # evidence that a pending SWA/sidecar read finished.
+    stall_timeout_s: float = 0.0
+    progress_key: tuple = ()
+    progress_at: float = 0.0
+    stalled: bool = False
+
+    def observe_progress(self, key: tuple, now: float) -> bool:
+        """Refresh the stall budget only when a stage actually advanced."""
+        if key == self.progress_key:
+            return False
+        self.progress_key = key
+        self.progress_at = now
+        return True
+
+    def stalled_now(self, now: float) -> bool:
+        return (
+            self.stall_timeout_s > 0
+            and not self.expired
+            and not self.stalled
+            and now - self.progress_at > self.stall_timeout_s
+        )
 
 
 class _OngoingPrefetch(NamedTuple):
@@ -385,6 +408,10 @@ class UnifiedRadixCache(BasePrefixCache):
         self.prefetch_threshold = 256
         self.prefetch_timeout_base = 1.0
         self.prefetch_timeout_per_page = 0.25
+        # wait_complete exists to finish a healthy transfer, not to wait
+        # forever on an operation whose ACKs stopped. Keep a generous floor so
+        # a slow but progressing read is never cut by the per-request budget.
+        self.prefetch_stall_min_s = 30.0
         self.hicache_storage_pass_prefix_keys = False
         # Buffer-only host memory mode (host RAM as transient GPU↔storage
         # staging, not an L2 tier); resolved in init_hicache, which also
@@ -2694,7 +2721,7 @@ class UnifiedRadixCache(BasePrefixCache):
         req_id = request.rid
         self.storage_prefetch_retries.cancel(req_id)
         wait = self._storage_prefetch_wait.get(request)
-        if wait is not None and wait.expired:
+        if wait is not None and (wait.expired or wait.stalled):
             return
         submission = self.cache_controller.get_prefetch_submission(req_id)
         if submission is not None:
@@ -2856,17 +2883,55 @@ class UnifiedRadixCache(BasePrefixCache):
 
     def _start_storage_prefetch_wait(self, operation: PrefetchOperation) -> None:
         if (
-            self.prefetch_stop_policy == "timeout"
+            self.prefetch_stop_policy in ("timeout", "wait_complete")
             and operation.handle not in self._storage_prefetch_wait
         ):
             # Start at the first blocked admission poll; refetches keep this budget.
             pages = operation.stats_requested_tokens // self.page_size
-            wait = _StoragePrefetchWait(
-                timeout_s=self.prefetch_timeout_base
-                + pages * self.prefetch_timeout_per_page,
+            timeout_s = (
+                self.prefetch_timeout_base + pages * self.prefetch_timeout_per_page
             )
-            wait.timer.observe(ready=False)
+            wait = _StoragePrefetchWait(timeout_s=timeout_s)
+            if self.prefetch_stop_policy == "wait_complete":
+                # The timeout policy measures the whole wait; wait_complete
+                # measures only time since the last acknowledged stage advance.
+                wait.stall_timeout_s = max(timeout_s, self.prefetch_stall_min_s)
+                wait.progress_key = self._prefetch_progress_key(operation)
+                wait.progress_at = time.perf_counter()
+            else:
+                wait.timer.observe(ready=False)
             self._storage_prefetch_wait[operation.handle] = wait
+
+    @staticmethod
+    def _prefetch_progress_key(operation: PrefetchOperation) -> tuple:
+        """A rank-local fingerprint of acknowledged KV and sidecar progress.
+
+        completed_tokens advancing is a real stage; so is the sidecar ACK that
+        flips pool_transfers_done or changes a pool's hit count. Equality means
+        the operation made no acknowledged progress this tick.
+        """
+        pool_hits = getattr(
+            getattr(operation, "pool_storage_result", None),
+            "extra_pool_hit_pages",
+            None,
+        ) or {}
+        return (
+            operation.completed_tokens,
+            bool(getattr(operation, "pool_transfers_done", False)),
+            tuple(
+                sorted((str(name), int(count)) for name, count in pool_hits.items())
+            ),
+        )
+
+    def _prefetch_wait_expired(self, operation: PrefetchOperation) -> bool:
+        if self.prefetch_stop_policy == "timeout":
+            return self._prefetch_deadline_expired(operation)
+        wait = self._storage_prefetch_wait.get(operation.handle)
+        if wait is None:
+            return False
+        now = time.perf_counter()
+        wait.observe_progress(self._prefetch_progress_key(operation), now)
+        return wait.stalled_now(now)
 
     def _prefetch_deadline_expired(self, operation: PrefetchOperation) -> bool:
         if operation.host_indices is not None and (
@@ -2889,14 +2954,45 @@ class UnifiedRadixCache(BasePrefixCache):
             operation.handle, _StoragePrefetchWait()
         ).expired = True
 
+    def _mark_prefetch_stalled(self, operation: PrefetchOperation) -> None:
+        """Rank-agreed no-progress verdict for wait_complete.
+
+        The span is not marked as a storage miss: stalling is an IO/ACK
+        liveness failure, not evidence that the pages are absent. The existing
+        terminate path stops new batches; the ACK drain remains the owner of
+        the untransferred tail until the worker confirms the end of its IO.
+        """
+        operation.prefetch_stalled = True
+        self.storage_prefetch_retries.cancel(operation.handle.rid)
+        wait = self._storage_prefetch_wait.setdefault(
+            operation.handle, _StoragePrefetchWait()
+        )
+        wait.stalled = True
+        logger.warning(
+            "HiCache prefetch stalled req=%s completed=%d requested=%d "
+            "pool_done=%s pool_hits=%s budget_s=%.2f",
+            operation.handle.rid,
+            operation.completed_tokens,
+            operation.stats_requested_tokens,
+            operation.pool_transfers_done,
+            {
+                str(name): count
+                for name, count in operation.pool_storage_result.extra_pool_hit_pages.items()
+            },
+            wait.stall_timeout_s,
+        )
+
     @rank_consensus(same_results=True)
     def _can_terminate_prefetch(self, operation: PrefetchOperation) -> bool:
         if self.prefetch_stop_policy == "best_effort":
             return True
         if self.prefetch_stop_policy == "wait_complete":
-            # Completion is committed by the ACK drain (sync-thread MIN-reduced
-            # progress, rank-min queue drain); a vote here only adds collectives.
-            return False
+            # Completion is committed by the ACK drain. A rank-agreed
+            # no-progress verdict may still terminate an operation whose
+            # worker stopped acknowledging; it never publishes a partial
+            # result and never frees a buffer the IO still owns.
+            wait = self._storage_prefetch_wait.get(operation.handle)
+            return wait is not None and wait.stalled
         if self.prefetch_stop_policy == "timeout":
             # The verdict is agreed once per tick by _vote_prefetch_deadlines,
             # which also terminates the operation (the poll then takes the
@@ -2921,20 +3017,30 @@ class UnifiedRadixCache(BasePrefixCache):
         here so the transfer worker and the hit drain stop spending on it;
         its retirement stays with the admission poll or the drain.
         """
-        if self.prefetch_stop_policy != "timeout" or not self.ongoing_prefetch:
+        if (
+            self.prefetch_stop_policy not in ("timeout", "wait_complete")
+            or not self.ongoing_prefetch
+        ):
             return
+        # The vote must run on every rank whenever a live prefetch exists:
+        # whether a peer has reached its admission poll (and created a wait)
+        # is rank-local, so gating the collective on it would desynchronize
+        # the peers. An operation without a wait contributes 0.
         operations = [info.operation for info in self.ongoing_prefetch.values()]
         expired = [0] * len(operations)
         if self.pp_rank == 0:
             expired = [
-                int(self._prefetch_deadline_expired(operation))
+                int(self._prefetch_wait_expired(operation))
                 for operation in operations
             ]
         verdicts = torch.tensor(expired, dtype=torch.int, device="cpu")
         self._all_reduce(verdicts, torch.distributed.ReduceOp.MAX)
         for operation, verdict in zip(operations, verdicts.tolist()):
             if verdict:
-                self._mark_prefetch_deadline_expired(operation)
+                if self.prefetch_stop_policy == "timeout":
+                    self._mark_prefetch_deadline_expired(operation)
+                else:
+                    self._mark_prefetch_stalled(operation)
                 self.cache_controller.terminate_prefetch(operation)
 
     def _hicache_sync_digest(self) -> int:
@@ -2948,7 +3054,7 @@ class UnifiedRadixCache(BasePrefixCache):
         digest = self.tree_core.write_back_duplicate_reclaim_digest
         if (
             self.enable_storage
-            and self.prefetch_stop_policy == "timeout"
+            and self.prefetch_stop_policy in ("timeout", "wait_complete")
             and self.ongoing_prefetch
         ):
             live = "\0".join(
@@ -3087,9 +3193,20 @@ class UnifiedRadixCache(BasePrefixCache):
                 self._mark_prefetch_deadline_expired(operation)
 
         self.cache_controller.terminate_prefetch(operation)
+        if (
+            getattr(operation, "prefetch_stalled", False)
+            and operation.host_indices is not None
+            and not getattr(operation, "io_finished", False)
+        ):
+            # The worker still owns the bounce. Terminate only stops new
+            # batches; the final ACK (or the worker's io_finished flag) is the
+            # confirmation that the in-flight write is over.
+            return False
         if operation.host_indices is None:
             if operation.deadline_expired:
                 self._finish_storage_prefetch(request, 0, reason="deadline")
+            elif getattr(operation, "prefetch_stalled", False):
+                self._finish_storage_prefetch(request, 0, reason="prefetch_stalled")
             else:
                 self.storage_prefetch_retries.poll_miss(request.rid)
             self.revoke_pending_prefetch(request)
@@ -3131,7 +3248,13 @@ class UnifiedRadixCache(BasePrefixCache):
             self._resolve_storage_prefetch_tokens(
                 request,
                 allocated_tokens - completed_tokens,
-                reason="deadline" if operation.deadline_expired else "storage_transfer",
+                reason=(
+                    "prefetch_stalled"
+                    if getattr(operation, "prefetch_stalled", False)
+                    else "deadline"
+                    if operation.deadline_expired
+                    else "storage_transfer"
+                ),
             )
         if (
             completed_tokens > 0
@@ -3260,6 +3383,7 @@ class UnifiedRadixCache(BasePrefixCache):
             transfer.keys is not None and count == len(transfer.keys)
             for transfer, count in zip(pool_transfers, pool_hit_pages)
         )
+        stalled = bool(getattr(operation, "prefetch_stalled", False))
         if pool_transfers and not all_succeeded:
             # Drop each pool's beliefs beyond what it served (KV and its
             # sidecars beyond the completed span); the next insert re-writes
@@ -3272,7 +3396,11 @@ class UnifiedRadixCache(BasePrefixCache):
             trimmed_pages = len(invalidation_hashes) - len(hash_value)
             keep_pages = trimmed_pages + completed_tokens // self.page_size
             beliefs = self.storage_existence_cache
-            if not operation.deadline_expired and keep_pages < len(invalidation_hashes):
+            if (
+                not operation.deadline_expired
+                and not stalled
+                and keep_pages < len(invalidation_hashes)
+            ):
                 self._belief_policy(
                     PoolName.KV, PoolHitPolicy.ALL_PAGES
                 ).heal_from_transfer(
@@ -3290,6 +3418,7 @@ class UnifiedRadixCache(BasePrefixCache):
             for transfer, count in zip(pool_transfers, pool_hit_pages):
                 if (
                     not operation.deadline_expired
+                    and not stalled
                     and transfer.keys is not None
                     and count < len(transfer.keys)
                 ):
@@ -3298,7 +3427,13 @@ class UnifiedRadixCache(BasePrefixCache):
                     ).heal_from_transfer(
                         beliefs.pool(transfer.name), transfer.keys, count
                     )
-            reason = "deadline" if operation.deadline_expired else "storage_transfer"
+            reason = (
+                "prefetch_stalled"
+                if stalled
+                else "deadline"
+                if operation.deadline_expired
+                else "storage_transfer"
+            )
             self._finish_storage_prefetch(request, fulfilled_tokens=0, reason=reason)
             # The controller's prefetch IO thread already releases the untransferred
             # tail (host_indices[completed_tokens:])
@@ -3316,7 +3451,7 @@ class UnifiedRadixCache(BasePrefixCache):
                 reason,
                 completed_tokens,
                 expected_tokens,
-                None if operation.deadline_expired else keep_pages,
+                None if operation.deadline_expired or stalled else keep_pages,
                 {
                     getattr(transfer.name, "value", transfer.name): count
                     for transfer, count in zip(pool_transfers, pool_hit_pages)
@@ -3535,7 +3670,11 @@ class UnifiedRadixCache(BasePrefixCache):
         """Heal each pool's beliefs beyond its rank-agreed boundary (a
         chain-page pool also learns presence up to it); a pool without a
         verdict heals from the folded cut."""
-        if self.host_memory_mode != "buffer_only" or operation.deadline_expired:
+        if (
+            self.host_memory_mode != "buffer_only"
+            or operation.deadline_expired
+            or getattr(operation, "prefetch_stalled", False)
+        ):
             # A cut query's agreed hit may be a MIN over skipped lookups, not a verdict.
             return
         chain = operation.all_hash_values
@@ -3570,7 +3709,11 @@ class UnifiedRadixCache(BasePrefixCache):
         """Feed the cumulative prefetch-outcome counters at the (rank-synced)
         query outcome: T = prompt tokens, L = requested, m = L3-miss."""
         requested = operation.stats_requested_tokens
-        if requested <= 0 or operation.deadline_expired:
+        if (
+            requested <= 0
+            or operation.deadline_expired
+            or getattr(operation, "prefetch_stalled", False)
+        ):
             return
         stats = self._prefetch_outcome_stats
         hit = max(0, min(operation.storage_hit_count, requested))
@@ -3747,6 +3890,10 @@ class UnifiedRadixCache(BasePrefixCache):
                 if operation.deadline_expired:
                     # Cut by the tick vote while parked: same reason as the poll.
                     self._finish_storage_prefetch(request, 0, reason="deadline")
+                elif getattr(operation, "prefetch_stalled", False):
+                    self._finish_storage_prefetch(
+                        request, 0, reason="prefetch_stalled"
+                    )
                 self.revoke_pending_prefetch(request)
                 return True
 
@@ -3872,11 +4019,13 @@ class UnifiedRadixCache(BasePrefixCache):
                 if hit_tokens > 0:
                     self._record_storage_prefetch_hit(request, hit_tokens)
                 if operation.is_terminated():
-                    # A storage miss can retry; a policy deadline cannot.
+                    # A storage miss can retry; a policy deadline or stall cannot.
                     if hit_tokens > 0:
                         reason = None
                         if operation.deadline_expired:
                             reason = "deadline"
+                        elif getattr(operation, "prefetch_stalled", False):
+                            reason = "prefetch_stalled"
                         elif hit_tokens < self.prefetch_threshold:
                             reason = "below_threshold"
                         self._finish_storage_prefetch(
@@ -3885,7 +4034,9 @@ class UnifiedRadixCache(BasePrefixCache):
                     # The published (rank-agreed) hit count is the L3 verdict;
                     # without this, store misses never reach l3_miss_tokens.
                     self._account_prefetch_outcome(operation, revoked=True)
-                    if not operation.deadline_expired:
+                    if not operation.deadline_expired and not getattr(
+                        operation, "prefetch_stalled", False
+                    ):
                         self.storage_prefetch_retries.poll_miss(request.rid)
                     self.revoke_pending_prefetch(request)
                     continue
@@ -3929,7 +4080,20 @@ class UnifiedRadixCache(BasePrefixCache):
                         # check_prefetch_progress() is not called for this rid yet.
                         # Let us insert the prefetch result into the radix tree.
                         self._handle_prefetch_result(operation)
-                    if operation.ack_releases_incomplete_host_indices:
+                    if (
+                        operation.host_indices is not None
+                        and getattr(
+                            operation, "ack_releases_incomplete_host_indices", False
+                        )
+                        and not getattr(
+                            operation, "ack_released_incomplete_host_indices", False
+                        )
+                    ):
+                        # The final ACK releases the untransferred tail once.
+                        # A duplicate/late completed_req may arrive after the
+                        # operation was retired and must not free pages a
+                        # later attempt now owns.
+                        operation.ack_released_incomplete_host_indices = True
                         cc.append_host_mem_release(
                             operation.host_indices[operation.completed_tokens :],
                             (

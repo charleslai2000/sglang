@@ -1513,6 +1513,10 @@ class HiCacheController:
                 )
                 raise
             finally:
+                # Publish IO ownership release before the final ACK: a stalled
+                # wait_complete operation may retire on this flag if the ACK
+                # reduction is late, but never while a batch is still writing.
+                operation.io_finished = True
                 self.prefetch_sync_queue.put(
                     PrefetchAck(
                         rid=operation.request_id,
