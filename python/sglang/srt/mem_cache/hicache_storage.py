@@ -402,6 +402,22 @@ class HiCacheStorage(ABC):
         be amended -- should do so here; raising fails the attach.
         """
 
+    def open_group(self):
+        """Start an optional atomic batch of storage writes.
+
+        Backends without group transactions return ``None``; their existing
+        per-call write semantics are unchanged.
+        """
+        return None
+
+    def commit_group(self, group_id) -> bool:
+        """Publish an optional group; ``None`` is a harmless no-op group."""
+        return group_id is None
+
+    def abort_group(self, group_id) -> bool:
+        """Discard an optional group; ``None`` is a harmless no-op group."""
+        return group_id is None
+
     def batch_exists_v2(
         self,
         keys: List[str],
@@ -411,6 +427,7 @@ class HiCacheStorage(ABC):
         """Check which cache pages exist in storage, respecting per-pool hit policies.
 
         Longest-prefix semantics
+        ------------------------
         Extra-pool hit policies (``PoolTransfer.hit_policy``)
         ------------------------------------------------------
         Each ``PoolTransfer`` in ``pool_transfers`` describes a secondary
@@ -429,7 +446,7 @@ class HiCacheStorage(ABC):
         Returns
         -------
         PoolTransferResult
-            ``kv_hit_pages`` = length of the usable KV prefix.
+            ``kv_hit_pages`` is the length of the usable KV prefix.
             ``extra_pool_hit_pages`` maps each pool name to the number of pages
             that were found.
         """
@@ -671,6 +688,24 @@ class HiCacheStorageFailureInjector(HiCacheStorage):
 
     def on_host_pools_registered(self) -> None:
         self._backend.on_host_pools_registered()
+
+    def open_group(self):
+        self._inject_delay("open_group")
+        if self._inject_failure("open_group"):
+            raise RuntimeError("Injected storage open_group failure")
+        return self._backend.open_group()
+
+    def commit_group(self, group_id) -> bool:
+        self._inject_delay("commit_group")
+        if self._inject_failure("commit_group"):
+            return False
+        return self._backend.commit_group(group_id)
+
+    def abort_group(self, group_id) -> bool:
+        self._inject_delay("abort_group")
+        if self._inject_failure("abort_group"):
+            return False
+        return self._backend.abort_group(group_id)
 
     def batch_exists_v2(
         self,
