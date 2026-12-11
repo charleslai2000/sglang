@@ -30,7 +30,7 @@ Establish a native L3 baseline, migrate Extent storage into SGLang v1.0's storag
 
 **Verdict:** M04 is complete for the Extent migration, Full+SWA transaction, recovery/reclaim, and warm-cache paired restore measurement. The only unmeasured cell type is physically cold media I/O; cold TTFT/volume and warm I/O are identified separately.
 
-Task-owned commits: `b91f84791e` (group API), `cc8ccd9a08` (Extent migration + grouped Full/SWA backup), `832a2d3773` (replay reclaim fix + regressions). HEAD and `origin/v1.0-3090-gemma4` are `832a2d3773`.
+Task-owned commits: `b91f84791e` (group API), `cc8ccd9a08` (Extent migration + grouped Full/SWA backup), `832a2d3773` (replay reclaim fix + regressions), `b467a9484b` (closeout reports/runners), `48d1fc57b5` (read-amplification attribution correction). HEAD and `origin/v1.0-3090-gemma4` are `48d1fc57b5`.
 
 **Replay root cause and fix.** `replay_records` invalidated an entire committed group when `DROP_SLOT` removed one of its slots. In the paired namespace, group 4 (`GROUP_COMMIT` seq 320, 2,046 members) held 387 SWA in slot 1 and 1,086 Full in slot 2; reclaim relocated 389 live refs at seq 361 and dropped slot 1 at seq 363. The old replay deleted the surviving Full `[1025..2047]` range and 578 SWA pages, so the warm 4K query folded to one page. The fix filters each group to members whose `extent_id` is not the dropped slot and installs entries in WAL commit order (a later ungrouped rewrite wins over an earlier group commit). Exact RCA: `runs/paired-performance-20261211T073000Z/warm-restore-rca.md`.
 

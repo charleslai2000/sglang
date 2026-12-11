@@ -8,8 +8,10 @@ Task-owned commits, all pushed to `origin/v1.0-3090-gemma4`:
 - `b91f84791e` — optional storage group API + failure-injector forwarding.
 - `cc8ccd9a08` — Extent migration/registration, WAL/manifest/checkpoint/reclaim, native aggregated I/O, controller Full+SWA group transaction.
 - `832a2d3773` — replay fix: preserve surviving committed-group members across `DROP_SLOT`; install grouped/ungrouped entries in WAL commit order; five regressions.
+- `b467a9484b` — closeout reports, RCA, matched restore measurement, fixture runners, tracer/probe.
+- `48d1fc57b5` — read-amplification attribution correction and checksum caveat.
 
-HEAD and remote branch: `832a2d3773`.
+HEAD and remote branch: `48d1fc57b5`.
 
 ## Accepted evidence
 - Native FastFile L3→Host→Device baseline: `runs/native-baseline-20261210T213000Z/output/restore-verdict.json` (`pass: true`; 4K/8K cold-process restore, output `[236771]`; prime shutdown was not fully orderly but was reaped).
