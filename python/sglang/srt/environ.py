@@ -930,6 +930,24 @@ class Envs:
     # prefix cannot be reused after its host state is evicted.
     SGLANG_HICACHE_MAMBA_HOST_RATIO = EnvFloat(None)
     SGLANG_HICACHE_FILE_BACKEND_STORAGE_DIR = EnvStr(None)
+    # Extent-file backend: single preallocated sparse file + RAM index
+    # (extent/file sizing defaults resolve inside the backend, 64Mi/64Gi).
+    SGLANG_HICACHE_EXTENT_BACKEND_STORAGE_DIR = EnvStr(None)
+    SGLANG_HICACHE_EXTENT_BACKEND_MAX_SIZE = EnvStr(None)
+    SGLANG_HICACHE_EXTENT_BACKEND_MIN_FREE_SPACE = EnvStr("0")
+    SGLANG_HICACHE_EXTENT_BACKEND_EXTENT_SIZE = EnvStr(None)
+    SGLANG_HICACHE_EXTENT_BACKEND_FILE_SIZE = EnvStr(None)
+    SGLANG_HICACHE_EXTENT_BACKEND_WAL_CHECKPOINT_BYTES = EnvStr(None)
+    # Extent-file backend: also publish a manifest checkpoint on this interval so a
+    # process that dies without close() still leaves a readable index (0 disables).
+    SGLANG_HICACHE_EXTENT_BACKEND_WAL_CHECKPOINT_SECONDS = EnvStr(None)
+    # O_DIRECT calibration tier (default off): the Extent slice uses buffered IO.
+    SGLANG_HICACHE_EXTENT_BACKEND_DIRECT_IO = EnvBool(False)
+    # Extent native (GIL-free) write path: prototype A/B seam, default off.
+    # The worker needs a Rust crate this branch does not build.
+    SGLANG_L3_NATIVE_WRITE_PATH = EnvBool(False)
+    SGLANG_L3_NATIVE_WRITE_PATH_WORKSPACE = EnvStr(None)
+    SGLANG_L3_NATIVE_WRITE_PATH_BUILD_MODE = EnvStr(None)
     # File-backend LRU eviction (opt-in; sizes accept SI/IEC suffixes, "0" disables).
     SGLANG_HICACHE_FILE_BACKEND_MAX_SIZE = EnvStr(None)
     SGLANG_HICACHE_FILE_BACKEND_EVICTION_RATIO = EnvFloat(0.9)

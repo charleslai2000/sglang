@@ -1964,9 +1964,16 @@ class HybridCacheController(BaseHiCacheController):
         with self.mem_pool_host.layout_lease():
             return self._page_backup_with_stable_layout(operation)
 
-    def _page_backup_kv_with_trace(self, operation):
-        """Write the main KV pool with hybrid RPC context."""
+    def _page_backup_kv_with_trace(self, operation, group_id=None):
+        """Write the main KV pool with hybrid RPC context.
+
+        Without ``group_id`` every accepted batch is published immediately,
+        which is the historical per-backend behavior. With one, the batches
+        only join the open transaction; the caller publishes after
+        ``commit_group`` succeeds.
+        """
         prefix_keys = operation.prefix_keys
+        written_pages = 0
         for start in range(0, len(operation.hash_value), STORAGE_BATCH_SIZE):
             if self.storage_stop_event.is_set():
                 # Stopping: no new backend writes; the ack carries what completed.
@@ -1976,6 +1983,8 @@ class HybridCacheController(BaseHiCacheController):
                 start * self.page_size : (start + len(batch_hashes)) * self.page_size
             ]
             trace_extra = _storage_trace_extra(operation, include_request_id=False)
+            if group_id is not None:
+                trace_extra["group_id"] = group_id
             extra_info = HiCacheStorageExtraInfo(
                 prefix_keys=prefix_keys,
                 extra_info=trace_extra or None,
@@ -1988,7 +1997,133 @@ class HybridCacheController(BaseHiCacheController):
                 break
             if prefix_keys is not None:
                 prefix_keys = prefix_keys + batch_hashes
-            operation.completed_tokens += self.page_size * len(batch_hashes)
+            written_pages += len(batch_hashes)
+            if group_id is None:
+                operation.completed_tokens += self.page_size * len(batch_hashes)
+        return written_pages
+
+    def _open_backup_group(self):
+        """Open the transaction that makes this backup atomic.
+
+        A backend without group transactions returns ``None`` and keeps its
+        per-call write behavior. Extent must never degrade that way: a
+        ``None`` from it would let a partial Full+SWA set become visible.
+        """
+        group_id = self.storage_backend.open_group()
+        if group_id is None and self.storage_backend_type == "extent":
+            raise RuntimeError(
+                "Extent storage backend did not open a backup transaction group."
+            )
+        return group_id
+
+    def _abort_backup_group(self, group_id) -> None:
+        if group_id is None:
+            return
+        try:
+            self.storage_backend.abort_group(group_id)
+        except Exception:
+            logger.exception(
+                "Aborting storage backup transaction failed; the backend must "
+                "discard the uncommitted group on its own."
+            )
+
+    @staticmethod
+    def _sidecar_batches_complete(backup_transfers, results) -> bool:
+        """True when every sidecar page of every pool was accepted."""
+        for transfer in backup_transfers:
+            expected = len(transfer.keys or [])
+            if expected == 0:
+                continue
+            result = results.get(transfer.name)
+            if (
+                not isinstance(result, (list, tuple))
+                or len(result) != expected
+                or not all(bool(ok) for ok in result)
+            ):
+                return False
+        return True
+
+    def _stage_backup_transaction(
+        self, operation, backup_transfers, group_id, sidecar_hits
+    ) -> bool:
+        """Write every Full and SWA member of ``group_id`` without publishing.
+
+        Returns whether the whole member set was accepted. Nothing on
+        ``operation`` is updated: the caller publishes only after commit.
+        """
+        if backup_transfers:
+            self._resolve_sidecar_kv_derived_pool_transfers(operation)
+            self._resolve_sidecar_nonkv_derived_pool_transfers(operation)
+            results = {}
+            for extra_info, transfers in _trailing_chain_groups(
+                operation.prefix_keys,
+                operation.hash_value,
+                backup_transfers,
+                extra_info={
+                    **_storage_trace_extra(operation, include_request_id=False),
+                    "group_id": group_id,
+                },
+            ):
+                if self.storage_stop_event.is_set():
+                    return False
+                results.update(
+                    self.storage_backend.batch_set_v2(
+                        transfers, extra_info=extra_info
+                    )
+                )
+            if not self._sidecar_batches_complete(backup_transfers, results):
+                logger.warning(
+                    "Write sidecar pages to storage failed (operation %d, %s); "
+                    "the whole backup transaction is aborted.",
+                    operation.id,
+                    [transfer.name for transfer in backup_transfers],
+                )
+                return False
+            sidecar_hits.update(count_pool_hits(results))
+        if not self.backup_skip:
+            written_pages = self._page_backup_kv_with_trace(
+                operation, group_id=group_id
+            )
+            if written_pages != len(operation.hash_value):
+                return False
+        return True
+
+    def _page_backup_in_group(
+        self, operation, backup_transfers, group_id
+    ) -> None:
+        """Back up Full+SWA as one transaction, then publish the joint result.
+
+        Any short member, exception or stop aborts the uncommitted group and
+        publishes zero completed tokens, so the official ack reduction never
+        sees a partial Full+SWA frontier.
+        """
+        sidecar_hits: dict[str, int] = {}
+        complete = False
+        try:
+            complete = self._stage_backup_transaction(
+                operation, backup_transfers, group_id, sidecar_hits
+            )
+            if complete:
+                complete = bool(self.storage_backend.commit_group(group_id))
+                if not complete:
+                    logger.warning(
+                        "Committing storage backup transaction failed for "
+                        "operation %d; publishing no completed tokens.",
+                        operation.id,
+                    )
+        except Exception:
+            logger.exception(
+                "Storage backup transaction failed for operation %d; "
+                "nothing is published.",
+                operation.id,
+            )
+            complete = False
+        if not complete:
+            self._abort_backup_group(group_id)
+            return
+        if backup_transfers:
+            operation.pool_storage_result.update_extra_pool_hit_pages(sidecar_hits)
+        operation.completed_tokens = self.page_size * len(operation.hash_value)
 
     def _page_backup_with_stable_layout(self, operation):
         if self.storage_stop_event.is_set():
@@ -2013,7 +2148,23 @@ class HybridCacheController(BaseHiCacheController):
         needs_backup = bool(backup_transfers) or not self.backup_skip
         if needs_backup:
             _init_op_trace(operation, rid=operation.id, role="Backup")
+        # An empty span has nothing to stage; opening a group for it would
+        # only have to be aborted again.
+        has_work = bool(backup_transfers) or (
+            not self.backup_skip and bool(operation.hash_value)
+        )
+        try:
+            group_id = self._open_backup_group() if has_work else None
+            if group_id is not None:
+                self._page_backup_in_group(operation, backup_transfers, group_id)
+            else:
+                self._page_backup_ungrouped(operation, backup_transfers)
+        finally:
+            if needs_backup:
+                _finish_op_trace(operation)
 
+    def _page_backup_ungrouped(self, operation, backup_transfers):
+        """Publish-as-you-go backup for backends without transactions."""
         if backup_transfers:
             self._resolve_sidecar_kv_derived_pool_transfers(operation)
             self._resolve_sidecar_nonkv_derived_pool_transfers(operation)
@@ -2065,9 +2216,6 @@ class HybridCacheController(BaseHiCacheController):
             operation.completed_tokens = (
                 len(operation.hash_value) * self.page_size if sidecar_ok else 0
             )
-
-        if needs_backup:
-            _finish_op_trace(operation)
 
     def should_backup(self, transfer: PoolTransfer) -> bool:
         if not self.backup_skip:
