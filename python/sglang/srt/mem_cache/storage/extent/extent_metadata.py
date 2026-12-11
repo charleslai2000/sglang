@@ -1388,6 +1388,13 @@ def replay_records(
     group_states: Dict[
         Tuple[bytes, int], Optional[List[Tuple[SetPayload, SetEntry]]]
     ] = {}
+    # Install order is the WAL commit order: a grouped batch becomes visible at
+    # its GROUP_COMMIT frame, an ungrouped one at its BATCH_COMMIT frame.  The
+    # final fold must replay that order, otherwise an older grouped entry would
+    # overwrite a later ungrouped rewrite (single-key set, reclaim relocation)
+    # of the same key.
+    batch_commit_seq: Dict[int, int] = {}
+    group_commit_seq: Dict[Tuple[bytes, int], int] = {}
     clear_epochs = []
     expected_seq = _state_value(checkpoint_state, "checkpoint_lsn", 0) + 1
     max_seq = expected_seq - 1
@@ -1464,6 +1471,7 @@ def replay_records(
                 elif frame_type == FRAME_BATCH_COMMIT:
                     decoded = decode_batch_commit_payload(payload)
                     batch_commit_seen.add(decoded.batch_id)
+                    batch_commit_seq[decoded.batch_id] = seq
                     values = staged.get(decoded.batch_id, [])
                     grouped = {
                         (set_payload.group_epoch, set_payload.group_seq)
@@ -1546,6 +1554,7 @@ def replay_records(
                         group_states[group] = None
                     else:
                         group_states[group] = group_values
+                        group_commit_seq[group] = seq
                         group_complete.add(group)
                 elif frame_type == FRAME_DROP_SLOT:
                     decoded = decode_drop_slot_payload(payload)
@@ -1561,11 +1570,22 @@ def replay_records(
                     generations[decoded.slot] = decoded.new_generation
                     remove_slot(decoded.slot)
                     for group, values in list(group_states.items()):
-                        if values is not None and any(
-                            entry.extent_id == decoded.slot for _, entry in values
-                        ):
-                            group_states[group] = None
-                            group_complete.discard(group)
+                        if values is None:
+                            continue
+                        surviving = [
+                            (payload, entry)
+                            for payload, entry in values
+                            if entry.extent_id != decoded.slot
+                        ]
+                        if len(surviving) != len(values):
+                            # A completed group is atomic when it is first
+                            # published, but later cache reclaim is per extent.
+                            # Dropping one slot must remove only the members
+                            # whose bytes were reclaimed, not every member of
+                            # the previously committed Full+sidecar group.
+                            group_states[group] = surviving
+                            if not surviving:
+                                group_complete.discard(group)
                 elif frame_type == FRAME_CLEAR:
                     clear_epochs.append(decode_clear_payload(payload))
                     clear_index()
@@ -1583,10 +1603,14 @@ def replay_records(
                     str(exc), lsn=seq, failure_class="wal-replay-corruption"
                 ) from exc
 
-    complete_entries: List[ManifestEntry] = []
+    # (commit sequence, ManifestEntry). Sorting by the frame that made the
+    # entry visible gives every key its deterministic WAL-order winner across
+    # grouped and ungrouped writes.
+    complete_entries: List[Tuple[int, ManifestEntry]] = []
     for batch_id, values in staged.items():
         if batch_id not in batch_complete:
             continue
+        install_seq = batch_commit_seq[batch_id]
         for payload, entry in values:
             grouped = (payload.group_epoch, payload.group_seq)
             if grouped != (b"\x00" * 16, 0):
@@ -1594,35 +1618,44 @@ def replay_records(
                 # below, never from a later final-state cardinality match.
                 continue
             complete_entries.append(
-                ManifestEntry(
-                    storage_key=entry.storage_key,
-                    extent_id=entry.extent_id,
-                    offset=entry.offset,
-                    length=entry.length,
-                    generation=entry.generation,
-                    component=entry.component,
-                    group_epoch=payload.group_epoch,
-                    group_seq=payload.group_seq,
+                (
+                    install_seq,
+                    ManifestEntry(
+                        storage_key=entry.storage_key,
+                        extent_id=entry.extent_id,
+                        offset=entry.offset,
+                        length=entry.length,
+                        generation=entry.generation,
+                        component=entry.component,
+                        group_epoch=payload.group_epoch,
+                        group_seq=payload.group_seq,
+                    ),
                 )
             )
     for group, values in group_states.items():
         if values is None:
             continue
+        install_seq = group_commit_seq[group]
         for payload, entry in values:
             complete_entries.append(
-                ManifestEntry(
-                    storage_key=entry.storage_key,
-                    extent_id=entry.extent_id,
-                    offset=entry.offset,
-                    length=entry.length,
-                    generation=entry.generation,
-                    component=entry.component,
-                    group_epoch=payload.group_epoch,
-                    group_seq=payload.group_seq,
+                (
+                    install_seq,
+                    ManifestEntry(
+                        storage_key=entry.storage_key,
+                        extent_id=entry.extent_id,
+                        offset=entry.offset,
+                        length=entry.length,
+                        generation=entry.generation,
+                        component=entry.component,
+                        group_epoch=payload.group_epoch,
+                        group_seq=payload.group_seq,
+                    ),
                 )
             )
-    # A later SET for a key is the deterministic WAL-order winner.
-    for entry in complete_entries:
+    # A later SET for a key is the deterministic WAL-order winner. Python's
+    # sort is stable, so entries installed by one frame keep their frame order.
+    complete_entries.sort(key=lambda item: item[0])
+    for _install_seq, entry in complete_entries:
         installed[entry.storage_key] = entry
     for index in range(num_slots):
         slot_bytes[index] = 0
