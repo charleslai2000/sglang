@@ -39,7 +39,7 @@ HEAD and remote branch: `832a2d3773`.
 - Warm fixtures are copies of a mutated namespace, not fresh primes; no physical-media cold I/O or drop-caches.
 - FastFile used one read worker; Extent uses buffered aggregated I/O. One pair per size, not a throughput benchmark.
 - `recency_order` checkpoint indexes apply to the post-replay entry list; LRU order after replay may differ (eviction only).
-- Optional follow-up: reduce the 4K SWA staging over-read (1,410 read vs 1,023 loaded) without touching frozen scheduler policy.
+- Optional follow-up: reduce the 4K restore over-read (excess equals the 389 relocated refs, suggesting a double read) without touching frozen scheduler policy.
 
 ## Artifacts / workspace
 All evidence is under `control/sglang-1.0-gemma4-12b-l3-extent-migration/`. Fixture services are stopped and reaped; ports 31678/31679 free; GPU 1 MiB/0%; designated lock free; 6.2 GiB free at closeout. Unrelated M02/control worktree changes remain unstaged; do not rewrite them.
