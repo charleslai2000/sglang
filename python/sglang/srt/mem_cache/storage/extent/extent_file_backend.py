@@ -1487,7 +1487,7 @@ class ExtentFileBackend(HiCacheStorage):
         )
 
     def _log_extent_read(
-        self, component, node_id, storage_keys, sizes
+        self, component, node_id, storage_keys, sizes, extra_info=None
     ) -> None:
         """[P3] extent_read instrumentation, opt-in so ordinary runs are quiet."""
         if not envs.SGLANG_HICACHE_EXTENT_IO_TRACE.get():
@@ -1496,6 +1496,7 @@ class ExtentFileBackend(HiCacheStorage):
             total = sum(sizes)
         except TypeError:
             total = sum(len(v) for v in sizes)
+        operation = getattr(extra_info, "operation", None)
         logger.info(
             "[P3] ts_ms=%d evt=extent_read node=%s component=%s "
             "keys_n=%d hit_n=%d bytes=%d",
@@ -1506,6 +1507,21 @@ class ExtentFileBackend(HiCacheStorage):
             len(sizes),
             total,
         )
+        if operation is not None and envs.SGLANG_DEBUG_HICACHE_TRANSFER_TRACE.get():
+            logger.info(
+                "HiCache transfer debug ts_ns=%d evt=l3_extent_read "
+                "rid=%s attempt=%s handle=%s op_id=%d component=%s keys_n=%d "
+                "hit_n=%d bytes=%d buffered=true",
+                time.time_ns(),
+                operation.request_id,
+                getattr(getattr(operation, "handle", None), "attempt_id", None),
+                getattr(getattr(operation, "handle", None), "rid", operation.request_id),
+                operation.id,
+                component,
+                len(storage_keys),
+                len(sizes),
+                total,
+            )
 
     def batch_set(
         self,
@@ -1617,7 +1633,11 @@ class ExtentFileBackend(HiCacheStorage):
         self._stats["last_batch_preads"] = preads
         result = [o and v for o, v in zip(ok, verify_ok)]
         self._log_extent_read(
-            "kv", None, storage_keys, [page_lens[i] for i, hit in enumerate(result) if hit]
+            "kv",
+            None,
+            storage_keys,
+            [page_lens[i] for i, hit in enumerate(result) if hit],
+            extra_info=extra_info,
         )
         return result
 
@@ -1959,6 +1979,7 @@ class ExtentFileBackend(HiCacheStorage):
                 getattr(extra_info, "node_id", None),
                 storage_keys,
                 [len(page) for page in pages if page is not None],
+                extra_info=extra_info,
             )
         return results
 

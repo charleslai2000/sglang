@@ -30,6 +30,7 @@ import tempfile
 import threading
 import time
 import unittest
+from types import SimpleNamespace
 from unittest import mock
 
 try:
@@ -3465,6 +3466,44 @@ class TestExtentReadAmplification(ExtentBackendTestBase):
             keys=list(keys),
             hit_policy=hit_policy,
         )
+
+    def test_extent_read_trace_keeps_request_identity_and_buffered_semantics(self):
+        from sglang.srt.environ import envs
+
+        key = self._write_keys(1)[0]
+        pool = _PagePool(page_bytes=1000)
+        pool._pages[0][:] = b"\x00" * 1000
+        self.backend.register_mem_host_pool_v2(pool, PoolName.KV)
+        operation = SimpleNamespace(
+            request_id="rid-extent-trace",
+            handle=SimpleNamespace(rid="rid-extent-trace", attempt_id=7),
+            id=23,
+        )
+        transfer = PoolTransfer(
+            name=PoolName.KV,
+            keys=[key],
+            host_indices=[0],
+        )
+
+        with (
+            envs.SGLANG_HICACHE_EXTENT_IO_TRACE.override(True),
+            envs.SGLANG_DEBUG_HICACHE_TRANSFER_TRACE.override(True),
+            self.assertLogs(
+                "sglang.srt.mem_cache.storage.extent.extent_file_backend", level="INFO"
+            ) as logs,
+        ):
+            result = self.backend.batch_get_v2(
+                [transfer], HiCacheStorageExtraInfo(operation=operation)
+            )
+
+        self.assertEqual(result[PoolName.KV], [True])
+        self.assertEqual(pool._pages[0], self._page_bytes(0))
+        trace = next(line for line in logs.output if "evt=l3_extent_read" in line)
+        self.assertIn("rid=rid-extent-trace", trace)
+        self.assertIn("attempt=7", trace)
+        self.assertIn("handle=rid-extent-trace", trace)
+        self.assertIn("op_id=23", trace)
+        self.assertIn("buffered=true", trace)
 
     def test_sparse_keys_in_large_extent_read_exact_ranges(self):
         # 100 x 4 KiB pages inside one 64 MiB extent; request every 25th page

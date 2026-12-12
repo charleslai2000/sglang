@@ -2502,6 +2502,7 @@ class UnifiedRadixCache(BasePrefixCache):
             host_indices=kv_xfer.host_indices,
             node_id=node_id,
             extra_pools=aux_xfers or None,
+            trace_rid=req.rid if req is not None else None,
         )
 
         self.dec_lock_ref(node_id, ancestor_lock_params)
@@ -2856,6 +2857,7 @@ class UnifiedRadixCache(BasePrefixCache):
         # the hit hash chain can shrink as device coverage changes.
         operation.stats_requested_tokens = prefetch_length
         operation.storage_start = storage_start
+        operation.handle = request
         if submission.decision is not None:
             return submission.decision
 
@@ -3202,6 +3204,17 @@ class UnifiedRadixCache(BasePrefixCache):
             # batches; the final ACK (or the worker's io_finished flag) is the
             # confirmation that the in-flight write is over.
             return False
+        if envs.SGLANG_DEBUG_HICACHE_TRANSFER_TRACE.get():
+            logger.info(
+                "HiCache transfer debug ts_ns=%d evt=host_ready_observed "
+                "rid=%s attempt=%s op_id=%d storage_hit_tokens=%d completed_tokens=%d",
+                time.time_ns(),
+                request.rid,
+                request.attempt_id,
+                operation.id,
+                operation.storage_hit_count,
+                operation.completed_tokens,
+            )
         if operation.host_indices is None:
             if operation.deadline_expired:
                 self._finish_storage_prefetch(request, 0, reason="deadline")
@@ -4551,6 +4564,19 @@ class UnifiedRadixCache(BasePrefixCache):
         while finish_count > 0:
             ack = cc.ack_load_queue.pop(0)
             ack.finish_event.synchronize()
+            if envs.SGLANG_DEBUG_HICACHE_TRANSFER_TRACE.get():
+                for operation in ack.trace_operations:
+                    logger.info(
+                        "HiCache transfer debug ts_ns=%d evt=h2d_complete "
+                        "rids=%s attempt=%s handle=%s op_id=%d producer_id=%s completion_event_id=%s",
+                        time.time_ns(),
+                        list(operation.trace_rids),
+                        getattr(getattr(operation, "handle", None), "attempt_id", None),
+                        getattr(getattr(operation, "handle", None), "rid", None),
+                        operation.id,
+                        getattr(operation, "trace_producer_id", None),
+                        id(ack.finish_event),
+                    )
             for ack_id in ack.node_ids:
                 if (
                     self.buffer_pipeline is not None

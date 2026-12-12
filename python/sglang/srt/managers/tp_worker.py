@@ -639,7 +639,17 @@ class TpModelWorker(BaseTpWorker):
         if batch is not None:
             # update the consumer index of hicache to the running batch
             self.set_hicache_consumer(batch.hicache_consumer_index)
-
+            if (
+                envs.SGLANG_DEBUG_HICACHE_TRANSFER_TRACE.get()
+                and batch.hicache_consumer_index >= 0
+            ):
+                consumer_event = self.hicache_layer_transfer_counter.events[
+                    batch.hicache_consumer_index
+                ]
+                consumer_event.trace_consumer_rids = tuple(
+                    req.rid for req in batch.reqs
+                )
+                consumer_event.trace_producer_id = batch.hicache_consumer_index
             if get_exec().features.enable_encoder_swa_bounded_replay:
                 from sglang.srt.model_executor.encoder_swa_replay import (
                     apply_folded_extend,

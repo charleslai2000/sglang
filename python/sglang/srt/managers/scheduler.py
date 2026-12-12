@@ -38,6 +38,7 @@ from typing import (
     Union,
 )
 
+from sglang.srt.environ import envs
 from sglang.srt.runtime_context import (
     SpawnRanks,
     attention_backends,
@@ -4790,6 +4791,20 @@ class Scheduler(
                     req.cache_request_handle
                 )
                 req.time_stats.observe_storage_prefetch_ready(prefetch_done)
+                if (
+                    envs.SGLANG_DEBUG_HICACHE_TRANSFER_TRACE.get()
+                    and prefetch_done
+                    and req.storage_hit_length > 0
+                ):
+                    logger.info(
+                        "HiCache transfer debug ts_ns=%d evt=admission_ready "
+                        "rid=%s attempt=%s storage_tokens=%d prefix_tokens=%d",
+                        time.time_ns(),
+                        req.rid,
+                        req.cache_request_handle.attempt_id,
+                        req.storage_hit_length,
+                        req.prefix_len,
+                    )
                 if not prefetch_done:
                     # skip staging requests that are ongoing prefetch
                     if bounded_active:

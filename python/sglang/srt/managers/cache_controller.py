@@ -23,6 +23,7 @@ from typing import TYPE_CHECKING, Any, Callable, List, NamedTuple, Optional
 
 import torch
 
+from sglang.srt.environ import envs
 from sglang.srt.mem_cache.hicache_storage import (
     STORAGE_BATCH_SIZE,
     HiCacheStorageConfig,
@@ -81,11 +82,25 @@ def storage_model_name(
 class LayerLoadingEvent:
     def __init__(self, num_layers: int):
         self._num_layers = num_layers
+        self.trace_rids: tuple[str, ...] = ()
+        self.trace_producer_id = None
+        self.trace_operations: tuple[CacheOperation, ...] = ()
         self.load_events = [device_module.Event() for _ in range(num_layers)]
         self.start_event = device_module.Event()  # start event on controller stream
 
     def complete(self, layer_index: int):
         assert 0 <= layer_index < self._num_layers
+        if envs.SGLANG_DEBUG_HICACHE_TRANSFER_TRACE.get():
+            logger.info(
+                "HiCache transfer debug ts_ns=%d evt=h2d_layer_event_record "
+                "producer_id=%s rids=%s operation_ids=%s layer=%d event_id=%s",
+                time.time_ns(),
+                self.trace_producer_id,
+                list(self.trace_rids),
+                [op.id for op in self.trace_operations],
+                layer_index,
+                id(self.load_events[layer_index]),
+            )
         self.load_events[layer_index].record()
 
     def wait(self, layer_index: int):
@@ -104,6 +119,7 @@ class LayerDoneCounter:
         self.events = [LayerLoadingEvent(num_layers) for _ in range(self.num_counters)]
         self.producer_index = -1
         self.consumer_index = -1
+        self.trace_consumer_rids: tuple[str, ...] = ()
 
     def update_producer(self):
         self.producer_index = (self.producer_index + 1) % self.num_counters
@@ -118,11 +134,28 @@ class LayerDoneCounter:
     def wait_until(self, threshold: int):
         if self.consumer_index < 0:
             return
+        if envs.SGLANG_DEBUG_HICACHE_TRANSFER_TRACE.get():
+            logger.info(
+                "HiCache transfer debug ts_ns=%d evt=forward_layer_wait_enqueue "
+                "producer_id=%d rids=%s operation_ids=%s layers=%d layer=%d dependency_event_id=%s",
+                time.time_ns(),
+                self.consumer_index,
+                list(self.trace_consumer_rids),
+                [op.id for op in self.events[self.consumer_index].trace_operations],
+                self.num_layers,
+                threshold,
+                id(self.events[self.consumer_index].load_events[threshold]),
+            )
         self.events[self.consumer_index].wait(threshold)
 
     def reset(self):
         self.producer_index = -1
         self.consumer_index = -1
+        self.trace_consumer_rids = ()
+        for event in self.events:
+            event.trace_rids = ()
+            event.trace_producer_id = None
+            event.trace_operations = ()
 
 
 class CacheOperation:
@@ -141,6 +174,8 @@ class CacheOperation:
         self.node_ids = [node_id]
         self.data = None
         self.pool_transfers = pool_transfers
+        self.trace_operations = ()
+        self.trace_rids = ()
 
         self.id = CacheOperation.counter
         CacheOperation.counter += 1
@@ -195,6 +230,10 @@ class CacheOperation:
             pool_transfers=CacheOperation._merge_pool_transfers(ops),
         )
         merged_op.node_ids = node_ids
+        merged_op.trace_operations = tuple(
+            trace_op for op in ops for trace_op in (op.trace_operations or (op,))
+        )
+        merged_op.trace_rids = tuple(rid for op in ops for rid in op.trace_rids)
         return merged_op
 
     def __lt__(self, other: CacheOperation):
@@ -212,6 +251,8 @@ class HiCacheAck(NamedTuple):
     # Total bytes moved by the op across all pools, including draft piggyback
     # and sidecar transfers that the per-pool token counts exclude.
     num_bytes: int = 0
+    trace_operations: tuple[CacheOperation, ...] = ()
+    trace_producer_id: Optional[int] = None
 
 
 @dataclass
@@ -267,6 +308,7 @@ class StorageOperation:
         self.storage_start = 0
 
         self.id = StorageOperation.counter
+        self.handle = None
         StorageOperation.counter += 1
 
     def __lt__(self, other: StorageOperation):
@@ -1149,6 +1191,7 @@ class HiCacheController:
         host_indices: torch.Tensor,
         priority: Optional[int] = None,
         node_id: int = -1,
+        trace_rid: Optional[str] = None,
     ) -> Optional[torch.Tensor]:
         """
         Load KV caches from host memory to device memory.
@@ -1156,9 +1199,9 @@ class HiCacheController:
         device_indices = self.mem_pool_device_allocator.alloc(len(host_indices))
         if device_indices is None:
             return None
-        self.load_queue.append(
-            CacheOperation(host_indices, device_indices, node_id, priority)
-        )
+        operation = CacheOperation(host_indices, device_indices, node_id, priority)
+        operation.trace_rids = (trace_rid,) if trace_rid is not None else ()
+        self.load_queue.append(operation)
         return device_indices
 
     def move_indices(
@@ -1266,6 +1309,10 @@ class HiCacheController:
         transfers = self._l2_load_transfers(
             host_indices, device_indices, pool_transfers
         )
+        if envs.SGLANG_DEBUG_HICACHE_TRANSFER_TRACE.get():
+            producer_event.trace_producer_id = producer_id
+            producer_event.trace_rids = tuple(op.trace_rids)
+            producer_event.trace_operations = op.trace_operations or (op,)
         completion = self.l2_transfer_engine.submit_host_to_device(
             transfers,
             start_event=producer_event.start_event,
@@ -1280,6 +1327,26 @@ class HiCacheController:
             # The submitted copy now orders moves of the rows it loads into.
             self.kv_storage.end_load_reservations()
 
+        trace_operations = ()
+        if envs.SGLANG_DEBUG_HICACHE_TRANSFER_TRACE.get():
+            trace_operations = op.trace_operations or (op,)
+            logger.info(
+                "HiCache transfer debug ts_ns=%d evt=h2d_submit producer_id=%d "
+                "node_ids=%s operation_ids=%s rids=%s tokens=%d completion_event_id=%s",
+                time.time_ns(),
+                producer_id,
+                op.node_ids,
+                [item.id for item in trace_operations],
+                list(op.trace_rids),
+                len(op.device_indices),
+                id(completion.finish_event),
+            )
+            for trace_op in trace_operations:
+                trace_op.trace_producer_id = producer_id
+                trace_op.trace_rids = tuple(trace_op.trace_rids)
+            producer_event.trace_producer_id = producer_id
+            producer_event.trace_rids = tuple(op.trace_rids)
+            producer_event.trace_operations = trace_operations
         self.ack_load_queue.append(
             HiCacheAck(
                 start_event=completion.start_event,
@@ -1289,6 +1356,12 @@ class HiCacheController:
                 timing_enabled=completion.timing_enabled,
                 num_tokens_by_pool=self._num_tokens_by_pool(op),
                 num_bytes=self._transfer_num_bytes(op),
+                trace_operations=trace_operations
+                if envs.SGLANG_DEBUG_HICACHE_TRANSFER_TRACE.get()
+                else (),
+                trace_producer_id=producer_id
+                if envs.SGLANG_DEBUG_HICACHE_TRANSFER_TRACE.get()
+                else None,
             )
         )
         return producer_id
@@ -1387,6 +1460,17 @@ class HiCacheController:
         ]
         all_success = True
         completed_pages = 0
+        if envs.SGLANG_DEBUG_HICACHE_TRANSFER_TRACE.get():
+            logger.info(
+                "HiCache transfer debug ts_ns=%d evt=l3_read_start rid=%s "
+                "attempt=%s handle=%s op_id=%d requested_pages=%d",
+                time.time_ns(),
+                operation.request_id,
+                getattr(getattr(operation, "handle", None), "attempt_id", None),
+                getattr(getattr(operation, "handle", None), "rid", operation.request_id),
+                operation.id,
+                len(operation.hash_value),
+            )
         for i in range(0, len(operation.hash_value), STORAGE_BATCH_SIZE):
             # When an error is occurred, we should keep looping and produce the same number of
             # PrefetchAck as other ranks do, because prefetch_sync_thread (i.e. consumer of
@@ -1405,6 +1489,11 @@ class HiCacheController:
 
                 # Get one batch token, and update the completed_tokens if succeed
                 extra_info = HiCacheStorageExtraInfo(prefix_keys=prefix_keys)
+                # The backend IO trace can then join this exact worker-side
+                # read to the scheduler operation and RID without an extra
+                # cross-thread logging pass.
+                if envs.SGLANG_DEBUG_HICACHE_TRANSFER_TRACE.get():
+                    extra_info.operation = operation
 
                 try:
                     hit_pages = self._page_transfer_kv_batch(
@@ -1414,6 +1503,22 @@ class HiCacheController:
                         extra_info,
                         kv_derived_transfers,
                     )
+                    if envs.SGLANG_DEBUG_HICACHE_TRANSFER_TRACE.get():
+                        logger.info(
+                            "HiCache transfer debug ts_ns=%d evt=l3_kv_read_complete "
+                            "rid=%s attempt=%s handle=%s op_id=%d batch_pages=%d hit_pages=%d",
+                            time.time_ns(),
+                            operation.request_id,
+                            getattr(getattr(operation, "handle", None), "attempt_id", None),
+                            getattr(
+                                getattr(operation, "handle", None),
+                                "rid",
+                                operation.request_id,
+                            ),
+                            operation.id,
+                            len(batch_hashes),
+                            hit_pages,
+                        )
                 except Exception:
                     logger.exception(
                         "HiCache prefetch transfer failed for request %s",
@@ -1502,7 +1607,18 @@ class HiCacheController:
             if operation is None:
                 continue
             try:
-                self._page_transfer(operation)
+                completed_tokens = self._page_transfer(operation)
+                if envs.SGLANG_DEBUG_HICACHE_TRANSFER_TRACE.get():
+                    logger.info(
+                        "HiCache transfer debug ts_ns=%d evt=l3_prefetch_io_complete "
+                        "rid=%s attempt=%s handle=%s op_id=%d completed_tokens=%d",
+                        time.time_ns(),
+                        operation.request_id,
+                        getattr(getattr(operation, "handle", None), "attempt_id", None),
+                        getattr(getattr(operation, "handle", None), "rid", operation.request_id),
+                        operation.id,
+                        completed_tokens,
+                    )
             except Exception:
                 # An exception escaping the transfer ends this worker; the
                 # tick's dead-worker check then fails the rank loudly.
@@ -1575,6 +1691,7 @@ class HiCacheController:
         tokens_to_fetch = operation.token_ids
         prefix_keys = operation.prefix_keys
 
+        query_started_ns = time.time_ns()
         storage_query_count = 0
         hash_value = []
         page_hashes = get_storage_hash_str(
@@ -1585,6 +1702,8 @@ class HiCacheController:
         for start in range(0, len(page_hashes), STORAGE_BATCH_SIZE):
             batch_hashes = page_hashes[start : start + STORAGE_BATCH_SIZE]
             extra_info = HiCacheStorageExtraInfo(prefix_keys=prefix_keys)
+            if envs.SGLANG_DEBUG_HICACHE_TRANSFER_TRACE.get():
+                extra_info.operation = operation
             hit_page_num = self.storage_backend.batch_exists(batch_hashes, extra_info)
             hash_value.extend(batch_hashes[:hit_page_num])
             storage_query_count += hit_page_num * self.page_size
@@ -1593,6 +1712,19 @@ class HiCacheController:
             if prefix_keys is not None:
                 prefix_keys = prefix_keys + batch_hashes
 
+        if envs.SGLANG_DEBUG_HICACHE_TRANSFER_TRACE.get():
+            logger.info(
+                "HiCache transfer debug ts_ns=%d evt=l3_query_done rid=%s "
+                "attempt=%s handle=%s op_id=%d requested_pages=%d hit_tokens=%d elapsed_ns=%d",
+                time.time_ns(),
+                operation.request_id,
+                getattr(getattr(operation, "handle", None), "attempt_id", None),
+                getattr(getattr(operation, "handle", None), "rid", operation.request_id),
+                operation.id,
+                len(page_hashes),
+                storage_query_count,
+                time.time_ns() - query_started_ns,
+            )
         return hash_value, storage_query_count
 
     def _on_prefetch_dequeue(self, operation: PrefetchOperation) -> None:
@@ -1615,6 +1747,17 @@ class HiCacheController:
             if operation is None:
                 continue
             self._on_prefetch_dequeue(operation)
+            if envs.SGLANG_DEBUG_HICACHE_TRANSFER_TRACE.get():
+                logger.info(
+                    "HiCache transfer debug ts_ns=%d evt=l3_prefetch_start "
+                    "rid=%s attempt=%s handle=%s op_id=%d tokens=%d",
+                    time.time_ns(),
+                    operation.request_id,
+                    getattr(getattr(operation, "handle", None), "attempt_id", None),
+                    getattr(getattr(operation, "handle", None), "rid", operation.request_id),
+                    operation.id,
+                    len(operation.token_ids),
+                )
             # Everything before the reduce is guarded: the peers are inside
             # that collective, so a failure here answers with 0 hits and still
             # joins it. After the stop event every queued query is answered
@@ -1640,6 +1783,17 @@ class HiCacheController:
             # at drain time whether to revoke (below threshold) or allocate.
             operation.hash_value = hash_value[: (storage_hit_count // self.page_size)]
             operation.storage_hit_count = storage_hit_count
+            if envs.SGLANG_DEBUG_HICACHE_TRANSFER_TRACE.get():
+                logger.info(
+                    "HiCache transfer debug ts_ns=%d evt=l3_query_host_ready "
+                    "rid=%s attempt=%s handle=%s op_id=%d hit_tokens=%d",
+                    time.time_ns(),
+                    operation.request_id,
+                    getattr(getattr(operation, "handle", None), "attempt_id", None),
+                    getattr(getattr(operation, "handle", None), "rid", operation.request_id),
+                    operation.id,
+                    operation.storage_hit_count,
+                )
             self.prefetch_hit_queue.put(operation)
 
     def _sync_prefetch_hit_query(self, operation, storage_hit_count: int) -> int:

@@ -1,4 +1,4 @@
-"""Unit tests for the HiCache load-back duration metric."""
+"""Tests for HiCache load-back timing and trace identity."""
 
 import unittest
 from types import SimpleNamespace
@@ -6,11 +6,75 @@ from unittest.mock import MagicMock, patch
 
 import torch
 
-from sglang.test.ci.ci_register import register_amd_ci, register_cuda_ci
+from sglang.test.ci.ci_register import (
+    register_amd_ci,
+    register_cuda_ci,
+)
 from sglang.test.test_utils import CustomTestCase
 
 register_cuda_ci(est_time=12, stage="base-b", runner_config="1-gpu-small")
 register_amd_ci(est_time=9, suite="base-b-test-1-gpu-small-amd")
+
+
+class TestLoadBackTraceIdentity(CustomTestCase):
+    def setUp(self):
+        from sglang.srt.managers import cache_controller as cc
+
+        self.cc = cc
+
+    def test_trace_load_ack_preserves_operation_identity(self):
+        start = MagicMock()
+        finish = MagicMock()
+        trace_env = self.cc.envs.SGLANG_DEBUG_HICACHE_TRANSFER_TRACE
+        op = self.cc.CacheOperation(
+            host_indices=torch.tensor([0, 1]),
+            device_indices=torch.tensor([2, 3]),
+            node_id=17,
+        )
+        op.trace_rids = ("rid-l3-trace",)
+        op.handle = SimpleNamespace(attempt_id=4)
+        controller = SimpleNamespace(
+            mem_pool_host=SimpleNamespace(size_per_token=8),
+            layer_done_counter=SimpleNamespace(
+                update_producer=MagicMock(return_value=1),
+                events=[
+                    None,
+                    SimpleNamespace(start_event=start, complete=MagicMock()),
+                    None,
+                ],
+            ),
+            load_queue=[op],
+            ack_load_queue=[],
+            kv_storage=None,
+            load_fence_stream=None,
+            transfer_layer_id_max=1,
+            l2_transfer_engine=SimpleNamespace(
+                host_to_device_stream=None,
+                submit_host_to_device=MagicMock(
+                    return_value=SimpleNamespace(
+                        start_event=start,
+                        finish_event=finish,
+                        timing_enabled=False,
+                    )
+                ),
+            ),
+            _move_op_indices=MagicMock(
+                return_value=(op.host_indices, op.device_indices, None)
+            ),
+            _l2_load_transfers=MagicMock(return_value=[]),
+            _num_tokens_by_pool=MagicMock(return_value={"kv": 2}),
+            _transfer_num_bytes=MagicMock(return_value=16),
+        )
+
+        with trace_env.override(True), patch.object(self.cc, "logger"):
+            producer_id = self.cc.HiCacheController.start_loading(controller)
+
+        ack = controller.ack_load_queue.pop()
+        self.assertEqual(producer_id, 1)
+        self.assertEqual(ack.trace_operations, (op,))
+        self.assertEqual(ack.trace_operations[0].trace_rids, ("rid-l3-trace",))
+        self.assertEqual(ack.trace_operations[0].trace_producer_id, 1)
+        self.assertIs(ack.trace_operations[0], op)
 
 
 @unittest.skipUnless(torch.cuda.is_available(), "CUDA required")

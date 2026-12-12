@@ -1319,6 +1319,7 @@ class HybridCacheController(BaseHiCacheController):
             pool_transfers=extra_pools,
             assume_stored=assume_stored,
         )
+        operation.handle = handle
         self.prefetch_queue.put(operation)
         return operation
 
@@ -1385,6 +1386,7 @@ class HybridCacheController(BaseHiCacheController):
             prefix_keys=ticket.prefix_keys,
             pool_transfers=pool_transfers,
         )
+        operation.handle = handle
 
         # Every rank queries and allocates in ticket order on the worker.
         # Admission waits for the normal completion ACK, including misses.
@@ -1571,6 +1573,7 @@ class HybridCacheController(BaseHiCacheController):
                             ]
                             or None,
                         )
+                        operation.handle = ticket.handle
                         operation.is_pp_broadcast = True
                         state = PPPrefetchState(ticket=ticket, operation=operation)
                         self.pp_prefetch_states[rid] = state
@@ -1679,6 +1682,9 @@ class HybridCacheController(BaseHiCacheController):
         extra_info = HiCacheStorageExtraInfo(
             prefix_keys=operation.prefix_keys.copy() if operation.prefix_keys else None,
             extra_info=_storage_trace_extra(operation, include_request_id=True) or None,
+            operation=(
+                operation if envs.SGLANG_DEBUG_HICACHE_TRANSFER_TRACE.get() else None
+            ),
         )
         if operation.pool_transfers:
             hit_result = self.storage_backend.batch_exists_v2(
@@ -1875,6 +1881,9 @@ class HybridCacheController(BaseHiCacheController):
         extra_info = HiCacheStorageExtraInfo(
             prefix_keys=extra_info.prefix_keys,
             extra_info=trace_extra or None,
+            operation=(
+                operation if envs.SGLANG_DEBUG_HICACHE_TRANSFER_TRACE.get() else None
+            ),
         )
         return super()._page_transfer_kv_batch(
             operation,

@@ -1,5 +1,11 @@
 # Frontier
 
+## sglang-1.0-gemma4-12b-l3-async-prefetch-overlap
+- T001 L3 asynchronous prefetch and GPU-compute overlap — ACTIVE (baseline `7c7f706755065262922cf0f34d2c1aec943ce03b`).
+  - frontier: rebuild/execute the committed KV transfer auxiliary library, then compare matched L2-hit and L3-only recovery with T004-style RID-to-first-dependent-forward attribution and quantify hidden wait/TPOT.
+  - task: control/sglang-1.0-gemma4-12b-l3-async-prefetch-overlap/tasks/T001-l3-async-prefetch-overlap.md
+  - artifacts/review: `/data/tmp/l3-async-prefetch-overlap-20261212/`
+
 ## sglang-1.0-gemma4-12b-l3-recovery-reliability
 - T001 Recovery reliability and wait_complete stall — COMPLETE (2026-12-11); M02/M03/M04 frozen.
   - result: wait_complete now tracks joint acknowledged progress, votes after the ACK drain, retires a no-progress operation with `prefetch_stalled` only after `io_finished`, and releases a late/duplicate ACK's untransferred tail once. All-or-nothing Full/SWA and native retry/capacity/cancel paths preserved.

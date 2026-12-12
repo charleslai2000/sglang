@@ -944,6 +944,9 @@ class Envs:
     # O_DIRECT calibration tier (default off): the Extent slice uses buffered IO.
     SGLANG_HICACHE_EXTENT_BACKEND_DIRECT_IO = EnvBool(False)
     SGLANG_HICACHE_EXTENT_IO_TRACE = EnvBool(False)
+    # Opt-in operation/RID identity logging across L3 prefetch, Host-ready,
+    # H2D, and layerwise KV readiness dependencies.
+    SGLANG_DEBUG_HICACHE_TRANSFER_TRACE = EnvBool(False)
     # Extent native (GIL-free) write path: prototype A/B seam, default off.
     # The worker needs a Rust crate this branch does not build.
     SGLANG_L3_NATIVE_WRITE_PATH = EnvBool(False)

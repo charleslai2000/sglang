@@ -101,6 +101,9 @@ class HiCacheStorageExtraInfo:
     # prefix_keys + keys is one contiguous chain for KV batches and sidecars.
     prefix_keys: Optional[List[str]] = None
     extra_info: Optional[dict] = None
+    # In-process trace identity for the originating storage operation. Backends
+    # may use it for opt-in diagnostics; it is not serialized to storage.
+    operation: Optional[Any] = None
 
 
 class PoolName(str, Enum):
