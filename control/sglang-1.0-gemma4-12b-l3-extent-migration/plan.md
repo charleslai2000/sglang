@@ -1,5 +1,12 @@
 # M04 Plan — L3 Extent Storage migration (closeout)
 
+## RC2 addendum (2026-12-12)
+- Closed replay resurrection and WAL commit rollback hazards; event-ordered replay handles commit/drop/clear chronology, and uncertain rollback faults the namespace closed.
+- Final Extent suite: 142 passed, 1 skipped. Real Full/SWA separate-process Extent restart restored fixed 4K/8K prefixes, 4,095/8,191 tokens, and greedy `[236771]`; wrapper DONE and cleanup verified.
+- Versioned the supplemental SM86 GGUF build recipe and CMake install/output location. common_ops SHA256 `c73a394be665bbf5ab22f3ed49bf201d5d4509259976d995a85022fc95016842`; auxiliary KV-transfer registration library `fe6c5b4238a4228b45d54f36bb5d772d95c0422ea83071050f85f728b66f4e16`.
+- RC1 and its target are unchanged; no M06 matrix rerun. Full RC2 diff, evidence paths/hashes, and residual caveats: `runs/RC2-CLOSEOUT-20261212.md`.
+- Still unmeasured: physical-media cold I/O/fresh-prime matched pair. No page checksum. Native-write fast path refused until rollback-safe.
+
 ## Outcome
 M04 is complete with limitations. Extent is registered as a native L3 backend, Full+SWA backup is one fail-closed group transaction, normal restart and real process-crash recovery pass, reclaim preserves surviving group members, and the warm-cache paired restore was measured for both FastFile and Extent. Physical-media cold I/O was not measured.
 

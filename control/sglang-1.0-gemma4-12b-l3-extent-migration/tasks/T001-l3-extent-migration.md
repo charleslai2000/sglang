@@ -1,6 +1,6 @@
 # M04 T001 — L3 Extent Storage migration
 
-Status: COMPLETE WITH LIMITATIONS (2026-12-11)
+Status: COMPLETE WITH LIMITATIONS (RC2 2026-12-12)
 
 ## Work area
 `/home/ubuntu/workspaces/3rdparty/sglang-1.0`, branch `v1.0-3090-gemma4`. Historical `../sglang-hicache` source is read-only. GPU lock: `/tmp/f1-r16b-gpu-exclusive.lock`.
@@ -53,6 +53,12 @@ Extent returns the restore-trigger first token about 11.8×/10.3× sooner at 4K/
 **Cleanup.** Fixture FastFile and Extent services both stopped and reaped; ports 31678/31679 free; GPU 1 MiB/0%; `/tmp/f1-r16b-gpu-exclusive.lock` free; no service/probe processes. Disk 6.2 GiB free at the end; artifacts preserved.
 
 **Limitations.** No per-page checksum (arbitrary corruption is undetectable; short/missing reads become misses). Warm fixtures are copies of a mutated namespace, not fresh primes. No physical-media cold I/O or drop-caches. FastFile used one read worker; Extent uses buffered aggregated I/O. One pair per size. `recency_order` checkpoint indexes are applied to the post-replay entry list, so LRU order after replay may differ (eviction choice only).
+
+## RC2 update (2026-12-12)
+- [x] Fixed replay resurrection across overwrite/drop and commit/clear event order; added rollback-confirmed WAL transaction handling and poisoned namespace behavior for uncertain failures.
+- [x] Final Extent suite: 142 passed, 1 skipped. New real Full/SWA separate-process Extent restart restored fixed 4K/8K prefixes, matched greedy output `[236771]`, and completed wrapper cleanup.
+- [x] SM86 supplemental GGUF build recipe and install output path are versioned; finite-scale Q4_0/Q6_K CUDA oracle passed with zero max absolute error.
+- RC2 report: `runs/RC2-CLOSEOUT-20261212.md`. RC1 tag/target and M06 measurements are unchanged; no six-cell matrix rerun.
 
 ## Remaining
 - Physical-media cold I/O and a fresh-prime matched pair remain unmeasured; warm-cache matched I/O is the accepted evidence for item 5.

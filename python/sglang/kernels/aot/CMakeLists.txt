@@ -284,8 +284,9 @@ set(SOURCES
     "${repo-flashinfer_SOURCE_DIR}/csrc/renorm.cu"
 )
 
-# Optional lean GGUF-only build for legacy CUDA architectures. This output is
-# explicitly diagnostic and does not replace the published common_ops wheel.
+# Optional lean GGUF-only build for legacy CUDA architectures. The SM86 output
+# is a versioned production dependency for the Gemma4 Q4_0 route; it does not
+# replace the published common_ops wheel.
 option(SGL_KERNEL_BUILD_SM86_GGUF_ONLY "Build GGUF common ops only for SM86" OFF)
 if (SGL_KERNEL_BUILD_SM86_GGUF_ONLY)
     set(SOURCES
@@ -340,7 +341,7 @@ target_compile_options(common_ops_sm100_build PRIVATE
 )
 target_include_directories(common_ops_sm100_build PRIVATE ${INCLUDES})
 if (SGL_KERNEL_BUILD_SM86_GGUF_ONLY)
-    target_include_directories(common_ops_sm100_build PRIVATE /usr/include/python3.12)
+    target_include_directories(common_ops_sm100_build PRIVATE ${Python_INCLUDE_DIRS})
 endif()
 # Set output name and separate build directory to avoid conflicts
 set_target_properties(common_ops_sm100_build PROPERTIES
@@ -374,6 +375,10 @@ endif()
 if (SGL_KERNEL_BUILD_SM86_GGUF_ONLY)
     target_link_libraries(common_ops_sm90_build PRIVATE ${TORCH_LIBRARIES} c10 cuda)
     target_link_libraries(common_ops_sm100_build PRIVATE ${TORCH_LIBRARIES} c10 cuda)
+    set_target_properties(common_ops_sm100_build PROPERTIES
+        LIBRARY_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/sm86"
+    )
+    install(TARGETS common_ops_sm100_build LIBRARY DESTINATION sgl_kernel/sm86)
 else()
     target_link_libraries(common_ops_sm90_build PRIVATE ${TORCH_LIBRARIES} c10 cuda cublas cublasLt)
     target_link_libraries(common_ops_sm100_build PRIVATE ${TORCH_LIBRARIES} c10 cuda cublas cublasLt)

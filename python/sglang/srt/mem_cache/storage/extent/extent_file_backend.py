@@ -543,6 +543,7 @@ class ExtentFileBackend(HiCacheStorage):
         self._wal_generation = None
         self._wal_offset = 0
         self._wal_next_seq = 1
+        self._wal_failed = False
         self._next_batch_id = 1
         self._next_group_seq = 1
         self._staged_groups = {}
@@ -1093,6 +1094,68 @@ class ExtentFileBackend(HiCacheStorage):
             raise OSError("active WAL is not open")
         os.fdatasync(self._wal_fd)
 
+    def _wal_transaction(self, append_frames) -> None:
+        """Append and sync one logical commit, rolling back its WAL tail on error.
+
+        The caller holds ``_write_gate``. A failed append/sync is recoverable
+        only if truncation, truncate sync, and in-memory cursor restoration all
+        succeed. Otherwise the namespace is poisoned: no future writer may
+        reuse possibly committed offsets or reservations.
+        """
+        if self._wal_failed:
+            raise OSError("Extent namespace WAL is faulted")
+        if self._wal_fd is None:
+            raise OSError("active WAL is not open")
+        safe_offset = self._wal_offset
+        safe_seq = self._wal_next_seq
+        try:
+            append_frames()
+            self._sync_wal()
+        except Exception as commit_error:
+            try:
+                os.ftruncate(self._wal_fd, safe_offset)
+                os.fdatasync(self._wal_fd)
+                self._wal_offset = safe_offset
+                self._wal_next_seq = safe_seq
+                self._stats["wal_active_bytes"] = max(
+                    0, safe_offset - SEGMENT_HEADER_SIZE
+                )
+            except Exception as rollback_error:
+                self._wal_failed = True
+                with self._lifecycle_lock:
+                    self._lifecycle_state = "FAILED"
+                logger.critical(
+                    "ExtentFileBackend: WAL rollback could not be confirmed; "
+                    "namespace is faulted (commit=%s rollback=%s)",
+                    commit_error,
+                    rollback_error,
+                    exc_info=True,
+                )
+                raise OSError(
+                    "WAL commit failed and rollback could not be confirmed; "
+                    "namespace faulted"
+                ) from rollback_error
+            raise
+
+    def _validate_install(self, keys, refs) -> bool:
+        """Validate allocator installation before making its WAL commit durable."""
+        if self._wal_failed:
+            return False
+        if len(keys) != len(refs) or len(set(keys)) != len(keys):
+            return False
+        allocator = self._allocator
+        for ref in refs:
+            if ref is None or not 0 <= ref.extent_id < allocator.num_slots:
+                return False
+            if (
+                ref.offset < 0
+                or ref.length <= 0
+                or ref.offset + ref.length > allocator.extent_size
+                or ref.generation != allocator._generations[ref.extent_id]
+            ):
+                return False
+        return True
+
     @staticmethod
     def _validate_group_id(group_id) -> tuple:
         if not isinstance(group_id, tuple) or len(group_id) != 2:
@@ -1154,23 +1217,39 @@ class ExtentFileBackend(HiCacheStorage):
         """Durably complete and atomically install one staged group."""
         group_id = self._validate_group_id(group_id)
         with self._write_gate:
+            if self._wal_failed:
+                return False
             if group_id[0] != self._namespace_epoch or group_id not in self._staged_groups:
                 return False
             staged = self._staged_groups[group_id]
             if not staged.members or any(not member[0] for member in staged.members):
                 return False
             member_count = staged.entry_count
-            self._append_wal_frame(
-                FRAME_GROUP_COMMIT,
-                encode_group_commit_payload(
-                    GroupCommitPayload(group_id[0], group_id[1], member_count)
-                ),
-            )
-            self._sync_wal()
             keys = [key for member in staged.members for key in member[0]]
             refs = [ref for member in staged.members for ref in member[1]]
             with self._lock:
+                if not self._validate_install(keys, refs):
+                    return False
+            try:
+                self._wal_transaction(
+                    lambda: self._append_wal_frame(
+                        FRAME_GROUP_COMMIT,
+                        encode_group_commit_payload(
+                            GroupCommitPayload(group_id[0], group_id[1], member_count)
+                        ),
+                    )
+                )
+            except Exception as exc:
+                logger.error("ExtentFileBackend: group WAL commit failed: %s", exc)
+                if not self._wal_failed:
+                    self._abort_group_locked(group_id)
+                    self._signal_wal_checkpoint_if_needed()
+                return False
+            with self._lock:
                 if not self._allocator.commit_install(keys, refs):
+                    self._wal_failed = True
+                    with self._lifecycle_lock:
+                        self._lifecycle_state = "FAILED"
                     return False
                 for member in staged.members:
                     self._components.update(
@@ -1200,13 +1279,15 @@ class ExtentFileBackend(HiCacheStorage):
         self._staged_reserved.clear()
 
     def _append_drops(self, drop_events) -> None:
-        for slot, new_generation in drop_events:
-            self._append_wal_frame(
-                FRAME_DROP_SLOT,
-                encode_drop_slot_payload(DropSlotPayload(slot, new_generation)),
-            )
-        if drop_events:
-            self._sync_wal()
+        if not drop_events:
+            return
+        def append():
+            for slot, new_generation in drop_events:
+                self._append_wal_frame(
+                    FRAME_DROP_SLOT,
+                    encode_drop_slot_payload(DropSlotPayload(slot, new_generation)),
+                )
+        self._wal_transaction(append)
 
     def _append_batch_commit(
         self, storage_keys, refs, component: int, group_id=None
@@ -1228,24 +1309,25 @@ class ExtentFileBackend(HiCacheStorage):
             )
             for key, ref in zip(storage_keys, refs)
         ]
-        self._append_wal_frame(
-            FRAME_SET,
-            encode_set_payload(
-                SetPayload(
-                    group_epoch=group_epoch,
-                    group_seq=group_seq,
-                    batch_id=batch_id,
-                    member_index=0,
-                    member_count=1,
-                    entries=entries,
-                )
-            ),
-        )
-        self._append_wal_frame(
-            FRAME_BATCH_COMMIT,
-            encode_batch_commit_payload(BatchCommitPayload(batch_id, 1)),
-        )
-        self._sync_wal()
+        def append():
+            self._append_wal_frame(
+                FRAME_SET,
+                encode_set_payload(
+                    SetPayload(
+                        group_epoch=group_epoch,
+                        group_seq=group_seq,
+                        batch_id=batch_id,
+                        member_index=0,
+                        member_count=1,
+                        entries=entries,
+                    )
+                ),
+            )
+            self._append_wal_frame(
+                FRAME_BATCH_COMMIT,
+                encode_batch_commit_payload(BatchCommitPayload(batch_id, 1)),
+            )
+        self._wal_transaction(append)
 
     def _append_relocation_commit(self, relocated) -> None:
         """Durably publish relocated refs with the existing WAL protocol.
@@ -1271,24 +1353,25 @@ class ExtentFileBackend(HiCacheStorage):
             )
             for key, ref, component in relocated
         ]
-        self._append_wal_frame(
-            FRAME_SET,
-            encode_set_payload(
-                SetPayload(
-                    group_epoch=b"\x00" * 16,
-                    group_seq=0,
-                    batch_id=batch_id,
-                    member_index=0,
-                    member_count=1,
-                    entries=entries,
-                )
-            ),
-        )
-        self._append_wal_frame(
-            FRAME_BATCH_COMMIT,
-            encode_batch_commit_payload(BatchCommitPayload(batch_id, 1)),
-        )
-        self._sync_wal()
+        def append():
+            self._append_wal_frame(
+                FRAME_SET,
+                encode_set_payload(
+                    SetPayload(
+                        group_epoch=b"\x00" * 16,
+                        group_seq=0,
+                        batch_id=batch_id,
+                        member_index=0,
+                        member_count=1,
+                        entries=entries,
+                    )
+                ),
+            )
+            self._append_wal_frame(
+                FRAME_BATCH_COMMIT,
+                encode_batch_commit_payload(BatchCommitPayload(batch_id, 1)),
+            )
+        self._wal_transaction(append)
 
     # ---- key scoping (same semantics as HiCacheFile) ----
     # v1 and v2 share the same transform: the engine writes via v1 batch_set
@@ -1577,6 +1660,8 @@ class ExtentFileBackend(HiCacheStorage):
         """
         if len(keys) == 0:
             return []
+        if self._wal_failed:
+            return [False] * len(keys)
         if group_id is not None:
             try:
                 group_id = self._validate_group_id(group_id)
@@ -1645,6 +1730,8 @@ class ExtentFileBackend(HiCacheStorage):
                 if not self._pwritev(extent_id * self._extent_size + first, iovecs):
                     return [False] * len(keys)
             component = component_from_pool_name(PoolName.KV)
+            if group_id is None and not self._validate_install(storage_keys, refs):
+                return [False] * len(keys)
             try:
                 self._append_batch_commit(
                     storage_keys, refs, component, group_id=group_id
@@ -1909,9 +1996,10 @@ class ExtentFileBackend(HiCacheStorage):
             storage_keys = [self._component_key(transfer.name, k) for k in keys]
             page_sources = None
             if self._native_write_path:
-                page_sources = self._native_page_sources_from_meta(
-                    host_pool, host_indices, len(keys), page_size
-                )
+                return {
+                    transfer.name: [False] * len(keys)
+                    for transfer in transfers
+                }
             values = None
             if page_sources is None:
                 values = [
@@ -2112,6 +2200,10 @@ class ExtentFileBackend(HiCacheStorage):
                 sorted({ref.extent_id for _key, ref in victims}),
             )
             return True
+        if not self._validate_install(
+            [key for key, _ref in victims], destination_refs
+        ):
+            return False
         # Exact bytes, read from the victim and written to the replacement.
         for (key, ref), destination in zip(victims, destination_refs):
             buffer = bytearray(ref.length)
@@ -2199,6 +2291,12 @@ class ExtentFileBackend(HiCacheStorage):
         half-applied write and no state is mutated if a pwrite fails (ACK =
         pwrite success + index registration).
         """
+        if self._wal_failed:
+            return False
+        if self._native_write_path:
+            # Rust-owned WAL appends are outside the Python rollback boundary.
+            # Refuse the opt-in path until it reports rollback-safe completion.
+            return False
         if page_sources is None:
             if len(keys) != len(values) or any(v is None for v in values):
                 return False
@@ -2253,31 +2351,20 @@ class ExtentFileBackend(HiCacheStorage):
                 if component is not None
                 else component_from_pool_name(PoolName.KV)
             )
-            if self._native_write_path:
-                # Arm B: data pwritev + WAL frames + fdatasync on the Rust worker.
-                if not self._native_write_locked(
-                    keys,
-                    page_sources,
-                    views,
-                    refs,
-                    groups,
-                    persisted_component,
-                    group_id,
-                ):
+            for extent_id, idxs in groups.items():
+                first = refs[idxs[0]].offset
+                bufs = [views[i] for i in idxs]
+                if not self._pwritev(extent_id * self._extent_size + first, bufs):
                     return False
-            else:
-                for extent_id, idxs in groups.items():
-                    first = refs[idxs[0]].offset
-                    bufs = [views[i] for i in idxs]
-                    if not self._pwritev(extent_id * self._extent_size + first, bufs):
-                        return False
-                try:
-                    self._append_batch_commit(
-                        keys, refs, persisted_component, group_id=group_id
-                    )
-                except Exception as exc:
-                    logger.error("ExtentFileBackend: WAL commit failed: %s", exc)
+            try:
+                if group_id is None and not self._validate_install(keys, refs):
                     return False
+                self._append_batch_commit(
+                    keys, refs, persisted_component, group_id=group_id
+                )
+            except Exception as exc:
+                logger.error("ExtentFileBackend: WAL commit failed: %s", exc)
+                return False
             if group_id is not None:
                 return self._stage_group_members(
                     group_id,
@@ -2287,6 +2374,9 @@ class ExtentFileBackend(HiCacheStorage):
                     drop_events,
                 )
             if not self._allocator.commit_install(keys, refs):
+                self._wal_failed = True
+                with self._lifecycle_lock:
+                    self._lifecycle_state = "FAILED"
                 return False
             self._components.update(
                 zip(keys, [persisted_component] * len(keys))
@@ -2670,10 +2760,19 @@ class ExtentFileBackend(HiCacheStorage):
         # Clear is quiescent-only: the gate prevents a concurrent write from
         # interleaving between the durable CLEAR and allocator reset.
         with self._write_gate:
+            if self._wal_failed:
+                return False
             self._abort_all_groups_locked()
             with self._lock:
-                self._append_wal_frame(FRAME_CLEAR, encode_clear_payload(self._wal_next_seq))
-                self._sync_wal()
+                try:
+                    self._wal_transaction(
+                        lambda: self._append_wal_frame(
+                            FRAME_CLEAR, encode_clear_payload(self._wal_next_seq)
+                        )
+                    )
+                except Exception as exc:
+                    logger.error("ExtentFileBackend: CLEAR WAL commit failed: %s", exc)
+                    return False
                 self._allocator.clear()
                 self._components.clear()
             self.checkpoint()

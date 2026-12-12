@@ -12,3 +12,10 @@
   - result: six clean C-8/Long L1/L2/Extent cells, all requests pass, matched host capacity and stable drain; C-8 L3 +14% vs L1, Long L3 -32% with no accepted storage-source hits and 19.31 Extent turnovers. Workload-specific acceptance only.
   - report: control/sglang-1.0-gemma4-12b-l3-final-acceptance/runs/M06-REPORT-20261212.md
   - task: control/sglang-1.0-gemma4-12b-l3-final-acceptance/tasks/T001-final-three-tier-acceptance.md
+
+## sglang-1.0-gemma4-12b-l3-extent-migration
+- T001 M04 Extent migration/recovery — COMPLETE WITH LIMITATIONS (2026-12-12); RC2 adds replay-order and WAL rollback fixes without changing RC1/M06.
+  - result: 142 passed, 1 skipped; real cold-process Full/SWA L3 restart restored 4K/8K prefixes and matching greedy output; kernel build/startup recipe versioned.
+  - evidence: control/sglang-1.0-gemma4-12b-l3-extent-migration/runs/RC2-CLOSEOUT-20261212.md; run artifacts in `/data/sglang-hicache/gemma4-12b/runs/rc2-extent-recovery-20261212T173000Z/`.
+  - remaining: no per-page checksum; physical-media cold IO/fresh-prime matched pair remain unmeasured; E052 refs unresolved.
+  - task: control/sglang-1.0-gemma4-12b-l3-extent-migration/tasks/T001-l3-extent-migration.md

@@ -903,6 +903,70 @@ class TestExtentV1(ExtentBackendTestBase):
         restored_swa = self.backend._read_pages([swa_key])[0]
         self.assertEqual(bytes(restored_swa), b"S" * swa_bytes)
 
+    def test_drop_after_overwrite_does_not_resurrect_old_mapping_on_crash(self):
+        """F->N->DROP(N slot) must leave K absent across crash recovery."""
+        self.backend.close()
+        self.backend = ExtentFileBackend(
+            _make_config(extra_config={
+                "storage_dir": self.tmpdir,
+                "extent_size": "16Ki",
+                "file_size": "64Ki",
+                "wal_checkpoint_bytes": 0,
+                "wal_checkpoint_seconds": 0,
+            })
+        )
+        old = bytearray(b"F" * 12 * 1024)
+        new = bytearray(b"N" * 12 * 1024)
+        self.assertTrue(self.backend.set("K", old))
+        old_ref = self.backend._allocator.lookup(self.backend._storage_key("K"))
+        self.assertTrue(self.backend.set("K", new))
+        new_ref = self.backend._allocator.lookup(self.backend._storage_key("K"))
+        self.assertNotEqual(old_ref.extent_id, new_ref.extent_id)
+        self.backend._allocator._recency.clear()
+        self.backend._allocator._recency[self.backend._storage_key("K")] = None
+        self.backend._allocator._max_size_bytes = 12 * 1024
+        self.backend._max_size_bytes = 12 * 1024
+        self.backend._eviction_ratio = 0.5
+        self.assertTrue(self.backend.set("gc-trigger", bytearray(b"T" * 1024)))
+        self.assertFalse(self.backend.exists("K"))
+        self.backend._constructor_complete = False
+        self.backend.close()
+        self.backend = ExtentFileBackend(
+            _make_config(extra_config={
+                "storage_dir": self.tmpdir,
+                "extent_size": "16Ki",
+                "file_size": "64Ki",
+                "wal_checkpoint_bytes": 0,
+                "wal_checkpoint_seconds": 0,
+            })
+        )
+        self.assertFalse(self.backend.exists("K"))
+
+    def test_clear_after_group_commit_does_not_resurrect_on_replay(self):
+        group_id = self.backend.open_group()
+        key = self.backend._storage_key("cleared-group")
+        self.assertTrue(
+            self.backend._write_pages(
+                [key],
+                [bytearray(b"G" * 1024)],
+                group_id=group_id,
+            )
+        )
+        self.assertTrue(self.backend.commit_group(group_id))
+        self.assertTrue(self.backend.clear())
+        self.backend._constructor_complete = False
+        self.backend.close()
+        self.backend = ExtentFileBackend(
+            _make_config(
+                extra_config={
+                    "storage_dir": self.tmpdir,
+                    "extent_size": "16Ki",
+                    "file_size": "64Ki",
+                }
+            )
+        )
+        self.assertFalse(self.backend.exists("cleared-group"))
+
     def test_ungrouped_rewrite_after_group_commit_wins_on_replay(self):
         """WAL order, not grouping, decides the last writer of a key.
 
@@ -1843,6 +1907,65 @@ os._exit(0)
         finally:
             backend.close()
 
+    def test_group_sync_failure_rolls_back_tail_before_abort_and_reopen(self):
+        group_id = self.backend.open_group()
+        self.assertTrue(
+            self.backend._write_pages(
+                [self.backend._storage_key("A")],
+                [bytearray(b"A" * 1000)],
+                group_id=group_id,
+            )
+        )
+        actual_sync = os.fdatasync
+        calls = []
+        def fail_commit_sync_once(fd):
+            calls.append("sync")
+            if len(calls) == 1:
+                raise OSError("injected GROUP_COMMIT fdatasync failure")
+            return actual_sync(fd)
+        with mock.patch.object(os, "fdatasync", side_effect=fail_commit_sync_once):
+            self.assertFalse(self.backend.commit_group(group_id))
+        self.assertFalse(self.backend._wal_failed)
+        # The failing commit rolls back and aborts/releases the staged reservation.
+        self.assertFalse(self.backend.abort_group(group_id))
+        self.assertFalse(self.backend.exists("A"))
+        self.assertTrue(self.backend.set("B", bytearray(b"B" * 1000)))
+        self.backend._constructor_complete = False
+        self.backend.close()
+        self.backend = ExtentFileBackend(
+            _make_config(extra_config={
+                "storage_dir": self.tmpdir,
+                "extent_size": "16Ki",
+                "file_size": "64Ki",
+                "wal_checkpoint_bytes": 0,
+                "wal_checkpoint_seconds": 0,
+            })
+        )
+        self.assertFalse(self.backend.exists("A"))
+        self.assertTrue(self.backend.exists("B"))
+        self.assertEqual(
+            bytes(self.backend.get("B", bytearray(1000))), b"B" * 1000
+        )
+
+    def test_failed_wal_append_faults_namespace_when_rollback_sync_fails(self):
+        group_id = self.backend.open_group()
+        self.assertTrue(
+            self.backend._write_pages(
+                [self.backend._storage_key("unsafe")],
+                [bytearray(b"X" * 1000)],
+                group_id=group_id,
+            )
+        )
+        calls = []
+        def fail_both_syncs(fd):
+            calls.append(fd)
+            raise OSError("injected sync failure")
+        with mock.patch.object(os, "fdatasync", side_effect=fail_both_syncs):
+            self.assertFalse(self.backend.commit_group(group_id))
+        self.assertTrue(self.backend._wal_failed)
+        self.assertEqual(len(calls), 2)
+        self.assertFalse(self.backend.set("must-not-reuse", bytearray(b"Y" * 1000)))
+
     def test_batch_commit_fsync_follows_successful_data_pwrite(self):
         events = []
         original = self.backend._pwritev
@@ -2004,13 +2127,25 @@ class TestExtentV2(ExtentBackendTestBase):
             {PoolName.MAMBA: [True]},
         )
 
-        with mock.patch(
-            "os.pwrite", side_effect=OSError("injected extent commit failure")
-        ):
-            with self.assertRaisesRegex(OSError, "injected extent commit failure"):
-                self.backend.commit_group(group_id)
+        actual_sync = os.fdatasync
+        calls = []
+
+        def fail_commit_sync_once(fd):
+            calls.append(fd)
+            if len(calls) == 1:
+                raise OSError("injected group commit sync failure")
+            return actual_sync(fd)
+
+        with mock.patch("os.fdatasync", side_effect=fail_commit_sync_once):
+            self.assertFalse(self.backend.commit_group(group_id))
+        self.assertFalse(self.backend._wal_failed)
         self.assertFalse(self.backend.exists(kv_key))
         self.assertFalse(self.backend.exists(mamba_key))
+        self.assertTrue(
+            self.backend.batch_set_v2(
+                [self._transfer(PoolName.KV, [kv_key])]
+            )[PoolName.KV][0]
+        )
 
     def test_v2_round_trip_kv_pool(self):
         kv, _ = self._register_pools()
@@ -2743,11 +2878,20 @@ class TestExtentV1ZeroCopy(ExtentBackendTestBase):
             self.backend.batch_set_v1(keys, indices, self._group_extra(group_id)),
             [True, True],
         )
-        with mock.patch("os.fdatasync", side_effect=OSError("injected commit failure")):
-            with self.assertRaisesRegex(OSError, "injected commit failure"):
-                self.backend.commit_group(group_id)
+        actual_sync = os.fdatasync
+        calls = []
+
+        def fail_commit_sync_once(fd):
+            calls.append(fd)
+            if len(calls) == 1:
+                raise OSError("injected group commit sync failure")
+            return actual_sync(fd)
+
+        with mock.patch("os.fdatasync", side_effect=fail_commit_sync_once):
+            self.assertFalse(self.backend.commit_group(group_id))
+        self.assertFalse(self.backend._wal_failed)
         self.assertFalse(any(self.backend.exists(key) for key in keys))
-        self.assertTrue(self.backend.abort_group(group_id))
+        self.assertFalse(self.backend.abort_group(group_id))
         self.assertEqual(self.backend._allocator._index, {})
 
     def test_v1_read_restores_pool_after_wipe(self):
