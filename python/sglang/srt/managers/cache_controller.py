@@ -1617,7 +1617,7 @@ class HiCacheController:
                 if envs.SGLANG_DEBUG_HICACHE_TRANSFER_TRACE.get():
                     logger.info(
                         "HiCache transfer debug ts_ns=%d evt=l3_prefetch_io_complete "
-                        "rid=%s attempt=%s handle=%s op_id=%d completed_tokens=%d",
+                        "rid=%s attempt=%s handle=%s op_id=%d completed_tokens=%s",
                         time.time_ns(),
                         operation.request_id,
                         getattr(getattr(operation, "handle", None), "attempt_id", None),

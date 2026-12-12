@@ -2505,8 +2505,11 @@ class UnifiedRadixCache(BasePrefixCache):
             host_indices=kv_xfer.host_indices,
             node_id=node_id,
             extra_pools=aux_xfers or None,
-            trace_rid=req.rid if req is not None else None,
         )
+        if envs.SGLANG_DEBUG_HICACHE_TRANSFER_TRACE.get() and req is not None:
+            load_op = self.cache_controller.load_queue[-1]
+            load_op.trace_rids = (req.rid,)
+            load_op.trace_request_handle = req.cache_request_handle
 
         self.dec_lock_ref(node_id, ancestor_lock_params)
         if device_indices is None:
