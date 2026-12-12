@@ -1,0 +1,15 @@
+task=M04 T001 native baseline prerequisite
+purpose=build an isolated supplemental AOT library registering the current v1 direct KV transfer ops; do not modify/replace the frozen GGUF common_ops artifact or any official storage backend
+start_utc=2026-12-10T21:12:00Z
+source_root=/home/ubuntu/workspaces/3rdparty/sglang-1.0
+source_head=4dc4df728497c5b7dd504ee9099550e7d86faa20 (baseline failure artifact identity; current code source is verified independently at build time)
+source_files=python/sglang/kernels/aot/csrc/kvcacheio/transfer.cu; python/sglang/kernels/aot/include/sgl_kernel_ops.h; supplemental register_ops.cpp schema copied exactly from python/sglang/kernels/aot/csrc/common_extension.cc
+build_system=standalone CMake under runs/kvcacheio-aux; output=control/sglang-1.0-gemma4-12b-l3-extent-migration/runs/kvcacheio-aux/build/lib/sglang_kvcacheio_aux.so
+architecture=sm_86; compiler=CUDA 13.0.88; venv=/home/ubuntu/venvs/sglang-v1.0-m02; CXX ABI queried from that torch installation
+GPU=not used; CPU build authorized by active M02 project instructions
+initial_attempt=cmake auto-detection failed because the bundled nvcc is outside PATH; no compiler/build process ran
+second_attempt=nvcc found; transfer.cu then exposed its official FlashInfer utility-header include dependency, now explicitly included from the already provisioned build tree; build still uses v1 transfer.cu
+retry_command=cmake -S control/sglang-1.0-gemma4-12b-l3-extent-migration/runs/kvcacheio-aux -B control/sglang-1.0-gemma4-12b-l3-extent-migration/runs/kvcacheio-aux/build -G Ninja -DCMAKE_CUDA_COMPILER=/home/ubuntu/venvs/sglang-v1.0-m02/lib/python3.12/site-packages/nvidia/cu13/bin/nvcc -DCUDAToolkit_ROOT=/home/ubuntu/venvs/sglang-v1.0-m02/lib/python3.12/site-packages/nvidia/cu13 && cmake --build control/sglang-1.0-gemma4-12b-l3-extent-migration/runs/kvcacheio-aux/build --target sglang_kvcacheio_aux -j1
+hard_timeout_s=2400
+expected_completion=shared object builds, exports both direct KV transfer operator schemas, and loads in a fresh venv interpreter together with the unchanged GGUF common_ops.so
+cleanup=build process exits or is terminated by its own timeout; preserve full configure/build log and artifact

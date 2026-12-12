@@ -1,0 +1,6 @@
+Portable CMake recipe verification (2026-12-12)
+
+command:
+/home/ubuntu/venvs/sglang-v1.0-m02/lib/python3.12/site-packages/cmake/data/bin/cmake -S control/sglang-1.0-gemma4-12b-l3-extent-migration/runs/kvcacheio-aux -B /tmp/kvcacheio-aux-cmake-verify-20261212 -G Ninja -DCMAKE_CUDA_COMPILER=/home/ubuntu/venvs/sglang-v1.0-m02/lib/python3.12/site-packages/nvidia/cu13/bin/nvcc -DSGLANG_ROOT=$PWD -DSGLANG_PYTHON=/home/ubuntu/venvs/sglang-v1.0-m02/bin/python -DFLASHINFER_INCLUDE_DIR=/home/ubuntu/workspaces/3rdparty/.s3-build/sgl-kernel-v1m02-sm86-gguf/_deps/repo-flashinfer-src/csrc
+
+result: configure and generate succeeded in disposable /tmp directory; CUDA 13.0.88 / SM86 target selected and Torch CMake config found. CMake reports a separate host CUDA 12.9 during PyTorch dependency probing, while the target CUDAToolkit is correctly found at CUDA 13.0.88. No GPU workload or build was run for this portability check.
