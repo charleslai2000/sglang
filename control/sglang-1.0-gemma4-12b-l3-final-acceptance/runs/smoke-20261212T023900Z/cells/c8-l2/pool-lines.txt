@@ -1,0 +1,4 @@
+[2026-12-12 02:37:12 PID250310] Full KV Cache is allocated. dtype: torch.float8_e5m2, #tokens: 1123829, K size: 4.29 GB, V size: 4.29 GB
+[2026-12-12 02:37:12 PID250310] SWA KV Cache is allocated. dtype: torch.float8_e5m2, #tokens: 40960, K size: 3.13 GB, V size: 3.13 GB
+[2026-12-12 02:37:23 PID250310] Allocating full hierarchical KV host pool: 564829 tokens, 4.63 GB host memory.
+[2026-12-12 02:37:26 PID250310] Allocating swa hierarchical KV host pool: 20587 tokens, 3.37 GB host memory.

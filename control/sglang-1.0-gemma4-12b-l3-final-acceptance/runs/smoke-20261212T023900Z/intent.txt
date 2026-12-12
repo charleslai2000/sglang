@@ -1,0 +1,13 @@
+start=2026-12-12T02:34:37+00:00
+head=83ddbd50787daf9ed662514b2d5ae31b914c9683
+branch=v1.0-3090-gemma4
+port=31690
+driver_pid=250154
+free_kb=275801832
+extent_logical_bytes=34359738368
+extent_file_size=34359738368
+extent_max_size=34359738368
+extent_min_free=8589934592
+workloads=c8:40x20,1024/256 long:96x5,5000/256
+seed=42 rate=8 max_parallel=64 fixed_history=1
+end=2026-12-12T02:43:43+00:00 exit=2 cleanup_exit=0
