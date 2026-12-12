@@ -943,6 +943,7 @@ class Envs:
     SGLANG_HICACHE_EXTENT_BACKEND_WAL_CHECKPOINT_SECONDS = EnvStr(None)
     # O_DIRECT calibration tier (default off): the Extent slice uses buffered IO.
     SGLANG_HICACHE_EXTENT_BACKEND_DIRECT_IO = EnvBool(False)
+    SGLANG_HICACHE_EXTENT_IO_TRACE = EnvBool(False)
     # Extent native (GIL-free) write path: prototype A/B seam, default off.
     # The worker needs a Rust crate this branch does not build.
     SGLANG_L3_NATIVE_WRITE_PATH = EnvBool(False)
