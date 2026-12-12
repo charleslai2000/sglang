@@ -4798,12 +4798,18 @@ class Scheduler(
                 ):
                     logger.info(
                         "HiCache transfer debug ts_ns=%d evt=admission_ready "
-                        "rid=%s attempt=%s storage_tokens=%d prefix_tokens=%d",
+                        "rid=%s attempt=%s storage_tokens=%d prefix_tokens=%d operation_ids=%s",
                         time.time_ns(),
                         req.rid,
                         req.cache_request_handle.attempt_id,
                         req.storage_hit_length,
                         req.prefix_len,
+                        [
+                            op.id
+                            for op in self.tree_cache.trace_prefetch_operations(
+                                req.cache_request_handle
+                            )
+                        ],
                     )
                 if not prefetch_done:
                     # skip staging requests that are ongoing prefetch
@@ -4815,6 +4821,10 @@ class Scheduler(
                 loaded_tokens, loaded_start = self.tree_cache.pop_prefetch_loaded_span(
                     req.cache_request_handle
                 )
+                if envs.SGLANG_DEBUG_HICACHE_TRANSFER_TRACE.get():
+                    req.hicache_trace_operations = self.tree_cache.trace_prefetch_operations(
+                        req.cache_request_handle
+                    )
                 if loaded_tokens > 0:
                     req.storage_hit_length = loaded_tokens
                     req.storage_hit_start = loaded_start

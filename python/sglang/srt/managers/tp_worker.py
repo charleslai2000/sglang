@@ -16,6 +16,7 @@
 from __future__ import annotations
 
 import logging
+import time
 from abc import ABC, abstractmethod
 from typing import TYPE_CHECKING, List, Optional, Tuple
 
@@ -639,17 +640,29 @@ class TpModelWorker(BaseTpWorker):
         if batch is not None:
             # update the consumer index of hicache to the running batch
             self.set_hicache_consumer(batch.hicache_consumer_index)
-            if (
-                envs.SGLANG_DEBUG_HICACHE_TRANSFER_TRACE.get()
-                and batch.hicache_consumer_index >= 0
-            ):
-                consumer_event = self.hicache_layer_transfer_counter.events[
-                    batch.hicache_consumer_index
-                ]
-                consumer_event.trace_consumer_rids = tuple(
-                    req.rid for req in batch.reqs
+            if envs.SGLANG_DEBUG_HICACHE_TRANSFER_TRACE.get():
+                consumer_rids = tuple(req.rid for req in batch.reqs)
+                consumer_operations = tuple(
+                    op
+                    for req in batch.reqs
+                    for op in getattr(req, "hicache_trace_operations", ())
                 )
-                consumer_event.trace_producer_id = batch.hicache_consumer_index
+                if batch.hicache_consumer_index >= 0:
+                    consumer_event = self.hicache_layer_transfer_counter.events[
+                        batch.hicache_consumer_index
+                    ]
+                    consumer_event.trace_consumer_rids = consumer_rids
+                    consumer_event.trace_operations = consumer_operations
+                    consumer_event.trace_producer_id = batch.hicache_consumer_index
+                logger.info(
+                    "HiCache transfer debug ts_ns=%d evt=forward_batch_begin "
+                    "consumer_index=%s rids=%s operation_ids=%s batch_size=%d",
+                    time.time_ns(),
+                    batch.hicache_consumer_index,
+                    list(consumer_rids),
+                    [op.id for op in consumer_operations],
+                    len(batch.reqs),
+                )
             if get_exec().features.enable_encoder_swa_bounded_replay:
                 from sglang.srt.model_executor.encoder_swa_replay import (
                     apply_folded_extend,

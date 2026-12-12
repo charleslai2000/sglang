@@ -306,6 +306,9 @@ class StorageOperation:
         self.stats_requested_tokens = 0
         # Absolute token offset at which this storage-prefetched span starts.
         self.storage_start = 0
+        self.trace_request_handle = None
+        self.trace_producer_id = None
+        self.trace_rids: tuple[str, ...] = ()
 
         self.id = StorageOperation.counter
         self.handle = None
@@ -1344,6 +1347,10 @@ class HiCacheController:
             for trace_op in trace_operations:
                 trace_op.trace_producer_id = producer_id
                 trace_op.trace_rids = tuple(trace_op.trace_rids)
+                trace_handle = getattr(trace_op, "trace_request_handle", None)
+                if trace_handle is not None:
+                    trace_op.trace_producer_id = producer_id
+                    trace_op.trace_rids = (trace_handle.rid,)
             producer_event.trace_producer_id = producer_id
             producer_event.trace_rids = tuple(op.trace_rids)
             producer_event.trace_operations = trace_operations

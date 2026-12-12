@@ -543,6 +543,9 @@ class UnifiedRadixCache(BasePrefixCache):
         ] = {}
         self.enable_storage = False
         self.prefetch_loaded_tokens_by_reqid: dict[CacheRequestHandle, int] = {}
+        self._trace_prefetch_operations_by_request: dict[
+            CacheRequestHandle, PrefetchOperation
+        ] = {}
         self.prefetch_loaded_storage_start_by_reqid: dict[CacheRequestHandle, int] = {}
         self.ongoing_prefetch: dict[CacheRequestHandle, _OngoingPrefetch] = {}
         self._storage_prefetch_wait: dict[CacheRequestHandle, _StoragePrefetchWait] = {}
@@ -2858,6 +2861,9 @@ class UnifiedRadixCache(BasePrefixCache):
         operation.stats_requested_tokens = prefetch_length
         operation.storage_start = storage_start
         operation.handle = request
+        if envs.SGLANG_DEBUG_HICACHE_TRANSFER_TRACE.get():
+            operation.trace_request_handle = request
+            self._trace_prefetch_operations_by_request[request] = operation
         if submission.decision is not None:
             return submission.decision
 
@@ -3582,6 +3588,11 @@ class UnifiedRadixCache(BasePrefixCache):
                 num_tokens, reason
             )
 
+    def trace_prefetch_operations(self, request: CacheRequestHandle) -> tuple:
+        """Return the active request-scoped storage operation for debug joins."""
+        operation = self._trace_prefetch_operations_by_request.get(request)
+        return () if operation is None else (operation,)
+
     def pop_prefetch_loaded_tokens(self, request: CacheRequestHandle) -> int:
         self.prefetch_loaded_storage_start_by_reqid.pop(request, None)
         return self.prefetch_loaded_tokens_by_reqid.pop(request, 0)
@@ -3590,6 +3601,11 @@ class UnifiedRadixCache(BasePrefixCache):
         self, request: CacheRequestHandle
     ) -> tuple[int, Optional[int]]:
         """Pop the loaded L3 token count and its absolute prefix start."""
+        operation = self._trace_prefetch_operations_by_request.pop(request, None)
+        if operation is not None:
+            operation.trace_loaded_tokens = self.prefetch_loaded_tokens_by_reqid.get(
+                request, 0
+            )
         return (
             self.prefetch_loaded_tokens_by_reqid.pop(request, 0),
             self.prefetch_loaded_storage_start_by_reqid.pop(request, None),
