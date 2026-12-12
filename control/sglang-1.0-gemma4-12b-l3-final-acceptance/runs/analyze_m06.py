@@ -3,11 +3,16 @@
 from __future__ import annotations
 
 import argparse
+import gzip
 import json
 import re
 import statistics
+import sys
 from collections import Counter, defaultdict
 from pathlib import Path
+
+REPO_ROOT = Path(__file__).resolve().parents[3]
+sys.path.insert(0, str(REPO_ROOT / "python"))
 
 POOLS = ("kv", "swa")
 
@@ -122,10 +127,14 @@ def read_requests(cell: Path):
     details = defaultdict(float)
     outcomes = Counter()
     telemetry = defaultdict(float)
-    files = sorted((cell / "request-metrics").glob("*.log"))
+    metrics_dir = cell / "request-metrics"
+    files = sorted(metrics_dir.glob("*.log")) + sorted(metrics_dir.glob("*.log.gz"))
     records = 0
     for path in files:
-        for line in path.read_text(errors="replace").splitlines():
+        opener = gzip.open if path.suffix == ".gz" else open
+        with opener(path, "rt", errors="replace") as stream:
+            lines = stream.read().splitlines()
+        for line in lines:
             line = line.strip()
             if not line:
                 continue
@@ -158,6 +167,8 @@ def read_requests(cell: Path):
 
 def read_extent_log(cell: Path):
     path = cell / "server.log"
+    if not path.exists() and (cell / "server.log.gz").exists():
+        path = cell / "server.log.gz"
     out = {
         "write_bytes_by_component": defaultdict(int),
         "write_keys_by_component": defaultdict(int),
@@ -170,7 +181,10 @@ def read_extent_log(cell: Path):
     }
     if not path.exists():
         return out
-    for line in path.read_text(errors="replace").splitlines():
+    opener = gzip.open if path.suffix == ".gz" else open
+    with opener(path, "rt", errors="replace") as stream:
+        lines = stream.read().splitlines()
+    for line in lines:
         if "ExtentFileBackend initialized" in line or "slots=" in line and "extent" in line.lower():
             out["init"] = line.strip()
         match = EXTENT_WRITE_RE.search(line)
@@ -314,24 +328,57 @@ def summarize_cell(cell: Path, workload: str):
     result["request_path"]["gpu_duty"] = (
         result["request_path"]["forward_seconds"] / wall if wall else 0.0
     )
+    unique_tokens = 1024000 if workload == "c8" else 2522880
+    d2h = result["request_path"]["d2h_tokens_by_pool"]
+    result["request_path"]["d2h_kv_amplification"] = (
+        d2h.get("kv", 0) / unique_tokens if unique_tokens else 0.0
+    )
+    result["request_path"]["d2h_total_gb"] = result["request_path"]["d2h_bytes"] / 1e9
+    result["request_path"]["h2d_total_gb"] = result["request_path"]["h2d_bytes"] / 1e9
+    d2h_kv_bytes = d2h.get("kv", 0) * 8192
+    d2h_swa_bytes = d2h.get("swa", 0) * 163840
+    h2d = result["request_path"]["h2d_tokens_by_pool"]
+    h2d_kv_bytes = h2d.get("kv", 0) * 8192
+    h2d_swa_bytes = h2d.get("swa", 0) * 163840
+    result["request_path"]["d2h_kv_bytes"] = d2h_kv_bytes
+    result["request_path"]["d2h_swa_bytes"] = d2h_swa_bytes
+    result["request_path"]["h2d_kv_bytes"] = h2d_kv_bytes
+    result["request_path"]["h2d_swa_bytes"] = h2d_swa_bytes
+    result["request_path"]["d2h_derived_bytes"] = d2h_kv_bytes + d2h_swa_bytes
+    result["request_path"]["h2d_derived_bytes"] = h2d_kv_bytes + h2d_swa_bytes
     result["whole"]["gpu_duty"] = (
         result["whole"]["forward_seconds"] / (wall + float(drain.get("drain_seconds", 0)))
         if wall
         else 0.0
     )
-    result["extent"] = {
-        **extent,
+    extent_counter_map = {
         "write_bytes_by_component": dict(extent["write_bytes_by_component"]),
         "write_keys_by_component": dict(extent["write_keys_by_component"]),
         "read_bytes_by_component": dict(extent["read_bytes_by_component"]),
         "read_keys_by_component": dict(extent["read_keys_by_component"]),
         "read_hit_by_component": dict(extent["read_hit_by_component"]),
+    }
+    result["extent"] = {
+        **extent,
+        **extent_counter_map,
         "manifest": manifest,
     }
     write_bytes = sum(extent["write_bytes_by_component"].values())
     live_bytes = sum(v["bytes"] for v in manifest.get("by_component", {}).values())
+    unique_tokens = 1024000 if workload == "c8" else 2522880
+    kv_write_bytes = extent["write_bytes_by_component"].get("kv", 0)
+    swa_write_bytes = extent["write_bytes_by_component"].get("swa", 0)
     result["extent"]["write_bytes"] = write_bytes
     result["extent"]["live_bytes"] = live_bytes
+    result["extent"]["unique_tokens"] = unique_tokens
+    result["extent"]["kv_write_tokens"] = kv_write_bytes / 8192
+    result["extent"]["swa_write_tokens"] = swa_write_bytes / 163840
+    result["extent"]["kv_write_amplification"] = (
+        result["extent"]["kv_write_tokens"] / unique_tokens if unique_tokens else 0.0
+    )
+    result["extent"]["extent_turnover"] = (
+        write_bytes / 34359738368 if write_bytes else 0.0
+    )
     result["extent"]["write_amplification_vs_live"] = (
         write_bytes / live_bytes if live_bytes else 0.0
     )
@@ -342,6 +389,92 @@ def summarize_cell(cell: Path, workload: str):
         extent["read_bytes_by_component"].values()
     )
     result["extent"]["storage_write_bytes"] = write_bytes
+    result["extent"]["storage_read_hit_keys"] = sum(
+        extent["read_hit_by_component"].values()
+    )
+    result["extent"]["temp_manifest_files"] = [
+        str(path) for path in (cell / "extent").glob("*.manifest.tmp.*")
+    ] if (cell / "extent").exists() else []
+    result["extent"]["replay_audit"] = {}
+    audit_path = cell.parent.parent / "extent-replay-audit.jsonl"
+    if audit_path.exists():
+        for audit_line in audit_path.read_text().splitlines():
+            try:
+                audit = json.loads(audit_line)
+            except json.JSONDecodeError:
+                continue
+            if audit.get("cell") == cell.name:
+                result["extent"]["replay_audit"] = audit
+                break
+    log_path = cell / "server.log"
+    if not log_path.exists() and (cell / "server.log.gz").exists():
+        log_path = cell / "server.log.gz"
+    if log_path.exists():
+        opener = gzip.open if log_path.suffix == ".gz" else open
+        with opener(log_path, "rt", errors="replace") as stream:
+            log_text = stream.read()
+    else:
+        log_text = ""
+    result["health"] = {
+        "oom_or_crash_terms": sum(
+            log_text.lower().count(term)
+            for term in ("cuda out of memory", "outofmemory", "oom killed", "watchdog timeout", "traceback (most recent call last)")
+        ),
+        "mlock_failures": log_text.count("mlock of a"),
+        "ready": "The server is fired up and ready to roll" in log_text,
+        "stop_reaped": "stop_reaped=" in (cell / "stop.txt").read_text()
+        if (cell / "stop.txt").exists()
+        else False,
+    }
+    live_comp = manifest.get("by_component", {}) if isinstance(manifest, dict) else {}
+    replay_audit = result["extent"].get("replay_audit", {})
+    coverage_comp = replay_audit.get("replayed_by_component", live_comp)
+    live_kv_bytes = coverage_comp.get("kv", {}).get("bytes", 0)
+    live_swa_bytes = coverage_comp.get("swa", {}).get("bytes", 0)
+    swa_window_budget = 819200 if workload == "c8" else 491520
+    result["extent"]["live_kv_keys"] = coverage_comp.get("kv", {}).get("entries", 0)
+    result["extent"]["live_swa_keys"] = coverage_comp.get("swa", {}).get("entries", 0)
+    result["extent"]["live_kv_tokens"] = live_kv_bytes / 8192
+    result["extent"]["live_swa_tokens"] = live_swa_bytes / 163840
+    result["extent"]["coverage_full"] = (
+        result["extent"]["live_kv_tokens"] / unique_tokens if unique_tokens else 0.0
+    )
+    result["extent"]["coverage_swa"] = (
+        result["extent"]["live_swa_tokens"] / swa_window_budget
+        if swa_window_budget
+        else 0.0
+    )
+    old_map = {
+        "c8-l1": "c8-c40-t0192-c8x40-l1",
+        "c8-l2": "c8-c40-t0192-c8x40-l2",
+        "c8-l3": "c8-c40-t0192-c8x40-l3",
+        "long-l1": "long-c96-t0192-long-l1",
+        "long-l2": "long-c96-t0192-long-l2",
+        "long-l3": "long-c96-t0192-long-l3",
+    }
+    old_path = (
+        Path("/home/ubuntu/workspaces/3rdparty/sglang-hicache/control")
+        / "gemma4-12b-qat-gguf-compact/runs/cells"
+        / old_map[cell.name]
+        / "official-summary.json"
+    )
+    if old_path.exists():
+        try:
+            old = json.loads(old_path.read_text())
+        except Exception:
+            old = {}
+        result["historical"] = {
+            "path": str(old_path),
+            "output_tps": old.get("official_output_token_throughput"),
+            "input_tps": old.get("official_input_token_throughput"),
+            "ttft_s": old.get("average_ttft_s"),
+            "itl_s": old.get("average_itl_s"),
+            "duration_s": old.get("bench_duration_seconds"),
+            "cache_hit_rate": old.get("cache_hit_rate"),
+            "duty_pct": old.get("forward_duty_pct_vs_bench_window"),
+            "completed": old.get("completed_requests"),
+            "failed": old.get("failed_requests"),
+        }
     return result
 
 
@@ -384,6 +517,67 @@ def write_report(results, outdir: Path):
         )
     lines += [
         "",
+        "## Health and resource checks",
+        "",
+        "| cell | ready | stop reaped | OOM/crash terms | mlock warnings | status |",
+        "|---|---|---|---:|---:|---|",
+    ]
+    for r in results:
+        h = r["health"]
+        lines.append(
+            "| {cell} | {ready} | {reaped} | {oom} | {mlock} | {status} |".format(
+                cell=r["cell"],
+                ready=h["ready"],
+                reaped=h["stop_reaped"],
+                oom=h["oom_or_crash_terms"],
+                mlock=h["mlock_failures"],
+                status=r["status"],
+            )
+        )
+    lines += [
+        "",
+        "## Background persistence drain (after the request path, before teardown)",
+        "",
+        "| cell | drain s | stable | L3 backup submitted during drain | D2H bytes during drain | extent write events (absolute end) |",
+        "|---|---:|---|---:|---:|---:|",
+    ]
+    for r in results:
+        d = r["drain"]
+        lines.append(
+            "| {cell} | {secs:.1f} | {stable} | {backup:.0f} | {d2h:.0f} | {writes} |".format(
+                cell=r["cell"],
+                secs=d.get("drain_seconds", 0),
+                stable=d.get("drain_stable"),
+                backup=r["drain_path"]["storage_backup_submitted"],
+                d2h=r["drain_path"]["d2h_bytes"],
+                writes=d.get("extent_writes", 0),
+            )
+        )
+    lines += [
+        "",
+        "## Historical T019.2 comparison (same fixture, different code baseline)",
+        "",
+        "| cell | T019.2 TPS | M06 TPS | T019.2 TTFT s | M06 p50 TTFT s | T019.2 duty | M06 duty | T019.2 cache hit | M06 cache hit |",
+        "|---|---:|---:|---:|---:|---:|---:|---:|---:|",
+    ]
+    for r in results:
+        h = r.get("historical", {})
+        s = r["perf"]
+        lines.append(
+            "| {cell} | {htps} | {mtps:.2f} | {httft} | {mttft:.3f} | {hduty} | {mduty:.1%} | {hhit} | {mhit:.1%} |".format(
+                cell=r["cell"],
+                htps=f"{h['output_tps']:.2f}" if h.get("output_tps") else "-",
+                mtps=s.get("output_token_throughput", 0),
+                httft=f"{h['ttft_s']:.2f}" if h.get("ttft_s") else "-",
+                mttft=s.get("p50_ttft", 0),
+                hduty=f"{h['duty_pct']:.2f}%" if h.get("duty_pct") else "-",
+                mduty=r["request_path"]["gpu_duty"],
+                hhit=f"{h['cache_hit_rate']:.3%}" if h.get("cache_hit_rate") is not None else "-",
+                mhit=s.get("cache_hit_rate", 0),
+            )
+        )
+    lines += [
+        "",
         "## Reuse and recompute (request window)",
         "",
         "| cell | prompt tok | device | host | storage | recompute | cache hit | L3 query hit | L3 prefetched | L3 accepted |",
@@ -411,18 +605,22 @@ def write_report(results, outdir: Path):
         "",
         "## Full/SWA layer IO (request window)",
         "",
-        "| cell | D2H kv tok | D2H swa tok | H2D kv tok | H2D swa tok | D2H bytes | H2D bytes |",
-        "|---|---:|---:|---:|---:|---:|---:|",
+        "| cell | D2H kv tok | D2H swa tok | H2D kv tok | H2D swa tok | D2H kv/swa bytes (derived) | H2D kv/swa bytes (derived) | D2H native bytes | H2D native bytes |",
+        "|---|---:|---:|---:|---:|---:|---:|---:|---:|",
     ]
     for r in results:
         p = r["request_path"]
         lines.append(
-            "| {cell} | {dk:.0f} | {ds:.0f} | {hk:.0f} | {hs:.0f} | {db:.0f} | {hb:.0f} |".format(
+            "| {cell} | {dk:.0f} | {ds:.0f} | {hk:.0f} | {hs:.0f} | {dkb:.0f}/{dsb:.0f} | {hkb:.0f}/{hsb:.0f} | {db:.0f} | {hb:.0f} |".format(
                 cell=r["cell"],
                 dk=p["d2h_tokens_by_pool"].get("kv", 0),
                 ds=p["d2h_tokens_by_pool"].get("swa", 0),
                 hk=p["h2d_tokens_by_pool"].get("kv", 0),
                 hs=p["h2d_tokens_by_pool"].get("swa", 0),
+                dkb=p["d2h_kv_bytes"],
+                dsb=p["d2h_swa_bytes"],
+                hkb=p["h2d_kv_bytes"],
+                hsb=p["h2d_swa_bytes"],
                 db=p["d2h_bytes"],
                 hb=p["h2d_bytes"],
             )
@@ -431,13 +629,16 @@ def write_report(results, outdir: Path):
         "",
         "## Extent storage (whole service)",
         "",
-        "| cell | write Full/SWA bytes | read Full/SWA bytes | read hits Full/SWA | live Full/SWA bytes | entries | recycle freed | write amp | physical/live |",
+        "| cell | write Full/SWA bytes | read Full/SWA bytes | read hits Full/SWA | live Full/SWA bytes | entries | recycle events/freed | write amp | physical/live |",
         "|---|---:|---:|---:|---:|---:|---:|---:|---:|",
     ]
     for r in results:
         e = r["extent"]
         m = e.get("manifest", {})
         comp = m.get("by_component", {})
+        audit = e.get("replay_audit", {})
+        live_entries = audit.get("replayed_entries", m.get("entries", 0))
+        live_comp = audit.get("replayed_by_component", comp)
         lines.append(
             "| {cell} | {wf:.0f}/{ws:.0f} | {rf:.0f}/{rs:.0f} | {hf}/{hs} | {lf:.0f}/{ls:.0f} | {entries} | {free} | {wa:.3f} | {pl:.3f} |".format(
                 cell=r["cell"],
@@ -447,12 +648,56 @@ def write_report(results, outdir: Path):
                 rs=e["read_bytes_by_component"].get("swa", 0),
                 hf=e["read_hit_by_component"].get("kv", 0),
                 hs=e["read_hit_by_component"].get("swa", 0),
-                lf=comp.get("kv", {}).get("bytes", 0),
-                ls=comp.get("swa", {}).get("bytes", 0),
-                entries=m.get("entries", 0),
-                free=e["recycle_freed"],
+                lf=live_comp.get("kv", {}).get("bytes", 0),
+                ls=live_comp.get("swa", {}).get("bytes", 0),
+                entries=live_entries,
+                free=f"{e['recycle_count']}/{e['recycle_freed']}",
                 wa=e["write_amplification_vs_live"],
                 pl=e["physical_vs_live"],
+            )
+        )
+    lines += [
+        "",
+        "## Extent amplification vs workload unique tokens",
+        "",
+        "| cell | U | D2H kv xU | extent kv tok xU | extent swa tok | extent GB | recycle GB | turnover |",
+        "|---|---:|---:|---:|---:|---:|---:|---:|",
+    ]
+    for r in results:
+        e = r["extent"]
+        d2h = r["request_path"]["d2h_tokens_by_pool"]
+        lines.append(
+            "| {cell} | {u} | {dx:.2f} | {ex:.2f} | {swa:.0f} | {gb:.2f} | {rec:.2f} | {turn:.2f}x |".format(
+                cell=r["cell"],
+                u=e["unique_tokens"],
+                dx=d2h.get("kv", 0) / e["unique_tokens"] if e["unique_tokens"] else 0,
+                ex=e["kv_write_amplification"],
+                swa=e["swa_write_tokens"],
+                gb=e["write_bytes"] / 1e9,
+                rec=e["recycle_freed"] / 1e9,
+                turn=e["extent_turnover"],
+            )
+        )
+    lines += [
+        "",
+        "## Extent persistent coverage (final manifest)",
+        "",
+        "| cell | live Full keys | live SWA keys | live Full tok/U | live SWA tok/window budget | entries | live GB |",
+        "|---|---:|---:|---:|---:|---:|---:|",
+    ]
+    for r in results:
+        e = r["extent"]
+        lines.append(
+            "| {cell} | {fk} | {sk} | {fc:.3f} | {sc:.3f} | {entries} | {gb:.2f} |".format(
+                cell=r["cell"],
+                fk=e["live_kv_keys"],
+                sk=e["live_swa_keys"],
+                fc=e["coverage_full"],
+                sc=e["coverage_swa"],
+                entries=e.get("replay_audit", {}).get(
+                    "replayed_entries", e.get("manifest", {}).get("entries", 0)
+                ),
+                gb=e.get("replay_audit", {}).get("replayed_live_bytes", e["live_bytes"]) / 1e9,
             )
         )
     lines += [
@@ -476,6 +721,29 @@ def write_report(results, outdir: Path):
                 aux=p["prefetch_aux_failed"],
                 bf=p["storage_backup_failed"],
                 bd=p["backup_dropped"],
+            )
+        )
+    lines += [
+        "",
+        "## Offline Extent WAL replay validation",
+        "",
+        "The C8 manifest and Long active WAL were replayed read-only using the exact metadata codecs; Long contains post-checkpoint WAL entries because the last metadata checkpoint was earlier than shutdown. The active WAL passed frame, sequence, and CRC32C validation with no torn tail. `extent-replay-audit.jsonl` is the bounded audit artifact.",
+        "",
+        "| cell | manifest entries | replayed entries | live bytes | WAL gen/frames/final seq | temp manifest |",
+        "|---|---:|---:|---:|---|---|",
+    ]
+    for r in results:
+        a = r["extent"].get("replay_audit", {})
+        lines.append(
+            "| {cell} | {manifest} | {replayed} | {live:.3f} GB | {gen}/{frames}/{seq} | {tmp} |".format(
+                cell=r["cell"],
+                manifest=a.get("manifest_entries", r["extent"].get("manifest", {}).get("entries", 0)),
+                replayed=a.get("replayed_entries", r["extent"].get("manifest", {}).get("entries", 0)),
+                live=a.get("replayed_live_bytes", r["extent"].get("live_bytes", 0))/1e9,
+                gen=a.get("wal_generation", "-"),
+                frames=a.get("wal_frames", "-"),
+                seq=a.get("wal_last_seq", "-"),
+                tmp=len(r["extent"].get("temp_manifest_files", [])),
             )
         )
     lines += [

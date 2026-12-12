@@ -1,6 +1,6 @@
 # M06 — Three-tier HiCache final performance acceptance
 
-Status: ACTIVE (2026-12-12)
+Status: COMPLETE (2026-12-12)
 
 ## Goal
 
@@ -39,6 +39,12 @@ L2 and L3 must use the same actual host Full/SWA token allocation; verify from
 service logs, not only argv.
 
 ## Completion
+
+**Acceptance completed on 2026-12-12.** See `runs/M06-REPORT-20261212.md` and
+`runs/m06-acceptance-20261212T024900Z/matrix-report.md` for measurements,
+limitations, and evidence. L3 is a workload-scoped win (C-8) and a material
+regression for the tested Long fixture; the Goal does not require universal
+L3 benefit.
 
 1. All six cells complete 100% of requests with zero failures, OOM, hang, or
    resource-ownership error.

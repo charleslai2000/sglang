@@ -1,0 +1,5 @@
+drain_seconds=36
+drain_stable=1
+backuped=6467669
+d2h_bytes=663407468544
+extent_writes=62915

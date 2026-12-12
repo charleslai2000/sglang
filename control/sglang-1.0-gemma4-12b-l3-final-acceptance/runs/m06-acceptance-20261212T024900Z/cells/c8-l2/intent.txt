@@ -1,0 +1,2 @@
+cell=c8-l2 workload=c8 tier=l2 clients=40 rounds=20 req_len=1024 out_len=256 begin=2026-12-12T04:04:20+00:00
+seed=42 rate=8 max_parallel=64 distribution=poisson fixed_history=1
