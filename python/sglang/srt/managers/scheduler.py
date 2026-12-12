@@ -4818,13 +4818,13 @@ class Scheduler(
                     continue
                 # Pop the L3-loaded span. Unified cache exposes its absolute
                 # start so cache-mode L2/L3 attribution survives L3-tail eviction.
-                loaded_tokens, loaded_start = self.tree_cache.pop_prefetch_loaded_span(
-                    req.cache_request_handle
-                )
                 if envs.SGLANG_DEBUG_HICACHE_TRANSFER_TRACE.get():
                     req.hicache_trace_operations = self.tree_cache.trace_prefetch_operations(
                         req.cache_request_handle
                     )
+                loaded_tokens, loaded_start = self.tree_cache.pop_prefetch_loaded_span(
+                    req.cache_request_handle
+                )
                 if loaded_tokens > 0:
                     req.storage_hit_length = loaded_tokens
                     req.storage_hit_start = loaded_start

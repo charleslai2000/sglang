@@ -1349,7 +1349,6 @@ class HiCacheController:
                 trace_op.trace_rids = tuple(trace_op.trace_rids)
                 trace_handle = getattr(trace_op, "trace_request_handle", None)
                 if trace_handle is not None:
-                    trace_op.trace_producer_id = producer_id
                     trace_op.trace_rids = (trace_handle.rid,)
             producer_event.trace_producer_id = producer_id
             producer_event.trace_rids = tuple(op.trace_rids)

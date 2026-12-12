@@ -645,7 +645,7 @@ class TpModelWorker(BaseTpWorker):
                 consumer_operations = tuple(
                     op
                     for req in batch.reqs
-                    for op in getattr(req, "hicache_trace_operations", ())
+                    for op in (getattr(req, "hicache_trace_operations", ()) or ())
                 )
                 if batch.hicache_consumer_index >= 0:
                     consumer_event = self.hicache_layer_transfer_counter.events[
