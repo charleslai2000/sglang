@@ -1176,6 +1176,13 @@ class ExtentFileBackend(HiCacheStorage):
                     self._components.update(
                         (key, member[2]) for key in member[0]
                     )
+            if envs.SGLANG_HICACHE_EXTENT_IO_TRACE.get():
+                for member_keys, member_refs, member_component, _drops in staged.members:
+                    if member_component != component_from_pool_name(PoolName.KV):
+                        continue
+                    self._log_extent_write(
+                        "kv", None, member_keys, [ref.length for ref in member_refs]
+                    )
             self._abort_group_locked(group_id)
             self._signal_wal_checkpoint_if_needed()
             return True
@@ -1370,6 +1377,9 @@ class ExtentFileBackend(HiCacheStorage):
                 continue
             view[:] = page
             out.append(target)
+        self._log_extent_read(
+            "kv", None, storage_keys, [len(page) for page in pages if page is not None]
+        )
         return out
 
     def _log_extent_write(
@@ -1390,6 +1400,27 @@ class ExtentFileBackend(HiCacheStorage):
             node_id,
             component,
             len(storage_keys),
+            total,
+        )
+
+    def _log_extent_read(
+        self, component, node_id, storage_keys, sizes
+    ) -> None:
+        """[P3] extent_read instrumentation, opt-in so ordinary runs are quiet."""
+        if not envs.SGLANG_HICACHE_EXTENT_IO_TRACE.get():
+            return
+        try:
+            total = sum(sizes)
+        except TypeError:
+            total = sum(len(v) for v in sizes)
+        logger.info(
+            "[P3] ts_ms=%d evt=extent_read node=%s component=%s "
+            "keys_n=%d hit_n=%d bytes=%d",
+            int(time.time() * 1000),
+            node_id,
+            component,
+            len(storage_keys),
+            len(sizes),
             total,
         )
 
@@ -1501,7 +1532,11 @@ class ExtentFileBackend(HiCacheStorage):
         self._stats["last_batch_requested_bytes"] = requested
         self._stats["last_batch_physical_bytes"] = physical
         self._stats["last_batch_preads"] = preads
-        return [o and v for o, v in zip(ok, verify_ok)]
+        result = [o and v for o, v in zip(ok, verify_ok)]
+        self._log_extent_read(
+            "kv", None, storage_keys, [page_lens[i] for i, hit in enumerate(result) if hit]
+        )
+        return result
 
     def batch_set_v1(
         self,
@@ -1832,6 +1867,12 @@ class ExtentFileBackend(HiCacheStorage):
                 )
                 per_key.append(True)
             results[transfer.name] = per_key
+            self._log_extent_read(
+                transfer.name,
+                getattr(extra_info, "node_id", None),
+                storage_keys,
+                [len(page) for page in pages if page is not None],
+            )
         return results
 
     def batch_set_v2(

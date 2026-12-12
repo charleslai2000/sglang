@@ -1,11 +1,13 @@
 import argparse
 import asyncio
+import hashlib
 import json
 import queue
 import random
 import threading
 import time
 from datetime import datetime
+from pathlib import Path
 
 import numpy as np
 import requests
@@ -159,6 +161,21 @@ def parse_args():
         help="String of LoRA path. Currently we only support benchmarking on a single LoRA adaptor.",
     )
     parser.add_argument(
+        "--fixed-history-tokens",
+        action="store_true",
+        help=(
+            "Append deterministic history tokens instead of generated output_ids, "
+            "so every cache tier sees byte-identical later-round prompts. This is "
+            "the T019.2 fixture used for paired L1/L2/L3 cells."
+        ),
+    )
+    parser.add_argument(
+        "--request-hash-log",
+        type=str,
+        default="",
+        help="Write one JSONL line per sent request with client, input_ids length and hash.",
+    )
+    parser.add_argument(
         "--api-format",
         type=str,
         default="sglang",
@@ -231,6 +248,8 @@ class WorkloadGenerator:
 
         self.sent_requests = 0
         self.completed_requests = 0
+        self.failed_requests = 0
+        self.stop_requested = False
 
         # Resolve per-client round counts
         min_rounds = args.min_rounds
@@ -266,6 +285,14 @@ class WorkloadGenerator:
             sum(1 for t in self.client_total_rounds if t > r) for r in range(max_rounds)
         ]
         self.total_requests = sum(self.client_total_rounds)
+
+        # Deterministic sub-question ownership: the pool is indexed by
+        # (client, round) instead of being popped in response-arrival order.
+        self.sub_question_offsets = []
+        _running = 0
+        for _total in self.client_total_rounds:
+            self.sub_question_offsets.append(_running)
+            _running += max(_total - 1, 0)
 
         range_ratio = args.range_ratio
 
@@ -382,6 +409,13 @@ class WorkloadGenerator:
                     "generated_len": [],
                 }
         self.num_clients = args.num_clients
+        self.fixed_history_tokens = bool(args.fixed_history_tokens)
+        self.history_rngs = {
+            i: random.Random(args.seed * 100003 + i) for i in range(args.num_clients)
+        }
+        self.request_hash_log = args.request_hash_log
+        if self.request_hash_log:
+            Path(self.request_hash_log).write_text("")
 
         self.num_rounds = self.max_rounds
         self.max_parallel = args.max_parallel
@@ -389,6 +423,17 @@ class WorkloadGenerator:
 
     async def handle_request(self, item):
         client_id, payload = item
+        if self.request_hash_log:
+            ids = payload.get("input_ids") or []
+            record = {
+                "client": client_id,
+                "len": len(ids),
+                "sha": hashlib.sha256(
+                    ",".join(str(token) for token in ids).encode()
+                ).hexdigest()[:16],
+            }
+            with open(self.request_hash_log, "a") as stream:
+                stream.write(json.dumps(record) + "\n")
         try:
             response = await self.request_func(payload, self.url, self.pbar)
             if self.pbar.n == self.pbar.total:
@@ -403,7 +448,7 @@ class WorkloadGenerator:
 
     def request_sender(self):
         async def request_loop():
-            while True:
+            while not self.stop_requested:
                 if self.sent_requests - self.completed_requests < self.max_parallel:
                     new_request = self.ready_queue.pop()
                     if new_request:
@@ -445,7 +490,9 @@ class WorkloadGenerator:
                 )  # Block until response is available
                 if not response.success:
                     print(f"Request failed for client {client_id}: {response.error}")
+                    self.failed_requests += 1
                     self.completed_requests += 1
+                    self.stop_requested = True
                     continue
                 # Extend history with response
                 if self.api_format == "openai":
@@ -453,6 +500,13 @@ class WorkloadGenerator:
                         self.client_records[client_id]["history"].append(
                             {"role": "assistant", "content": response.generated_text}
                         )
+                elif self.fixed_history_tokens:
+                    # Same length as the generated ids, same tokens in every tier.
+                    generator = self.history_rngs[client_id]
+                    self.client_records[client_id]["history"].extend(
+                        generator.randrange(1000, 200000)
+                        for _ in range(len(response.output_ids))
+                    )
                 else:
                     self.client_records[client_id]["history"].extend(
                         response.output_ids
@@ -487,7 +541,13 @@ class WorkloadGenerator:
 
                 client_total = self.client_records[client_id]["total_rounds"]
                 if self.client_records[client_id]["round"] < client_total:
-                    sub_q = self.sub_question_inputs.pop()
+                    if self.fixed_history_tokens:
+                        index = self.sub_question_offsets[client_id] + current_round
+                        sub_q = self.sub_question_inputs[
+                            min(index, len(self.sub_question_inputs) - 1)
+                        ]
+                    else:
+                        sub_q = self.sub_question_inputs.pop()
                     if self.api_format == "openai":
                         # Append sub-question as a new user message
                         sub_q_text = self.tokenizer.decode(list(sub_q.prompt))
@@ -541,7 +601,7 @@ class WorkloadGenerator:
                         current_barrier_round += 1
                         barrier_round_completed = 0
             except queue.Empty:
-                if self.pbar.n == self.pbar.total:
+                if self.pbar.n == self.pbar.total or self.stop_requested:
                     break
             except ValueError as e:
                 print(f"Error processing response for client {client_id}: {e}")
@@ -568,6 +628,8 @@ class WorkloadGenerator:
         response_thread.join()
         self.pbar.close()
 
+        if not self.finished_time:
+            self.finished_time = time.perf_counter()
         duration = self.finished_time - self.start_time
         sorted_ttft = sorted(self.performance_metrics["ttft"])
         sorted_latency = sorted(self.performance_metrics["latency"])
@@ -587,10 +649,22 @@ class WorkloadGenerator:
             return sorted_vals[-1] if sorted_vals else 0.0
 
         tpot_statistics = calculate_tpot_statistics(self.performance_metrics["tpot"])
+        if self.performance_metrics["tpot"]:
+            tpot_statistics["p50_tpot"] = float(
+                np.percentile(self.performance_metrics["tpot"], 50)
+            )
+            tpot_statistics["p95_tpot"] = float(
+                np.percentile(self.performance_metrics["tpot"], 95)
+            )
+        else:
+            tpot_statistics["p50_tpot"] = 0.0
+            tpot_statistics["p95_tpot"] = 0.0
 
         performance_data = {
             "summary": {
-                "total_requests": len(self.performance_metrics["ttft"]),
+                "total_requests": self.total_requests,
+                "completed_requests": len(self.performance_metrics["ttft"]),
+                "failed_requests": self.failed_requests,
                 "request_rate": self.request_rate,
                 "average_prompt_len": (
                     sum(self.performance_metrics["prompt_len"])
@@ -610,7 +684,9 @@ class WorkloadGenerator:
                 "p99_output_len": percentile(sorted_output_len, 0.99),
                 "average_ttft": sum(self.performance_metrics["ttft"])
                 / len(self.performance_metrics["ttft"]),
+                "p50_ttft": percentile(sorted_ttft, 0.5),
                 "p90_ttft": percentile(sorted_ttft, 0.9),
+                "p95_ttft": percentile(sorted_ttft, 0.95),
                 "p99_ttft": percentile(sorted_ttft, 0.99),
                 "median_ttft": percentile(sorted_ttft, 0.5),
                 "max_ttft": max_or_zero(sorted_ttft),
