@@ -1,0 +1,2 @@
+cell=long-l2 workload=long tier=l2 clients=96 rounds=5 req_len=5000 out_len=256 begin=2026-12-12T07:33:53+00:00
+seed=42 rate=8 max_parallel=64 distribution=poisson fixed_history=1

@@ -1,0 +1,2 @@
+[2026-12-12 02:48:34 PID253523] Full KV Cache is allocated. dtype: torch.float8_e5m2, #tokens: 1123829, K size: 4.29 GB, V size: 4.29 GB
+[2026-12-12 02:48:34 PID253523] SWA KV Cache is allocated. dtype: torch.float8_e5m2, #tokens: 40960, K size: 3.13 GB, V size: 3.13 GB

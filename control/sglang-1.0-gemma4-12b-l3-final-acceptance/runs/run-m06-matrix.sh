@@ -22,7 +22,7 @@ LOGICAL_EXTENT=$((32*1024*1024*1024))
 FILE_SIZE=$LOGICAL_EXTENT
 MAX_SIZE=$LOGICAL_EXTENT
 MIN_FREE_SPACE=$((8*1024*1024*1024))
-[[ ! -e "$OUT" ]] || { echo "OUTPUT_EXISTS $OUT" >&2; exit 94; }
+if [[ -e "$OUT" && "${M06_RESUME:-0}" != "1" ]]; then echo "OUTPUT_EXISTS $OUT" >&2; exit 94; fi
 [[ -r "$GGUF" && -r "$MODEL/config.json" && -r "$DATASET" && -r "$BENCH" ]] || { echo INPUT_MISSING >&2; exit 96; }
 [[ -r "$COMMON_OPS" && -r "$AUX" ]] || { echo KERNEL_ARTIFACT_MISSING >&2; exit 97; }
 mkdir -p "$OUT/cells"
@@ -191,7 +191,7 @@ run_cell() {
            --hicache-storage-prefetch-policy wait_complete
            --hicache-storage-backend-extra-config "{\"storage_dir\":\"$dir/extent\",\"extent_size\":67108864,\"file_size\":$FILE_SIZE,\"max_size\":$MAX_SIZE,\"min_free_space\":$MIN_FREE_SPACE,\"wal_checkpoint_seconds\":10}")
   fi
-  printf '%q ' "$VENV/bin/python" -m sglang.launch_server "${args[@]}" >"$dir/launch-argv.txt"; echo >>"$dir/launch-argv.txt"
+  { printf '%q ' "$VENV/bin/python" -m sglang.launch_server "${args[@]}" | sed 's/ $//'; printf '\n'; } >"$dir/launch-argv.txt"
   setsid /usr/bin/timeout --signal=TERM --kill-after=90s "$CELL_TIMEOUT" \
     "$VENV/bin/python" -m sglang.launch_server "${args[@]}" >"$dir/server.log" 2>&1 &
   SERVER_PID=$!

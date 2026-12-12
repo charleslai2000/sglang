@@ -8,6 +8,7 @@
   - task: control/sglang-1.0-gemma4-12b-l3-recovery-reliability/tasks/T001-recovery-reliability.md
 
 ## sglang-1.0-gemma4-12b-l3-final-acceptance
-- T001 Final three-tier HiCache acceptance — ACTIVE (2026-12-12); M02–M05 frozen.
-  - frontier: run the T019.2 C-8 40x20 and long 96x5 fixture across L1/L2/Extent, verify actual Full/SWA host capacity and Extent capacity, then report TPS/TTFT/TPOT/duty, layer reuse and IO, persistence/coverage/write amplification, and drain time without changing frozen config.
+- T001 Final three-tier HiCache acceptance — COMPLETE (2026-12-12); M02–M05 frozen.
+  - result: six clean C-8/Long L1/L2/Extent cells, all requests pass, matched host capacity and stable drain; C-8 L3 +14% vs L1, Long L3 -32% with no accepted storage-source hits and 19.31 Extent turnovers. Workload-specific acceptance only.
+  - report: control/sglang-1.0-gemma4-12b-l3-final-acceptance/runs/M06-REPORT-20261212.md
   - task: control/sglang-1.0-gemma4-12b-l3-final-acceptance/tasks/T001-final-three-tier-acceptance.md
