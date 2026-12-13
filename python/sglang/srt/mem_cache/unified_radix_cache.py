@@ -3342,6 +3342,22 @@ class UnifiedRadixCache(BasePrefixCache):
         del self.ongoing_prefetch[request]
         self.cache_controller.prefetch_tokens_occupied -= len(prefetch_key)
 
+        if envs.SGLANG_DEBUG_HICACHE_TRANSFER_TRACE.get():
+            logger.info(
+                "HiCache transfer debug ts_ns=%d evt=l3_host_commit "
+                "rid=%s attempt=%s op_id=%d requested_tokens=%d "
+                "storage_hit_tokens=%d completed_tokens=%d matched_tokens=%d "
+                "loaded_tokens=%d",
+                time.time_ns(),
+                request.rid,
+                request.attempt_id,
+                operation.id,
+                operation.stats_requested_tokens,
+                operation.storage_hit_count,
+                completed_tokens,
+                insert_result.prefix_len,
+                loaded_from_storage,
+            )
         self.prefetch_loaded_tokens_by_reqid[request] = loaded_from_storage
         if loaded_from_storage > 0:
             self.prefetch_loaded_storage_start_by_reqid[request] = (

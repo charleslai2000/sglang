@@ -1664,6 +1664,17 @@ class HybridCacheController(BaseHiCacheController):
         return operation.id
 
     def _storage_hit_query(self, operation) -> tuple[list[str], int]:
+        query_started_ns = time.time_ns()
+        if envs.SGLANG_DEBUG_HICACHE_TRANSFER_TRACE.get():
+            logger.info(
+                "HiCache transfer debug ts_ns=%d evt=l3_query_start "
+                "rid=%s attempt=%s op_id=%d requested_tokens=%d",
+                query_started_ns,
+                operation.request_id,
+                getattr(getattr(operation, "handle", None), "attempt_id", None),
+                operation.id,
+                len(operation.token_ids),
+            )
         hash_value = get_storage_hash_str(
             operation.token_ids, operation.last_hash, page_size=self.page_size
         )
@@ -1676,6 +1687,19 @@ class HybridCacheController(BaseHiCacheController):
             kv_hit_pages = len(hash_value)
             operation.pool_storage_result.update_kv_hit_pages(kv_hit_pages)
             operation.query_pool_hit_pages = {}
+            if envs.SGLANG_DEBUG_HICACHE_TRANSFER_TRACE.get():
+                logger.info(
+                    "HiCache transfer debug ts_ns=%d evt=l3_query_done "
+                    "rid=%s attempt=%s op_id=%d requested_pages=%d hit_tokens=%d "
+                    "elapsed_ns=%d assumed_stored=true",
+                    time.time_ns(),
+                    operation.request_id,
+                    getattr(getattr(operation, "handle", None), "attempt_id", None),
+                    operation.id,
+                    len(hash_value),
+                    kv_hit_pages * self.page_size,
+                    time.time_ns() - query_started_ns,
+                )
             return hash_value, kv_hit_pages * self.page_size
 
         # Carry caller_id/caller_role + the exported span ids (when present)
@@ -1713,10 +1737,21 @@ class HybridCacheController(BaseHiCacheController):
             if transfer.name in pool_hits:
                 operation.query_pool_hit_pages[transfer.name] = pool_hits[transfer.name]
 
-        return (
-            hash_value[:kv_hit_pages],
-            kv_hit_pages * self.page_size,
-        )
+        hit_tokens = kv_hit_pages * self.page_size
+        if envs.SGLANG_DEBUG_HICACHE_TRANSFER_TRACE.get():
+            logger.info(
+                "HiCache transfer debug ts_ns=%d evt=l3_query_done "
+                "rid=%s attempt=%s op_id=%d requested_pages=%d hit_tokens=%d "
+                "elapsed_ns=%d",
+                time.time_ns(),
+                operation.request_id,
+                getattr(getattr(operation, "handle", None), "attempt_id", None),
+                operation.id,
+                len(hash_value),
+                hit_tokens,
+                time.time_ns() - query_started_ns,
+            )
+        return hash_value[:kv_hit_pages], hit_tokens
 
     def _sync_prefetch_hit_query(self, operation, storage_hit_count: int) -> int:
         """One MIN collective for the folded hit count and every host pool's

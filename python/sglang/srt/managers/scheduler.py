@@ -3739,6 +3739,16 @@ class Scheduler(
                 return
 
         self._bind_pp_arrival_prefetch(req, recv_req)
+        if envs.SGLANG_DEBUG_HICACHE_TRANSFER_TRACE.get():
+            req.hicache_trace_queue_ns = time.time_ns()
+            logger.info(
+                "HiCache transfer debug ts_ns=%d evt=request_queue_enter "
+                "rid=%s attempt=%s input_tokens=%d",
+                req.hicache_trace_queue_ns,
+                req.rid,
+                req.cache_request_handle.attempt_id,
+                len(req.origin_input_ids),
+            )
 
         # Expected here too: the grammar queue holds it before it is queued.
         self.invariant_checker.expect_output(req)
@@ -3900,6 +3910,16 @@ class Scheduler(
         # Every request the scheduler keeps owes its output from here; one rejected
         # at intake without being queued sends it in the call that built it.
         self.invariant_checker.expect_output(req)
+        if envs.SGLANG_DEBUG_HICACHE_TRANSFER_TRACE.get():
+            req.hicache_trace_queue_ns = time.time_ns()
+            logger.info(
+                "HiCache transfer debug ts_ns=%d evt=request_queue_enter "
+                "rid=%s attempt=%s input_tokens=%d",
+                req.hicache_trace_queue_ns,
+                req.rid,
+                req.cache_request_handle.attempt_id,
+                len(req.origin_input_ids),
+            )
         if not self._set_or_validate_priority(req):
             return
         if is_retracted:
@@ -4787,6 +4807,17 @@ class Scheduler(
                 or self.enable_lmcache
                 or self.enable_unified_cache_external_linker
             ):
+                if envs.SGLANG_DEBUG_HICACHE_TRANSFER_TRACE.get():
+                    req.hicache_trace_rematch_start_ns = time.time_ns()
+                    logger.info(
+                        "HiCache transfer debug ts_ns=%d evt=scheduler_rematch_start "
+                        "rid=%s attempt=%s input_tokens=%d queue_enter_ns=%s",
+                        req.hicache_trace_rematch_start_ns,
+                        req.rid,
+                        req.cache_request_handle.attempt_id,
+                        len(req.origin_input_ids),
+                        getattr(req, "hicache_trace_queue_ns", None),
+                    )
                 prefetch_done = self.tree_cache.check_prefetch_progress(
                     req.cache_request_handle
                 )
@@ -4810,6 +4841,20 @@ class Scheduler(
                                 req.cache_request_handle
                             )
                         ],
+                    )
+                if envs.SGLANG_DEBUG_HICACHE_TRANSFER_TRACE.get():
+                    req.hicache_trace_rematch_end_ns = time.time_ns()
+                    logger.info(
+                        "HiCache transfer debug ts_ns=%d evt=scheduler_rematch_end "
+                        "rid=%s attempt=%s prefetch_done=%s prefix_tokens=%d "
+                        "host_tokens=%d storage_tokens=%d",
+                        req.hicache_trace_rematch_end_ns,
+                        req.rid,
+                        req.cache_request_handle.attempt_id,
+                        prefetch_done,
+                        req.prefix_len,
+                        req.host_hit_length,
+                        req.storage_hit_length,
                     )
                 if not prefetch_done:
                     # skip staging requests that are ongoing prefetch
@@ -4864,6 +4909,33 @@ class Scheduler(
                 truncation_align_size=self.truncation_align_size,
             )
 
+            if envs.SGLANG_DEBUG_HICACHE_TRANSFER_TRACE.get() and (
+                req.storage_hit_length > 0 or req.host_hit_length > 0
+            ):
+                logger.info(
+                    "HiCache transfer debug ts_ns=%d evt=scheduler_admission_commit "
+                    "rid=%s attempt=%s result=%s input_tokens=%d "
+                    "storage_tokens=%d host_tokens=%d admitted=%s",
+                    time.time_ns(),
+                    req.rid,
+                    req.cache_request_handle.attempt_id,
+                    res.name,
+                    len(req.origin_input_ids),
+                    req.storage_hit_length,
+                    req.host_hit_length,
+                    req is adder.can_run_list[-1],
+                )
+                logger.info(
+                    "HiCache transfer debug ts_ns=%d evt=scheduler_queue_to_rematch "
+                    "rid=%s queue_enter_ns=%s rematch_start_ns=%s delay_ns=%s",
+                    req.hicache_trace_rematch_start_ns,
+                    req.rid,
+                    getattr(req, "hicache_trace_queue_ns", None),
+                    req.hicache_trace_rematch_start_ns,
+                    req.hicache_trace_rematch_start_ns - req.hicache_trace_queue_ns
+                    if hasattr(req, "hicache_trace_queue_ns")
+                    else None,
+                )
             if self.enable_lora:
                 running_loras.add(req.lora_id)
 
