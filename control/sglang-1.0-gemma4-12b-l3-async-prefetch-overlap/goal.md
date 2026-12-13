@@ -1,6 +1,6 @@
 # L3 asynchronous prefetch and GPU-compute overlap
 
-Status: ACTIVE
+Status: ACTIVE (investigation completed; requested acceptance remains NOT VERIFIED)
 
 ## Goal
 
