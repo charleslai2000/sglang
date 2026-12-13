@@ -4912,6 +4912,8 @@ class Scheduler(
             if envs.SGLANG_DEBUG_HICACHE_TRANSFER_TRACE.get() and (
                 req.storage_hit_length > 0 or req.host_hit_length > 0
             ):
+                queue_ns = getattr(req, "hicache_trace_queue_ns", None)
+                rematch_ns = getattr(req, "hicache_trace_rematch_start_ns", None)
                 logger.info(
                     "HiCache transfer debug ts_ns=%d evt=scheduler_admission_commit "
                     "rid=%s attempt=%s result=%s input_tokens=%d "
@@ -4928,12 +4930,12 @@ class Scheduler(
                 logger.info(
                     "HiCache transfer debug ts_ns=%d evt=scheduler_queue_to_rematch "
                     "rid=%s queue_enter_ns=%s rematch_start_ns=%s delay_ns=%s",
-                    req.hicache_trace_rematch_start_ns,
+                    time.time_ns(),
                     req.rid,
-                    getattr(req, "hicache_trace_queue_ns", None),
-                    req.hicache_trace_rematch_start_ns,
-                    req.hicache_trace_rematch_start_ns - req.hicache_trace_queue_ns
-                    if hasattr(req, "hicache_trace_queue_ns")
+                    queue_ns,
+                    rematch_ns,
+                    rematch_ns - queue_ns
+                    if queue_ns is not None and rematch_ns is not None
                     else None,
                 )
             if self.enable_lora:

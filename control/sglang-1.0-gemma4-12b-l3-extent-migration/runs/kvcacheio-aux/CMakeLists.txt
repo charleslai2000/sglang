@@ -14,15 +14,26 @@ execute_process(
   OUTPUT_STRIP_TRAILING_WHITESPACE
   COMMAND_ERROR_IS_FATAL ANY
 )
-list(PREPEND CMAKE_PREFIX_PATH "${TORCH_CMAKE_PREFIX}")
-find_package(Torch REQUIRED)
 execute_process(
-  COMMAND "${SGLANG_PYTHON}" -c "import pathlib, torch; print(pathlib.Path(torch.__file__).resolve().parents[1] / 'nvidia/cu13')"
-  OUTPUT_VARIABLE CUDA_NVCC_INCLUDE_DIR
+  COMMAND "${SGLANG_PYTHON}" -c "import sysconfig; print(sysconfig.get_path('include'))"
+  OUTPUT_VARIABLE PYTHON_INCLUDE_DIR
   OUTPUT_STRIP_TRAILING_WHITESPACE
   COMMAND_ERROR_IS_FATAL ANY
 )
-set(CUDAToolkit_ROOT "${CUDA_NVCC_INCLUDE_DIR}")
+execute_process(
+  COMMAND "${SGLANG_PYTHON}" -c "import pathlib, torch; print(pathlib.Path(torch.__file__).resolve().parents[1] / 'nvidia/cu13')"
+  OUTPUT_VARIABLE CUDA_TOOLKIT_ROOT
+  OUTPUT_STRIP_TRAILING_WHITESPACE
+  COMMAND_ERROR_IS_FATAL ANY
+)
+# Torch's Caffe2 config invokes legacy FindCUDA and may otherwise select the
+# system toolkit even when CMAKE_CUDA_COMPILER points at Torch's CUDA runtime.
+# Seed both discovery paths before find_package(Torch) so compilation and
+# linkage use one CUDA installation.
+set(CUDAToolkit_ROOT "${CUDA_TOOLKIT_ROOT}" CACHE PATH "CUDA toolkit matching PyTorch" FORCE)
+set(CUDA_TOOLKIT_ROOT_DIR "${CUDA_TOOLKIT_ROOT}" CACHE PATH "CUDA toolkit matching PyTorch" FORCE)
+list(PREPEND CMAKE_PREFIX_PATH "${TORCH_CMAKE_PREFIX}")
+find_package(Torch REQUIRED)
 find_package(CUDAToolkit REQUIRED)
 
 execute_process(
@@ -44,7 +55,9 @@ target_include_directories(sglang_kvcacheio_aux PRIVATE
   "${AOT_ROOT}/include"
   "${AOT_ROOT}/csrc"
   "${FLASHINFER_INCLUDE_DIR}"
+  "${FLASHINFER_INCLUDE_DIR}/../csrc"
   "${TORCH_INCLUDE_DIRS}"
+  "${PYTHON_INCLUDE_DIR}"
 )
 target_compile_definitions(sglang_kvcacheio_aux PRIVATE
   _GLIBCXX_USE_CXX11_ABI=${TORCH_CXX11_ABI}

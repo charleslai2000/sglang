@@ -1147,6 +1147,13 @@ inline void transfer_kv_page_first_direct_impl(
   cudaMemcpyAttributes attrs{};
   const int device_id = at::cuda::current_device();
   const cudaStream_t stream = at::cuda::getCurrentCUDAStream();
+  // cudaMemcpyBatchAsync rejects the legacy NULL stream. Default-stream calls
+  // retain the per-page copy path, which accepts that stream and preserves the
+  // caller's ordering semantics.
+  if (stream == nullptr) {
+    fallback_to_page_copy();
+    return;
+  }
 
   auto append_copy = [&](void* src, void* dst, size_t size_bytes) {
     batch_srcs.push_back(src);
