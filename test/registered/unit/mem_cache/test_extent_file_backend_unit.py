@@ -38,6 +38,10 @@ try:
 except ImportError:
     torch = None  # tensor cases skip; the bytearray suite stays torch-free
 
+from sglang.test.test_utils import maybe_stub_sgl_kernel
+
+maybe_stub_sgl_kernel()
+
 from sglang.srt.mem_cache.hicache_storage import (
     HiCacheStorageConfig,
     HiCacheStorageExtraInfo,
@@ -49,6 +53,7 @@ from sglang.srt.mem_cache.storage.extent.extent_allocator import (
     ExtentAllocator,
     ExtentRef,
 )
+from sglang.srt.environ import envs
 from sglang.srt.mem_cache.storage.extent.extent_file_backend import (
     ExtentFileBackend,
     _page_byte_view,
@@ -2030,6 +2035,40 @@ os._exit(0)
 
 
 class TestExtentV2(ExtentBackendTestBase):
+    class MHATokenToKVPoolHost(_PagePool):
+        layout = "page_first"
+        pool_label = "swa"
+        page_size = 1
+        size_per_token = 1024
+        kv_buffer = None
+        k_buffer = None
+        v_buffer = None
+
+        def __init__(self, page_bytes, slots=256):
+            if torch is None:
+                raise unittest.SkipTest("torch is required for pointer-backed pool")
+            super().__init__(page_bytes, slots)
+            self.kv_buffer = torch.zeros((slots, page_bytes), dtype=torch.uint8)
+            self.k_buffer = self.kv_buffer
+            self._pages = [self.kv_buffer[i].numpy() for i in range(slots)]
+            self._ptrs = [self.kv_buffer[i].data_ptr() for i in range(slots)]
+
+        def get_data_page(self, index, flat=True):
+            return self.kv_buffer[index]
+
+        def get_page_buffer_meta(self, indices):
+            page_indices = indices[:: self.page_size]
+            return (
+                [int(self._ptrs[i]) for i in page_indices],
+                [self._page_bytes * self.page_size] * len(page_indices),
+            )
+
+        def get_dummy_flat_data_page(self):
+            return torch.zeros(self._page_bytes, dtype=torch.uint8)
+
+        def set_from_flat_data_page(self, index, data_page):
+            self.kv_buffer[index].copy_(data_page.reshape(-1))
+
     def _register_pools(self, page_bytes=1000):
         kv = _PagePool(page_bytes)
         mamba = _PagePool(page_bytes)
@@ -2147,6 +2186,98 @@ class TestExtentV2(ExtentBackendTestBase):
                 [self._transfer(PoolName.KV, [kv_key])]
             )[PoolName.KV][0]
         )
+
+    def test_swa_direct_read_matches_flat_page_oracle(self):
+        pool = self.MHATokenToKVPoolHost(page_bytes=1024)
+        self.backend.register_mem_host_pool_v2(pool, PoolName.SWA)
+        keys = self._make_keys(5)
+        expected = [self._page_bytes(i, page_bytes=1024) for i in range(len(keys))]
+        for i, page in enumerate(expected):
+            pool._pages[i][:] = page
+        self.assertEqual(
+            self.backend.batch_set_v2([self._transfer(PoolName.SWA, keys)]),
+            {PoolName.SWA: [True] * len(keys)},
+        )
+        for page in pool._pages[: len(keys)]:
+            page.fill(0)
+        preads_before = self.backend.stats_snapshot()["preads"]
+        with envs.SGLANG_HICACHE_EXTENT_DIRECT_SWA_READ.override(True):
+            with mock.patch.object(
+                pool,
+                "set_from_flat_data_page",
+                side_effect=AssertionError("direct path copied through flat page"),
+            ):
+                result = self.backend.batch_get_v2([self._transfer(PoolName.SWA, keys)])
+        self.assertEqual(result[PoolName.SWA], [True] * len(keys))
+        self.assertEqual([bytes(page) for page in pool._pages[: len(keys)]], expected)
+        self.assertEqual(self.backend.stats_snapshot()["preads"] - preads_before, 1)
+
+    def test_swa_direct_read_is_default_off(self):
+        pool = self.MHATokenToKVPoolHost(page_bytes=1024)
+        self.backend.register_mem_host_pool_v2(pool, PoolName.SWA)
+        key = self._make_keys(1)[0]
+        expected = self._page_bytes(37, page_bytes=1024)
+        pool._pages[0][:] = expected
+        self.assertTrue(
+            self.backend.batch_set_v2([self._transfer(PoolName.SWA, [key])])[
+                PoolName.SWA
+            ][0]
+        )
+        pool._pages[0].fill(0)
+        with mock.patch.object(
+            pool, "set_from_flat_data_page", wraps=pool.set_from_flat_data_page
+        ) as fallback:
+            result = self.backend.batch_get_v2(
+                [self._transfer(PoolName.SWA, [key])]
+            )
+        self.assertEqual(result[PoolName.SWA], [True])
+        self.assertEqual(bytes(pool._pages[0]), expected)
+        fallback.assert_called_once()
+
+    def test_swa_direct_short_read_is_a_miss(self):
+        pool = self.MHATokenToKVPoolHost(page_bytes=1024)
+        self.backend.register_mem_host_pool_v2(pool, PoolName.SWA)
+        key = self._make_keys(1)[0]
+        pool._pages[0][:] = self._page_bytes(31, page_bytes=1024)
+        self.assertTrue(
+            self.backend.batch_set_v2([self._transfer(PoolName.SWA, [key])])[
+                PoolName.SWA
+            ][0]
+        )
+        with envs.SGLANG_HICACHE_EXTENT_DIRECT_SWA_READ.override(True):
+            with mock.patch.object(
+                self.backend,
+                "_preadv_full",
+                side_effect=lambda _offset, _buffers: 0,
+            ):
+                result = self.backend.batch_get_v2(
+                    [self._transfer(PoolName.SWA, [key])]
+                )
+        self.assertEqual(result[PoolName.SWA], [False])
+
+    def test_swa_overlapping_refs_use_safe_fallback(self):
+        pool = self.MHATokenToKVPoolHost(page_bytes=1024)
+        self.backend.register_mem_host_pool_v2(pool, PoolName.SWA)
+        key = self._make_keys(1)[0]
+        expected = self._page_bytes(27, page_bytes=1024)
+        pool._pages[0][:] = expected
+        self.assertTrue(
+            self.backend.batch_set_v2([self._transfer(PoolName.SWA, [key])])[
+                PoolName.SWA
+            ][0]
+        )
+        storage_key = self.backend._component_key(PoolName.SWA, key)
+        ref = self.backend._allocator.lookup(storage_key)
+        pool._pages[1].fill(0)
+        transfer = self._transfer(PoolName.SWA, [key, key], indices=[0, 1])
+        with envs.SGLANG_HICACHE_EXTENT_DIRECT_SWA_READ.override(True):
+            with mock.patch.object(
+                pool, "set_from_flat_data_page", wraps=pool.set_from_flat_data_page
+            ) as fallback:
+                result = self.backend.batch_get_v2([transfer])
+        self.assertEqual(result[PoolName.SWA], [True, True])
+        self.assertEqual(bytes(pool._pages[1]), expected)
+        self.assertEqual(fallback.call_count, 2)
 
     def test_v2_round_trip_kv_pool(self):
         kv, _ = self._register_pools()

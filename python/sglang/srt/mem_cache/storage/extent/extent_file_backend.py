@@ -1957,6 +1957,17 @@ class ExtentFileBackend(HiCacheStorage):
                 results[transfer.name] = [False] * len(keys)
                 continue
             storage_keys = [self._component_key(transfer.name, k) for k in keys]
+            direct_result = None
+            if (
+                transfer.name == PoolName.SWA
+                and envs.SGLANG_HICACHE_EXTENT_DIRECT_SWA_READ.get()
+            ):
+                direct_result = self._batch_get_v2_direct_swa(
+                    host_pool, host_indices, storage_keys, page_size, extra_info
+                )
+            if direct_result is not None:
+                results[transfer.name] = direct_result
+                continue
             pages = self._read_pages(storage_keys)
             dummy = host_pool.get_dummy_flat_data_page()
             per_key = []
@@ -1982,6 +1993,155 @@ class ExtentFileBackend(HiCacheStorage):
                 extra_info=extra_info,
             )
         return results
+
+    def _batch_get_v2_direct_swa(
+        self, host_pool, host_indices, storage_keys, page_size, extra_info
+    ):
+        """Read compatible MHA SWA pages straight into their Host Pool slots.
+
+        The only currently supported layout is page-first MHA with a single
+        contiguous K/V block per component, matching the byte order returned
+        by get_data_page(flat=True). Other layouts retain the established
+        staging path. Overlapping storage refs also fall back: the scatter
+        iovec stream assumes disjoint source ranges.
+        """
+        if not storage_keys or (
+            getattr(host_pool, "pool_label", None) != "swa"
+            or type(host_pool).__name__ != "MHATokenToKVPoolHost"
+            or getattr(host_pool, "layout", None)
+            not in ("page_first", "page_first_direct")
+            or not callable(getattr(host_pool, "get_page_buffer_meta", None))
+        ):
+            return None
+        try:
+            ptr_list, size_list = host_pool.get_page_buffer_meta(host_indices)
+        except Exception:
+            return None
+        if (
+            not ptr_list
+            or len(ptr_list) != len(size_list)
+            or len(ptr_list) % len(storage_keys) != 0
+            or any(ptr <= 0 or size <= 0 for ptr, size in zip(ptr_list, size_list))
+        ):
+            return None
+        blocks_per_page = len(ptr_list) // len(storage_keys)
+        if blocks_per_page == 0:
+            return None
+        page_lens = [
+            sum(size_list[i : i + blocks_per_page])
+            for i in range(0, len(size_list), blocks_per_page)
+        ]
+        expected_page_bytes = host_pool.size_per_token * page_size
+        if any(length != expected_page_bytes for length in page_lens):
+            return None
+        arenas = [
+            tensor
+            for tensor in (
+                getattr(host_pool, "k_buffer", None),
+                getattr(host_pool, "v_buffer", None),
+            )
+            if tensor is not None and hasattr(tensor, "data_ptr")
+        ]
+        if not arenas:
+            return None
+        arena_ranges = [
+            (
+                int(tensor.data_ptr()),
+                int(tensor.data_ptr())
+                + int(tensor.numel()) * int(tensor.element_size()),
+            )
+            for tensor in arenas
+        ]
+        if any(
+            not any(start <= ptr and ptr + size <= end for start, end in arena_ranges)
+            for ptr, size in zip(ptr_list, size_list)
+        ):
+            return None
+        target_ranges = sorted(
+            (int(ptr), int(ptr) + int(size)) for ptr, size in zip(ptr_list, size_list)
+        )
+        if any(
+            current[0] < previous[1]
+            for previous, current in zip(target_ranges, target_ranges[1:])
+        ):
+            return None
+        blocks = self._v1_host_blocks(ptr_list, size_list, blocks_per_page)
+        if any(
+            sum(map(len, page_blocks)) != page_lens[i]
+            for i, page_blocks in enumerate(blocks)
+        ):
+            return None
+        with self._lock:
+            refs = self._allocator.snapshot(storage_keys)
+        items_by_extent: dict = {}
+        for i, ref in enumerate(refs):
+            if ref is None or ref.length != page_lens[i]:
+                continue
+            items_by_extent.setdefault(ref.extent_id, []).append(
+                (ref.offset, ref.length, i)
+            )
+        # Repeated keys or overlapping refs cannot use a single sequential
+        # iovec stream: retain the established independent-page fallback.
+        for items in items_by_extent.values():
+            ordered = sorted(items)
+            if any(
+                current[0] < previous[0] + previous[1]
+                for previous, current in zip(ordered, ordered[1:])
+            ):
+                return None
+        ok = [False] * len(storage_keys)
+        requested = sum(
+            length
+            for items in items_by_extent.values()
+            for _offset, length, _i in items
+        )
+        physical = 0
+        preads = 0
+        for extent_id, items in items_by_extent.items():
+            found: list[int] = []
+            extent_failed = False
+            for start, end, indices in _merge_requested_ranges(items):
+                iovecs = []
+                previous_end = start
+                for i in indices:
+                    ref = refs[i]
+                    gap = ref.offset - previous_end
+                    if gap:
+                        iovecs.append(bytearray(gap))
+                    iovecs.extend(blocks[i])
+                    previous_end = ref.offset + ref.length
+                bytes_read = self._preadv_full(
+                    extent_id * self._extent_size + start, iovecs
+                )
+                if bytes_read < end - start:
+                    extent_failed = True
+                    break
+                physical += end - start
+                preads += 1
+                found.extend(indices)
+            if not extent_failed:
+                for i in found:
+                    ok[i] = True
+        with self._lock:
+            verify_ok = self._allocator.verify(storage_keys, refs)
+            for i, key in enumerate(storage_keys):
+                if ok[i] and verify_ok[i]:
+                    self._allocator.touch(key)
+        with self._lock:
+            self._stats["requested_bytes"] += requested
+            self._stats["physical_bytes_read"] += physical
+            self._stats["last_batch_requested_bytes"] = requested
+            self._stats["last_batch_physical_bytes"] = physical
+            self._stats["last_batch_preads"] = preads
+        result = [read and verified for read, verified in zip(ok, verify_ok)]
+        self._log_extent_read(
+            PoolName.SWA,
+            getattr(extra_info, "node_id", None),
+            storage_keys,
+            [page_lens[i] for i, hit in enumerate(result) if hit],
+            extra_info=extra_info,
+        )
+        return result
 
     def batch_set_v2(
         self,

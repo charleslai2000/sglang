@@ -943,6 +943,7 @@ class Envs:
     SGLANG_HICACHE_EXTENT_BACKEND_WAL_CHECKPOINT_SECONDS = EnvStr(None)
     # O_DIRECT calibration tier (default off): the Extent slice uses buffered IO.
     SGLANG_HICACHE_EXTENT_BACKEND_DIRECT_IO = EnvBool(False)
+    SGLANG_HICACHE_EXTENT_DIRECT_SWA_READ = EnvBool(False)
     SGLANG_HICACHE_EXTENT_IO_TRACE = EnvBool(False)
     # Opt-in operation/RID identity logging across L3 prefetch, Host-ready,
     # H2D, and layerwise KV readiness dependencies.
