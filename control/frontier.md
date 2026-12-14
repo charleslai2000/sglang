@@ -5,6 +5,10 @@
   - result: the six fixed-ID pairs remain descriptive source/latency evidence; one bounded trace shows Runtime-correlation-linked GPU activity during the software-observed L3 read. Hidden wait/dependent-kernel critical path, causal benefit and trace perturbation remain NOT VERIFIED; incomplete graph-node mapping and unmatched Runtime launches are documented. No physical-media inference.
   - report/code identities: `control/sglang-1.0-gemma4-12b-l3-async-prefetch-overlap/runs/T001-CLOSEOUT-20261214.md`; `/data/tmp/l3-async-prefetch-overlap-20261212/runs/targeted-4k-8k-20261214/attribution-20261214/FINAL-VERIFICATION.md` and analyzer.
   - artifacts/review: `/data/tmp/l3-async-prefetch-overlap-20261212/review-bundle-20261214/`; RC1/RC2 immutable.
+- T002 Extent L3 SWA direct-read optimization — DONE (2026-12-14); evidence supports default-on recommendation for compatible Gemma4 Extent SWA Host Pools, committed default stays off. Final code `846e29d2c6` (pushed; plus `2f2f3b2a83`, `4157ca7c59`); 151 passed/1 skipped. Production pointer audit and 2,046/2,046 exact page-hash recovery verified. Six fixed-fixture pairs: 4K TTFT −1.1403 s SD 0.0260 (−65.9%), 8K −1.2088 s SD 0.0347 (−62.7%), TPOT unchanged; B direct dispatch true all cells; attribution removes 2,937.18 ms staging after read, Full reads unchanged, index-lock wait negligible.
+  - review diff: `control/sglang-1.0-gemma4-12b-l3-async-prefetch-overlap/runs/T002-SWA-DIRECT-READ.diff` (SHA-256 `4b6a5bcc372034bb82aa42124b22ed22ffbbf3d78982af7975e35c958f96781d`)
+  - report: `control/sglang-1.0-gemma4-12b-l3-async-prefetch-overlap/runs/T002-FINAL-EVIDENCE-20261214.md`; raw `/data/tmp/l3-async-prefetch-overlap-20261212/t002-serving-ab-20261214T200000Z/`
+  - task: `control/sglang-1.0-gemma4-12b-l3-async-prefetch-overlap/tasks/T002-extent-swa-direct-read.md`
 
 ## sglang-1.0-gemma4-12b-l3-recovery-reliability
 - T001 Recovery reliability and wait_complete stall — COMPLETE (2026-12-11); M02/M03/M04 frozen.
