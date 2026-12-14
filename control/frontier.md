@@ -1,10 +1,10 @@
 # Frontier
 
 ## sglang-1.0-gemma4-12b-l3-async-prefetch-overlap
-- T001 L3 asynchronous prefetch and GPU-compute overlap — ACTIVE (baseline `7c7f706755065262922cf0f34d2c1aec943ce03b`).
-  - frontier: rebuild/execute the committed KV transfer auxiliary library, then compare matched L2-hit and L3-only recovery with T004-style RID-to-first-dependent-forward attribution and quantify hidden wait/TPOT.
+- T001 L3 asynchronous prefetch and GPU-compute overlap — ACTIVE; fixed-ID matched 4K/8K source and latency samples complete, primary overlap acceptance NOT VERIFIED (baseline `7c7f706755065262922cf0f34d2c1aec943ce03b`).
+  - frontier: offline A/B stage attribution and six-pair analysis are in the review bundle; unresolved joins are A GPU compute∩B IO, RID→dependent GPU kernel completion, actual hidden wait, and trace-on/off perturbation. Do not rerun frozen M06 or include unvalidated NVTX edits. Review bundle is hash-verified; only task-owned docs status commit/push remains.
   - task: control/sglang-1.0-gemma4-12b-l3-async-prefetch-overlap/tasks/T001-l3-async-prefetch-overlap.md
-  - artifacts/review: `/data/tmp/l3-async-prefetch-overlap-20261212/`
+  - artifacts/review: `/data/tmp/l3-async-prefetch-overlap-20261212/review-bundle-20261214/`
 
 ## sglang-1.0-gemma4-12b-l3-recovery-reliability
 - T001 Recovery reliability and wait_complete stall — COMPLETE (2026-12-11); M02/M03/M04 frozen.
