@@ -15,6 +15,8 @@ from sglang.srt.mem_cache.common import (
 )
 from sglang.srt.runtime_context import get_disagg
 
+import torch
+
 logger = logging.getLogger(__name__)
 
 if TYPE_CHECKING:
@@ -88,6 +90,8 @@ class RequestRetirer:
 
     def release(self, req: Req, *, checkpoint: bool) -> None:
         """Give back what an ended request holds; the caller finishes and streams it."""
+        if envs.SGLANG_ENABLE_NVTX_SCHEDULER.get():
+            torch.cuda.nvtx.mark(f"sglang.running_exit rid={req.rid} via=release")
         _leave_owner_list(req)
         record_exit(req, "release")
         if isinstance(req.finished_reason, FINISH_ABORT):

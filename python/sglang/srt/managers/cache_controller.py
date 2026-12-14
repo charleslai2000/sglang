@@ -1613,7 +1613,16 @@ class HiCacheController:
             if operation is None:
                 continue
             try:
-                completed_tokens = self._page_transfer(operation)
+                nvtx_enabled = envs.SGLANG_ENABLE_NVTX_OPERATIONS.get()
+                if nvtx_enabled:
+                    torch.cuda.nvtx.range_push(
+                        f"sglang.l3_read op={operation.id} rid={operation.request_id}"
+                    )
+                try:
+                    completed_tokens = self._page_transfer(operation)
+                finally:
+                    if nvtx_enabled:
+                        torch.cuda.nvtx.range_pop()
                 if envs.SGLANG_DEBUG_HICACHE_TRANSFER_TRACE.get():
                     logger.info(
                         "HiCache transfer debug ts_ns=%d evt=l3_prefetch_io_complete "

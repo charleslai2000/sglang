@@ -5172,6 +5172,22 @@ class Scheduler(
             lists.update(component_lists)
         return lists
 
+    def _forward_batch_generation_with_nvtx(
+        self, trace_batch: ScheduleBatch, worker, *args, **kwargs
+    ):
+        """Mark the actual model-forward invocation for same-process Nsight joins."""
+        if not envs.SGLANG_ENABLE_NVTX_SCHEDULER.get():
+            return worker.forward_batch_generation(trace_batch, *args, **kwargs)
+        rids = ",".join(sorted(req.rid for req in trace_batch.reqs))
+        torch.cuda.nvtx.range_push(
+            f"sglang.forward rid={rids} forward_iter={trace_batch.forward_iter} "
+            f"forward_mode={trace_batch.forward_mode.name}"
+        )
+        try:
+            return worker.forward_batch_generation(trace_batch, *args, **kwargs)
+        finally:
+            torch.cuda.nvtx.range_pop()
+
     def still_in_batch(self, req: Req) -> bool:
         """Whether `req` is still in the batch: in running, prefill_launched or
         chunked. A step's result commits only on the rows still in the batch; a
@@ -5532,8 +5548,8 @@ class Scheduler(
                             fwd_kwargs["input_ids_from_graph"] = True
 
                         # FIXME: pp is not compatible with overlap
-                        batch_result = self.model_worker.forward_batch_generation(
-                            batch, **fwd_kwargs
+                        batch_result = self._forward_batch_generation_with_nvtx(
+                            batch, self.model_worker, **fwd_kwargs
                         )
                         # Deferred decode graph I/O owns this step's relay.
                         if batch.spec_algorithm.is_none() and not input_ids_from_graph:
@@ -5619,8 +5635,9 @@ class Scheduler(
                                     self.tp_worker,
                                 )
                             )
-                            batch_result = self.tp_worker.forward_batch_generation(
-                                batch=None,
+                            batch_result = self._forward_batch_generation_with_nvtx(
+                                batch,
+                                self.tp_worker,
                                 forward_batch=verify_forward_batch,
                                 pp_proxy_tensors=pp_proxy_tensors,
                                 is_verify=True,
@@ -5634,8 +5651,10 @@ class Scheduler(
                             verify_forward_batch.out_cache_loc
                         )
                     else:
-                        batch_result = self.model_worker.forward_batch_generation(
-                            batch, pp_proxy_tensors=pp_proxy_tensors
+                        batch_result = self._forward_batch_generation_with_nvtx(
+                            batch,
+                            self.model_worker,
+                            pp_proxy_tensors=pp_proxy_tensors,
                         )
                     batch.input_ids = None
                     # The verify input is per-round; between iterations
@@ -5692,8 +5711,8 @@ class Scheduler(
                         req.lora_id for req in self._get_all_pp_reqs()
                     }
                 self.resolve_forward_inputs(batch, self.future_map)
-                batch_result = self.model_worker.forward_batch_generation(
-                    batch, **kwargs
+                batch_result = self._forward_batch_generation_with_nvtx(
+                    batch, self.model_worker, **kwargs
                 )
                 if batch_result.has_sampled_token_ids:
                     # Non-spec: relay via future_map, gathered next iter.
