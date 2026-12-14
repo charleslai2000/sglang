@@ -5635,9 +5635,8 @@ class Scheduler(
                                     self.tp_worker,
                                 )
                             )
-                            batch_result = self._forward_batch_generation_with_nvtx(
-                                batch,
-                                self.tp_worker,
+                            batch_result = self.tp_worker.forward_batch_generation(
+                                batch=None,
                                 forward_batch=verify_forward_batch,
                                 pp_proxy_tensors=pp_proxy_tensors,
                                 is_verify=True,
