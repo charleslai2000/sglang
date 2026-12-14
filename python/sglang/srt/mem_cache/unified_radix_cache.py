@@ -2506,11 +2506,6 @@ class UnifiedRadixCache(BasePrefixCache):
             node_id=node_id,
             extra_pools=aux_xfers or None,
         )
-        if envs.SGLANG_DEBUG_HICACHE_TRANSFER_TRACE.get() and req is not None:
-            load_op = self.cache_controller.load_queue[-1]
-            load_op.trace_rids = (req.rid,)
-            load_op.trace_request_handle = req.cache_request_handle
-
         self.dec_lock_ref(node_id, ancestor_lock_params)
         if device_indices is None:
             self.dec_host_lock_ref(node_id, host_anchor_params)
@@ -2519,6 +2514,10 @@ class UnifiedRadixCache(BasePrefixCache):
         # Commit the loaded KV back onto the node + apply its emitted actions.
         self._commit_load_back(node_id, device_indices, kv_xfer, comp_xfers)
         self.name_loaded_window_rows_by_owner(aux_xfers)
+        if envs.SGLANG_DEBUG_HICACHE_TRANSFER_TRACE.get() and req is not None:
+            load_op = self.cache_controller.load_queue[-1]
+            load_op.trace_rids = (req.rid,)
+            load_op.trace_request_handle = req.cache_request_handle
 
         receipt = _OngoingLoadBack(
             node_id,
@@ -3641,6 +3640,7 @@ class UnifiedRadixCache(BasePrefixCache):
 
     @rank_consensus(same_params=True)
     def _abandon_attempt(self, request: CacheRequestHandle) -> None:
+        self._trace_prefetch_operations_by_request.pop(request, None)
         rid = request.rid
         self._storage_prefetch_wait.pop(request, None)
         if self.linker is not None:

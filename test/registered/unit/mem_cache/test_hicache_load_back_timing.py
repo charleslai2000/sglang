@@ -76,6 +76,115 @@ class TestLoadBackTraceIdentity(CustomTestCase):
         self.assertEqual(ack.trace_operations[0].trace_producer_id, 1)
         self.assertIs(ack.trace_operations[0], op)
 
+    def _load_back_cache(self, device_indices):
+        from sglang.srt.mem_cache import unified_radix_cache as urc
+
+        cache = object.__new__(urc.UnifiedRadixCache)
+        host_indices = torch.tensor([0])
+        kv_xfer = SimpleNamespace(host_indices=host_indices)
+        load_op = SimpleNamespace(trace_rids=(), trace_request_handle=None)
+        cache.tree_core = SimpleNamespace(
+            build_load_back_spec=MagicMock(return_value=(kv_xfer, {}))
+        )
+        cache._build_sidecar_transfers = MagicMock(return_value=[])
+        cache.load_back_threshold = 1
+        cache.token_to_kv_pool_allocator = SimpleNamespace(c128_attn_allocator=None)
+        cache.slot_id = MagicMock(return_value=0)
+        cache._pool_available = MagicMock(return_value=True)
+        cache.cache_controller = SimpleNamespace(
+            load=MagicMock(return_value=device_indices),
+            load_queue=[load_op],
+        )
+        cache.dec_lock_ref = MagicMock()
+        cache.dec_host_lock_ref = MagicMock()
+        cache._commit_load_back = MagicMock()
+        cache.name_loaded_window_rows_by_owner = MagicMock()
+        cache.inc_lock_ref = MagicMock(
+            return_value=SimpleNamespace(
+                to_dec_params=MagicMock(return_value="receipt-lock")
+            )
+        )
+        cache._mamba_host_only_checkpoint = MagicMock(return_value=False)
+        cache.ongoing_load_back = {}
+        return cache, load_op
+
+    def test_failed_load_back_does_not_associate_trace_operation(self):
+        from sglang.srt.mem_cache import unified_radix_cache as urc
+
+        cache, _ = self._load_back_cache(device_indices=None)
+        req = SimpleNamespace(rid="failed-rid", cache_request_handle=object())
+        result = SimpleNamespace(delta=0)
+        ancestor_lock, host_lock = object(), object()
+
+        with (
+            self.cc.envs.SGLANG_DEBUG_HICACHE_TRANSFER_TRACE.override(True),
+            patch.object(urc, "owner_rows_ready", return_value=True),
+        ):
+            loaded = cache._load_back_transfers(
+                node_id=7,
+                mem_quota=None,
+                req=req,
+                result=result,
+                ancestor_lock_params=ancestor_lock,
+                host_anchor_params=host_lock,
+            )
+
+        self.assertFalse(loaded)
+        cache.dec_lock_ref.assert_called_once_with(7, ancestor_lock)
+        cache.dec_host_lock_ref.assert_called_once_with(7, host_lock)
+        cache._commit_load_back.assert_not_called()
+
+    def test_successful_load_back_associates_trace_operation(self):
+        from sglang.srt.mem_cache import unified_radix_cache as urc
+
+        cache, load_op = self._load_back_cache(device_indices=torch.tensor([3]))
+        req = SimpleNamespace(rid="loaded-rid", cache_request_handle=object())
+
+        with (
+            self.cc.envs.SGLANG_DEBUG_HICACHE_TRANSFER_TRACE.override(True),
+            patch.object(urc, "owner_rows_ready", return_value=True),
+        ):
+            loaded = cache._load_back_transfers(
+                node_id=7,
+                mem_quota=None,
+                req=req,
+                result=SimpleNamespace(delta=0),
+                ancestor_lock_params=object(),
+                host_anchor_params=object(),
+            )
+
+        self.assertTrue(loaded)
+        self.assertEqual(load_op.trace_rids, (req.rid,))
+        self.assertIs(load_op.trace_request_handle, req.cache_request_handle)
+
+    def test_abandon_clears_prefetch_trace_before_early_return(self):
+        from sglang.srt.mem_cache import unified_radix_cache as urc
+
+        class Request:
+            rid = "abandoned-rid"
+
+        request = Request()
+        cache = object.__new__(urc.UnifiedRadixCache)
+        operation = object()
+        cache._trace_prefetch_operations_by_request = {request: operation}
+        cache._storage_prefetch_wait = {request: object()}
+        cache.linker = None
+        cache.prefetch_loaded_tokens_by_reqid = {}
+        cache.prefetch_loaded_storage_start_by_reqid = {}
+        cache.storage_prefetch_retries = SimpleNamespace(cancel=MagicMock())
+        cache.buffer_pipeline = object()
+        cache.cache_controller = SimpleNamespace(
+            pp_prefetch_command_group=object(),
+            release_pp_prefetch=MagicMock(return_value=True),
+        )
+
+        cache._abandon_attempt(request)
+
+        self.assertNotIn(request, cache._trace_prefetch_operations_by_request)
+        cache.cache_controller.release_pp_prefetch.assert_called_once_with(
+            request.rid
+        )
+
 
 @unittest.skipUnless(torch.cuda.is_available(), "CUDA required")
 class TestLoadBackDurationMetric(CustomTestCase):

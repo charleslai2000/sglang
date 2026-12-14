@@ -4908,6 +4908,7 @@ class Scheduler(
                 has_chunked_req=(self.chunked_req is not None),
                 truncation_align_size=self.truncation_align_size,
             )
+            added = len(adder.can_run_list) > 0 and req is adder.can_run_list[-1]
 
             if envs.SGLANG_DEBUG_HICACHE_TRANSFER_TRACE.get() and (
                 req.storage_hit_length > 0 or req.host_hit_length > 0
@@ -4925,7 +4926,7 @@ class Scheduler(
                     len(req.origin_input_ids),
                     req.storage_hit_length,
                     req.host_hit_length,
-                    req is adder.can_run_list[-1],
+                    added,
                 )
                 logger.info(
                     "HiCache transfer debug ts_ns=%d evt=scheduler_queue_to_rematch "
@@ -4950,7 +4951,6 @@ class Scheduler(
                 # Only free if the slot was freshly allocated in this batch (not
                 # pre-existing from a session). Session-held slots have their own
                 # lifecycle and freeing them here causes double-free.
-                added = len(adder.can_run_list) > 0 and req is adder.can_run_list[-1]
                 if not added:
                     self._drop_unadmitted_match(req)
                 if res == AddReqResult.UNSCHEDULABLE and not added:
