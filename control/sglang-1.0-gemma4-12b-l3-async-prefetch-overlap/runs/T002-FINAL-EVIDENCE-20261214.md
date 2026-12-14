@@ -6,6 +6,7 @@
 
 - T001 baseline: `7d94a09f3509c5400a32fd220ec0f263506c2414`
 - Final code commit: `846e29d2c6d77064e248be586574671d47d8cd07` (on top of `2f2f3b2a830278607745302c27b15923098c3b69`, `4157ca7c599ea176af182c19a5a3a4ea60560218`), pushed to `origin/v1.0-3090-gemma4`.
+- Fixed tag: `t002-swa-direct-read-final-20261214` (annotated, pushed) points to final code commit `846e29d2c6d77064e248be586574671d47d8cd07`.
 - Final review diff (`runs/T002-SWA-DIRECT-READ.diff`, 519 lines): SHA-256 `4b6a5bcc372034bb82aa42124b22ed22ffbbf3d78982af7975e35c958f96781d`.
 - Full evidence bundle: `/data/tmp/l3-async-prefetch-overlap-20261212/t002-serving-ab-20261214T200000Z/` (`final/T002-FINAL-REPORT.md`, `AUDIT-CORRECTNESS-SUMMARY.json`, `arms/performance/summary.json`, `arms/timing/timing-summary.json`).
 
