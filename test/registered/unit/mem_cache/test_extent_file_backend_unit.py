@@ -2040,6 +2040,7 @@ class TestExtentV2(ExtentBackendTestBase):
         pool_label = "swa"
         page_size = 1
         size_per_token = 1024
+        shared_allocation_domain = None
         kv_buffer = None
         k_buffer = None
         v_buffer = None
@@ -2254,6 +2255,59 @@ class TestExtentV2(ExtentBackendTestBase):
                     [self._transfer(PoolName.SWA, [key])]
                 )
         self.assertEqual(result[PoolName.SWA], [False])
+
+    def test_swa_direct_read_rejects_generation_invalidated_during_io(self):
+        pool = self.MHATokenToKVPoolHost(page_bytes=1024)
+        self.backend.register_mem_host_pool_v2(pool, PoolName.SWA)
+        key = self._make_keys(1)[0]
+        expected = self._page_bytes(41, page_bytes=1024)
+        pool._pages[0][:] = expected
+        self.assertTrue(
+            self.backend.batch_set_v2([self._transfer(PoolName.SWA, [key])])[
+                PoolName.SWA
+            ][0]
+        )
+        storage_key = self.backend._component_key(PoolName.SWA, key)
+        read = self.backend._preadv_full
+
+        def invalidate_after_read(offset, buffers):
+            count = read(offset, buffers)
+            ref = self.backend._allocator.lookup(storage_key)
+            self.assertIsNotNone(ref)
+            self.backend._allocator._drop_slot(ref.extent_id, reason="test_reuse")
+            return count
+
+        with envs.SGLANG_HICACHE_EXTENT_DIRECT_SWA_READ.override(True):
+            with mock.patch.object(
+                self.backend, "_preadv_full", side_effect=invalidate_after_read
+            ):
+                result = self.backend.batch_get_v2(
+                    [self._transfer(PoolName.SWA, [key])]
+                )
+        self.assertEqual(result[PoolName.SWA], [False])
+
+    def test_swa_multi_token_page_uses_legacy_fallback(self):
+        pool = self.MHATokenToKVPoolHost(page_bytes=1024)
+        pool.page_size = 2
+        self.backend.register_mem_host_pool_v2(pool, PoolName.SWA)
+        key = self._make_keys(1)[0]
+        expected = self._page_bytes(39, page_bytes=1024)
+        self.assertTrue(
+            self.backend._write_pages(
+                [self.backend._component_key(PoolName.SWA, key)], [expected]
+            )
+        )
+        pool._pages[0].fill(0)
+        with envs.SGLANG_HICACHE_EXTENT_DIRECT_SWA_READ.override(True):
+            with mock.patch.object(
+                pool, "set_from_flat_data_page", wraps=pool.set_from_flat_data_page
+            ) as fallback:
+                result = self.backend.batch_get_v2(
+                    [self._transfer(PoolName.SWA, [key], indices=[0, 1])]
+                )
+        self.assertEqual(result[PoolName.SWA], [True])
+        self.assertEqual(bytes(pool._pages[0]), expected)
+        fallback.assert_called_once()
 
     def test_swa_overlapping_refs_use_safe_fallback(self):
         pool = self.MHATokenToKVPoolHost(page_bytes=1024)
@@ -2879,6 +2933,21 @@ class TestExtentV1ZeroCopy(ExtentBackendTestBase):
             end_layer=self.device_pool.end_layer,
         )
         self.backend.register_mem_pool_host(self.host_pool)
+        self.swa_host_pool = MHATokenToKVPoolHost(
+            buffer_info=self.device_pool.get_device_pool_infos()[0].buffer_info,
+            host_to_device_ratio=2.0,
+            host_size=0,
+            page_size=self.PAGE_SIZE,
+            layout="page_first",
+            pin_memory=False,
+            device="cpu",
+            allocator_type="default",
+            device_capacity_tokens=self.device_pool.size,
+            start_layer=self.device_pool.start_layer,
+            end_layer=self.device_pool.end_layer,
+            pool_label="swa",
+        )
+        self.backend.register_mem_host_pool_v2(self.swa_host_pool, PoolName.SWA)
 
     @property
     def num_pages(self) -> int:
@@ -2900,6 +2969,49 @@ class TestExtentV1ZeroCopy(ExtentBackendTestBase):
         ps = self.PAGE_SIZE
         page = self.host_pool.kv_buffer[:, page_idx * ps : (page_idx + 1) * ps]
         return page.flatten().view(torch.uint8).numpy().tobytes()
+
+    def test_swa_multi_token_real_mha_pool_keeps_staging_path(self):
+        pool = self.swa_host_pool
+        pages = min(pool.page_num, 3)
+        keys = self._make_keys(pages)
+        for page_id in range(pages):
+            start = page_id * self.PAGE_SIZE
+            pool.kv_buffer[0, start : start + self.PAGE_SIZE].fill_(page_id + 1)
+            pool.kv_buffer[1, start : start + self.PAGE_SIZE].fill_(page_id + 11)
+        expected = [
+            bytes(pool.get_data_page(i * self.PAGE_SIZE, flat=True).view(torch.uint8).numpy())
+            for i in range(pages)
+        ]
+        transfers = [
+            PoolTransfer(
+                name=PoolName.SWA,
+                host_indices=self._host_indices(pages),
+                keys=keys,
+            )
+        ]
+        self.assertEqual(
+            self.backend.batch_set_v2(transfers),
+            {PoolName.SWA: [True] * pages},
+        )
+        for page_id in range(pages):
+            start = page_id * self.PAGE_SIZE
+            pool.kv_buffer[:, start : start + self.PAGE_SIZE].zero_()
+        with envs.SGLANG_HICACHE_EXTENT_DIRECT_SWA_READ.override(True):
+            with mock.patch.object(
+                pool,
+                "set_from_flat_data_page",
+                wraps=pool.set_from_flat_data_page,
+            ) as fallback:
+                self.assertEqual(
+                    self.backend.batch_get_v2(transfers),
+                    {PoolName.SWA: [True] * pages},
+                )
+        self.assertEqual(fallback.call_count, pages)
+        actual = [
+            bytes(pool.get_data_page(i * self.PAGE_SIZE, flat=True).view(torch.uint8).numpy())
+            for i in range(pages)
+        ]
+        self.assertEqual(actual, expected)
 
     def test_v1_write_then_flat_read_round_trip(self):
         # v1 write gathers the pool's k/v blocks into stored flat pages, and

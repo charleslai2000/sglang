@@ -45,6 +45,7 @@ from pathlib import Path
 from typing import Any, List, Optional
 
 from sglang.srt.environ import envs
+from sglang.srt.mem_cache.pool_host.base import shared_host_layout_domains
 from sglang.srt.mem_cache.hicache_storage import (
     HiCacheStorage,
     HiCacheStorageConfig,
@@ -1997,6 +1998,20 @@ class ExtentFileBackend(HiCacheStorage):
     def _batch_get_v2_direct_swa(
         self, host_pool, host_indices, storage_keys, page_size, extra_info
     ):
+        domains = shared_host_layout_domains([host_pool])
+        for domain in domains:
+            domain.acquire_layout()
+        try:
+            return self._batch_get_v2_direct_swa_with_layout_lease(
+                host_pool, host_indices, storage_keys, page_size, extra_info
+            )
+        finally:
+            for domain in reversed(domains):
+                domain.release_layout()
+
+    def _batch_get_v2_direct_swa_with_layout_lease(
+        self, host_pool, host_indices, storage_keys, page_size, extra_info
+    ):
         """Read compatible MHA SWA pages straight into their Host Pool slots.
 
         The only currently supported layout is page-first MHA with a single
@@ -2005,7 +2020,7 @@ class ExtentFileBackend(HiCacheStorage):
         staging path. Overlapping storage refs also fall back: the scatter
         iovec stream assumes disjoint source ranges.
         """
-        if not storage_keys or (
+        if not storage_keys or page_size != 1 or (
             getattr(host_pool, "pool_label", None) != "swa"
             or type(host_pool).__name__ != "MHATokenToKVPoolHost"
             or getattr(host_pool, "layout", None)
