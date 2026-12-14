@@ -2059,6 +2059,11 @@ class ExtentFileBackend(HiCacheStorage):
         ]
         if not arenas:
             return None
+        if any(
+            tensor.device.type != "cpu" or not tensor.is_contiguous()
+            for tensor in arenas
+        ):
+            return None
         arena_ranges = [
             (
                 int(tensor.data_ptr()),

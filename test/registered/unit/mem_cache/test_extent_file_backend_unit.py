@@ -2045,13 +2045,16 @@ class TestExtentV2(ExtentBackendTestBase):
         k_buffer = None
         v_buffer = None
 
-        def __init__(self, page_bytes, slots=256):
+        def __init__(self, page_bytes, slots=256, device="cpu"):
             if torch is None:
                 raise unittest.SkipTest("torch is required for pointer-backed pool")
             super().__init__(page_bytes, slots)
-            self.kv_buffer = torch.zeros((slots, page_bytes), dtype=torch.uint8)
+            self.kv_buffer = torch.zeros((slots, page_bytes), dtype=torch.uint8, device=device)
             self.k_buffer = self.kv_buffer
-            self._pages = [self.kv_buffer[i].numpy() for i in range(slots)]
+            if device == "cpu":
+                self._pages = [self.kv_buffer[i].numpy() for i in range(slots)]
+            else:
+                self._pages = [self.kv_buffer[i] for i in range(slots)]
             self._ptrs = [self.kv_buffer[i].data_ptr() for i in range(slots)]
 
         def get_data_page(self, index, flat=True):
@@ -2212,6 +2215,16 @@ class TestExtentV2(ExtentBackendTestBase):
         self.assertEqual(result[PoolName.SWA], [True] * len(keys))
         self.assertEqual([bytes(page) for page in pool._pages[: len(keys)]], expected)
         self.assertEqual(self.backend.stats_snapshot()["preads"] - preads_before, 1)
+
+    @unittest.skipUnless(torch is not None and torch.cuda.is_available(), "CUDA required")
+    def test_swa_direct_read_rejects_non_cpu_buffer(self):
+        pool = self.MHATokenToKVPoolHost(page_bytes=1024, device="cuda")
+        with envs.SGLANG_HICACHE_EXTENT_DIRECT_SWA_READ.override(True):
+            self.assertIsNone(
+                self.backend._batch_get_v2_direct_swa(
+                    pool, torch.tensor([0]), ["swa.key"], 1, None
+                )
+            )
 
     def test_swa_direct_read_is_default_off(self):
         pool = self.MHATokenToKVPoolHost(page_bytes=1024)
