@@ -1,6 +1,6 @@
 # L3 asynchronous prefetch and GPU-compute overlap
 
-Status: ACTIVE (investigation completed; requested acceptance remains NOT VERIFIED)
+Status: COMPLETE WITH LIMITATIONS (2026-12-14); temporal GPU activity overlap observed in one bounded diagnostic; hidden wait, causal benefit, and tracing perturbation NOT VERIFIED.
 
 ## Goal
 
@@ -21,5 +21,5 @@ From fixed baseline `7c7f706755065262922cf0f34d2c1aec943ce03b` on `v1.0-3090-gem
 2. Run a matched L2-resident-hit control and L3-only native-prefetch recovery under frozen Gemma4 12B production settings, same fixture/workload/order and explicit L2-vs-L3 residency proof.
 3. Produce exact same-run RID joins for L3 query and IO, Host-ready, admission, H2D submission/completion, first GPU forward that depends on the restored KV, and request token timing. Resolve dependencies using explicit operation/stream/event identity or mark them unverified; never infer from temporal proximity alone.
 4. Quantify actual L3 wait hidden behind GPU compute and matched TPOT differences with sufficient repeated observations and uncertainty. Attribute significant latency to measured stages and identify profiler/instrumentation perturbation.
-5. Preserve raw artifacts under `/data/tmp/l3-async-prefetch-overlap-20261212/`; integrate concise method/results and fixed review diff paths into durable repository documentation. Commit and push only reviewed task-owned changes.
-6. Final review bundle includes a reproducible binary-safe diff against fixed commit/tag identities (including the pre-existing `cd0e→RC2 production.diff`), hashes, source identities, run IDs, limitations, cleanup/resource status and local worktree disposition.
+5. Preserve raw artifacts under `/data/tmp/l3-async-prefetch-overlap-20261212/`; integrate concise method/results and fixed review diff paths into durable repository documentation. Commit and push only reviewed task-owned changes. (Complete; see commits recorded in `runs/T001-CLOSEOUT-20261214.md`.)
+6. Final review bundle includes a reproducible binary-safe diff against fixed commit/tag identities (including the pre-existing `cd0e→RC2 production.diff`), hashes, source identities, run IDs, limitations, cleanup/resource status and local worktree disposition. (Complete; see `/data/tmp/l3-async-prefetch-overlap-20261212/review-bundle-20261214/` and its NVTX attribution addendum.)

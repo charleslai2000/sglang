@@ -1,10 +1,10 @@
 # Frontier
 
 ## sglang-1.0-gemma4-12b-l3-async-prefetch-overlap
-- T001 L3 asynchronous prefetch and GPU-compute overlap — ACTIVE; fixed-ID matched 4K/8K source and latency samples complete, primary overlap acceptance NOT VERIFIED (baseline `7c7f706755065262922cf0f34d2c1aec943ce03b`).
-  - frontier: offline A/B stage attribution and six-pair analysis are in the review bundle; unresolved joins are A GPU compute∩B IO, RID→dependent GPU kernel completion, actual hidden wait, and trace-on/off perturbation. Do not rerun frozen M06 or include unvalidated NVTX edits. Review bundle is hash-verified; only task-owned docs status commit/push remains.
-  - task: control/sglang-1.0-gemma4-12b-l3-async-prefetch-overlap/tasks/T001-l3-async-prefetch-overlap.md
-  - artifacts/review: `/data/tmp/l3-async-prefetch-overlap-20261212/review-bundle-20261214/`
+- T001 L3 asynchronous prefetch and GPU-compute overlap — COMPLETE WITH LIMITATIONS (2026-12-14; baseline `7c7f706755065262922cf0f34d2c1aec943ce03b`).
+  - result: the six fixed-ID pairs remain descriptive source/latency evidence; one bounded trace shows Runtime-correlation-linked GPU activity during the software-observed L3 read. Hidden wait/dependent-kernel critical path, causal benefit and trace perturbation remain NOT VERIFIED; incomplete graph-node mapping and unmatched Runtime launches are documented. No physical-media inference.
+  - report/code identities: `control/sglang-1.0-gemma4-12b-l3-async-prefetch-overlap/runs/T001-CLOSEOUT-20261214.md`; `/data/tmp/l3-async-prefetch-overlap-20261212/runs/targeted-4k-8k-20261214/attribution-20261214/FINAL-VERIFICATION.md` and analyzer.
+  - artifacts/review: `/data/tmp/l3-async-prefetch-overlap-20261212/review-bundle-20261214/`; RC1/RC2 immutable.
 
 ## sglang-1.0-gemma4-12b-l3-recovery-reliability
 - T001 Recovery reliability and wait_complete stall — COMPLETE (2026-12-11); M02/M03/M04 frozen.
