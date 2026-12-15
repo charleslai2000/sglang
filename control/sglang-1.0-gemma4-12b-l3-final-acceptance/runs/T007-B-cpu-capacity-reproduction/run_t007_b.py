@@ -205,6 +205,18 @@ def continuous_swa_value_len(cache, node_id) -> int:
     return min(length, WINDOW)
 
 
+def pool_snapshot(cache, allocator) -> dict:
+    core = cache.tree_core
+    return {
+        "full_available": allocator.full_available_size(),
+        "swa_available": allocator.swa_available_size(),
+        "full_evictable": core.component_evictable_size(ComponentType.FULL),
+        "swa_evictable": core.component_evictable_size(ComponentType.SWA),
+        "full_protected": core.component_protected_size(ComponentType.FULL),
+        "swa_protected": core.component_protected_size(ComponentType.SWA),
+    }
+
+
 def _attach_accounting(cache, events: list[dict]) -> None:
     original_evict_for_alloc = cache.evict_for_alloc
     original_evict = cache.evict
@@ -254,12 +266,14 @@ def run_request(
         raise RuntimeError("request row pool exhausted")
     observed = []
     prior_node_before_match = None
+    prior_pool_before_match = None
     original_match = cache.match_prefix
 
     def capture_match(params):
-        nonlocal prior_node_before_match
+        nonlocal prior_node_before_match, prior_pool_before_match
         if prior_node_id is not None:
             prior_node_before_match = node_snapshot(cache, prior_node_id)
+            prior_pool_before_match = pool_snapshot(cache, allocator)
         result = original_match(params)
         observed.append(result)
         return result
@@ -320,6 +334,9 @@ def run_request(
     req.finished_len = len(generated)
     req.finished_output = True
     release_kv_cache(req, cache, checkpoint=True)
+    finish_node = req.last_node
+    finish_node_id = finish_node
+    finish_node_state = node_snapshot(cache, finish_node_id)
     if req.lock is not None or req.kv.holds_kv:
         raise AssertionError("request release did not return row and lock")
     return {
@@ -336,7 +353,11 @@ def run_request(
         "prefix_len_after_req_init": req.prefix_len,
         "first_invalid": item["oracle_tokens"] > joint,
         "match_node": state_at_match,
+        "finish_node_id": finish_node_id,
+        "finish_node": finish_node_state,
         "prior_node_before_match": prior_node_before_match,
+        "prior_pool_before_match": prior_pool_before_match,
+        "pool_after_release": pool_snapshot(cache, allocator),
         "eviction_event_count": len(evictions),
     }
 
@@ -394,12 +415,19 @@ def run_condition(name: str, fixture: list[dict], full_capacity: int, swa_capaci
             row["prior_node_before_intervening_sends"] = (
                 prior["match_node_state"] if prior else None
             )
+            row["prior_pool_after_prior_request"] = (
+                prior["pool_after_release"] if prior else None
+            )
+            row["pool_after_intervening_sends_before_match"] = (
+                row["prior_pool_before_match"]
+            )
             first_failure = row
         previous_by_client[item["client"]] = {
             "send_position": item["send_position"],
             "round": item["round"],
-            "match_node_id": row["match_node"].get("node_id"),
-            "match_node_state": row["match_node"],
+            "match_node_id": row["finish_node_id"],
+            "match_node_state": row["finish_node"],
+            "pool_after_release": row["pool_after_release"],
             "joint_prefix_tokens": row["joint_prefix_tokens"],
             "eviction_event_count": len(evictions),
         }
@@ -446,7 +474,10 @@ class T007BOracle(TestCase):
         self.assertEqual(dict(cache.window_lengths()), {"swa": WINDOW})
         self.assertEqual(allocator._size_full, FULL_PROD)
         self.assertEqual(allocator._size_swa, SWA_PROD)
-        self.assertEqual(cache.req_to_token_pool.req_to_token.shape, (CLIENTS, 32768))
+        self.assertEqual(cache.req_to_token_pool.size, CLIENTS)
+        self.assertEqual(cache.req_to_token_pool.available_size(), CLIENTS)
+        self.assertEqual(cache.req_to_token_pool._alloc_size, CLIENTS + 1)
+        self.assertEqual(cache.req_to_token_pool.req_to_token.shape, (CLIENTS + 1, 32768))
 
     def test_m06_generated_fixture_hashes_match_all_800_records(self):
         fixture, _ = build_fixture()
