@@ -14,6 +14,8 @@ operations and Rust TreeCore remain in use.
 generator, verifies each hash against the retained L1 send log, then runs all
 four capacity conditions serially through production match, allocation,
 checkpoint, decode retirement, release and unlock paths. Historical fixed
-outputs are not preserved; it uses the benchmark's deterministic per-client
-simulated outputs and labels that limitation in its artifacts. No GPU or
+outputs are not preserved. It keeps the M06 fixed-history RNG stream on the
+client side for prompt hash reproduction, and uses an independent deterministic
+stream for simulated server generations cached by the lifecycle. These are
+neither the same as each other nor actual Gemma4 response tokens. No GPU or
 production runtime policy changes are part of this experiment.

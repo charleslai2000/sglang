@@ -115,8 +115,12 @@ def build_fixture() -> tuple[list[dict], list[dict]]:
         return_text=False,
     )
     histories = {i: list(first[i].prompt) for i in range(CLIENTS)}
-    history_rngs = {
+    fixed_history_rngs = {
         i: random.Random(42 * 100003 + i) for i in range(CLIENTS)
+    }
+    simulated_output_rngs = {
+        i: random.Random(42 * 100003 + 500_000_000 + i)
+        for i in range(CLIENTS)
     }
     offsets = {i: i * (ROUNDS - 1) for i in range(CLIENTS)}
     outputs: dict[tuple[int, int], list[int]] = {}
@@ -124,12 +128,16 @@ def build_fixture() -> tuple[list[dict], list[dict]]:
     for client in range(CLIENTS):
         for round_id in range(ROUNDS):
             prompts[client, round_id] = list(histories[client])
+            fixed_history_output = [
+                fixed_history_rngs[client].randrange(1000, 200000)
+                for _ in range(OUTPUT_LEN)
+            ]
             generated = [
-                history_rngs[client].randrange(1000, 200000)
+                simulated_output_rngs[client].randrange(1000, 200000)
                 for _ in range(OUTPUT_LEN)
             ]
             outputs[client, round_id] = generated
-            histories[client].extend(generated)
+            histories[client].extend(fixed_history_output)
             if round_id + 1 < ROUNDS:
                 histories[client].extend(
                     sub_questions[offsets[client] + round_id].prompt
@@ -162,7 +170,10 @@ def build_fixture() -> tuple[list[dict], list[dict]]:
                 "prompt_sha": expected["sha"],
                 "oracle_tokens": 0
                 if round_id == 0
-                else max(0, len(prompt) - PROMPT_LEN - 1),
+                else max(0, len(prompt) - PROMPT_LEN - OUTPUT_LEN),
+                "cache_output_differs_from_fixed_history": (
+                    generated != fixed_history_output
+                ),
             }
         )
     if any(n != ROUNDS for n in seen.values()):
@@ -570,8 +581,13 @@ def main():
                     str(i): sum(row["client"] == i for row in fixture)
                     for i in range(CLIENTS)
                 },
-                "history_kind": "fixed-history deterministic simulated outputs; "
-                "not captured model generations",
+                "client_prompt_history": "M06 fixed_history_tokens RNG stream; "
+                "used solely to reproduce prompt IDs and hashes",
+                "cache_generation": "separate deterministic output RNG stream; "
+                "simulation, not captured real model generations",
+                "cache_output_differs_from_fixed_history_count": sum(
+                    row["cache_output_differs_from_fixed_history"] for row in fixture
+                ),
                 "send_order": "M06 C-8 L1 hashes.jsonl global send sequence",
             },
             indent=2,
