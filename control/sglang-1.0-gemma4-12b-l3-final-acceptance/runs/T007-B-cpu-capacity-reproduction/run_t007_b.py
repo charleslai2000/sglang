@@ -1,0 +1,551 @@
+#!/usr/bin/env python3
+"""CPU-only production-cache lifecycle reproduction for T007-B."""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import os
+import random
+import sys
+from array import array
+from pathlib import Path
+
+import numpy as np
+
+# The shared test utility indexes CUDA_VISIBLE_DEVICES when imported. Point it
+# at a nonexistent physical ordinal so its import works while CUDA stays hidden.
+os.environ["CUDA_VISIBLE_DEVICES"] = "1"
+import torch
+
+ROOT = Path(__file__).resolve().parents[4]
+sys.path.insert(0, str(ROOT / "test/registered/unit/mem_cache"))
+
+from sglang.srt.managers.req_types import FINISH_LENGTH
+from sglang.srt.managers.schedule_batch import Req
+from sglang.srt.mem_cache.allocation import alloc_token_slots, retire_window
+from sglang.srt.mem_cache.common import checkpoint_kv_cache, release_kv_cache
+from sglang.srt.mem_cache.unified_cache.component_type import ComponentType
+from sglang.srt.mem_cache.unified_cache.tree_core_registry import (
+    register_tree_core_backend,
+)
+from sglang.srt.sampling.sampling_params import SamplingParams
+from sglang.test.kits.unified_radix_cache.rust_unified_tree_core_inspector import (
+    RustUnifiedTreeCoreInspector,
+)
+from unittest import TestCase
+from test_rust_tree_core_integration import _swa_cache
+
+
+PAGE = 1
+WINDOW = 1023
+CHUNK = 2048
+CLIENTS = 40
+ROUNDS = 20
+PROMPT_LEN = 1024
+OUTPUT_LEN = 256
+FULL_PROD = 1_123_829
+SWA_PROD = 40_960
+DATASET = Path("/data/sglang-hicache/datasets/ShareGPT_V3_unfiltered_cleaned_split.json")
+MODEL = "/data/sglang-hicache/gemma4-12b/model"
+M06_HASHES = ROOT / "control/sglang-1.0-gemma4-12b-l3-final-acceptance/runs/m06-acceptance-20261212T024900Z/cells/c8-l1/hashes.jsonl"
+
+
+def _register_inspector() -> None:
+    name = "t007_b_rust_inspector"
+    try:
+        register_tree_core_backend(name, lambda params, components: RustUnifiedTreeCoreInspector(params))
+    except ValueError as exc:
+        if "already registered" not in str(exc):
+            raise
+
+
+def build_cache(full_capacity: int, swa_capacity: int):
+    if torch.cuda.is_available():
+        raise RuntimeError("T007-B must run with CUDA hidden")
+    _register_inspector()
+    from sglang.srt.environ import envs
+
+    cache, allocator = _swa_cache(
+        window=WINDOW,
+        page_size=PAGE,
+        backend="t007_b_rust_inspector",
+        full_capacity=full_capacity,
+        swa_capacity=swa_capacity,
+        max_num_reqs=CLIENTS,
+        max_context_len=32768,
+        physical_head_dim=1,
+    )
+    return cache, allocator
+
+
+def _token_hash(tokens: list[int]) -> str:
+    return hashlib.sha256(",".join(map(str, tokens)).encode()).hexdigest()[:16]
+
+
+def build_fixture() -> tuple[list[dict], list[dict]]:
+    """Call the M06 fixture generator with its seed and compare exact send hashes."""
+    if not DATASET.is_file() or not M06_HASHES.is_file():
+        raise FileNotFoundError(f"M06 fixture inputs missing: {DATASET}, {M06_HASHES}")
+    from sglang.benchmark.datasets.random import sample_random_requests
+    from sglang.benchmark.utils import get_tokenizer
+
+    random.seed(42)
+    np.random.seed(42)
+    tokenizer = get_tokenizer(MODEL)
+    first = sample_random_requests(
+        input_len=PROMPT_LEN,
+        output_len=OUTPUT_LEN,
+        num_prompts=CLIENTS,
+        range_ratio=1.0,
+        tokenizer=tokenizer,
+        dataset_path=str(DATASET),
+        random_sample=True,
+        return_text=False,
+    )
+    sub_questions = sample_random_requests(
+        input_len=PROMPT_LEN,
+        output_len=OUTPUT_LEN,
+        num_prompts=CLIENTS * (ROUNDS - 1),
+        range_ratio=1.0,
+        tokenizer=tokenizer,
+        dataset_path=str(DATASET),
+        random_sample=True,
+        return_text=False,
+    )
+    histories = {i: list(first[i].prompt) for i in range(CLIENTS)}
+    history_rngs = {
+        i: random.Random(42 * 100003 + i) for i in range(CLIENTS)
+    }
+    offsets = {i: i * (ROUNDS - 1) for i in range(CLIENTS)}
+    outputs: dict[tuple[int, int], list[int]] = {}
+    prompts: dict[tuple[int, int], list[int]] = {}
+    for client in range(CLIENTS):
+        for round_id in range(ROUNDS):
+            prompts[client, round_id] = list(histories[client])
+            generated = [
+                history_rngs[client].randrange(1000, 200000)
+                for _ in range(OUTPUT_LEN)
+            ]
+            outputs[client, round_id] = generated
+            histories[client].extend(generated)
+            if round_id + 1 < ROUNDS:
+                histories[client].extend(
+                    sub_questions[offsets[client] + round_id].prompt
+                )
+
+    order = [json.loads(line) for line in M06_HASHES.read_text().splitlines()]
+    if len(order) != CLIENTS * ROUNDS:
+        raise AssertionError(f"expected 800 M06 send records, got {len(order)}")
+    seen: dict[int, int] = {i: 0 for i in range(CLIENTS)}
+    fixture = []
+    for position, record in enumerate(order):
+        client = int(record["client"])
+        round_id = seen[client]
+        seen[client] += 1
+        prompt = prompts[client, round_id]
+        generated = outputs[client, round_id]
+        expected = {"len": len(prompt), "sha": _token_hash(prompt)}
+        if expected != {"len": record["len"], "sha": record["sha"]}:
+            raise AssertionError(
+                f"fixture mismatch at send={position} client={client} round={round_id}: "
+                f"generated={expected} M06={record}"
+            )
+        fixture.append(
+            {
+                "send_position": position,
+                "client": client,
+                "round": round_id,
+                "prompt": prompt,
+                "output": generated,
+                "prompt_sha": expected["sha"],
+                "oracle_tokens": 0
+                if round_id == 0
+                else max(0, len(prompt) - PROMPT_LEN - 1),
+            }
+        )
+    if any(n != ROUNDS for n in seen.values()):
+        raise AssertionError(f"incomplete per-client histories: {seen}")
+    return fixture, order
+
+
+def node_snapshot(cache, node_id) -> dict:
+    core = cache.tree_core
+    if node_id is None or not core.contains_node(node_id):
+        return {"node_id": node_id, "present": False}
+    row = {"node_id": node_id, "present": True}
+    for comp, name in ((ComponentType.FULL, "full"), (ComponentType.SWA, "swa")):
+        value = core.get_component_device_value(node_id, comp)
+        row[name] = None if value is None else value.tolist()
+        row[f"{name}_device_lock"] = core.get_component_device_lock_ref(node_id, comp)
+        row[f"{name}_in_lru"] = core.is_node_in_device_lru(node_id, comp)
+        row[f"{name}_lru_rank"] = (
+            core.get_component_device_lru_node_ids(comp).index(node_id)
+            if core.is_node_in_device_lru(node_id, comp)
+            else None
+        )
+    return row
+
+
+def continuous_swa_value_len(cache, node_id) -> int:
+    """Count present SWA values backward from this accepted match, capped at W."""
+    core = cache.tree_core
+    root = cache.root_node_handle()
+    length = 0
+    node = node_id
+    while node != root and length < WINDOW:
+        value = core.get_component_device_value(node, ComponentType.SWA)
+        if value is None:
+            break
+        length += len(value)
+        node = core.get_parent_node_id(node)
+    return min(length, WINDOW)
+
+
+def _attach_accounting(cache, events: list[dict]) -> None:
+    original_evict_for_alloc = cache.evict_for_alloc
+    original_evict = cache.evict
+
+    def evict_for_alloc(demand):
+        result = original_evict_for_alloc(demand)
+        events.append(
+            {
+                "path": "evict_for_alloc",
+                "full_demand": demand.full_tokens,
+                "window_demand": dict(demand.window_tokens),
+                "full_evicted": result.num_tokens_evicted,
+                "window_evicted": dict(result.window_num_tokens_evicted),
+            }
+        )
+        return result
+
+    def evict(params):
+        result = original_evict(params)
+        events.append(
+            {
+                "path": "evict",
+                "full_demand": params.num_tokens,
+                "window_demand": dict(params.window_num_tokens),
+                "full_evicted": result.num_tokens_evicted,
+                "window_evicted": dict(result.window_num_tokens_evicted),
+            }
+        )
+        return result
+
+    cache.evict_for_alloc = evict_for_alloc
+    cache.evict = evict
+
+
+def run_request(
+    cache, allocator, item: dict, evictions: list[dict], prior_node_id=None
+) -> dict:
+    tokens = item["prompt"]
+    generated = item["output"]
+    req = Req(
+        rid=f"t007-b-c{item['client']:02d}-r{item['round']:02d}",
+        origin_input_text="",
+        origin_input_ids=array("q", tokens),
+        sampling_params=SamplingParams(temperature=0, max_new_tokens=len(generated)),
+    )
+    if cache.req_to_token_pool.alloc([req]) is None:
+        raise RuntimeError("request row pool exhausted")
+    observed = []
+    prior_node_before_match = None
+    original_match = cache.match_prefix
+
+    def capture_match(params):
+        nonlocal prior_node_before_match
+        if prior_node_id is not None:
+            prior_node_before_match = node_snapshot(cache, prior_node_id)
+        result = original_match(params)
+        observed.append(result)
+        return result
+
+    cache.match_prefix = capture_match
+    try:
+        req.init_next_round_input(cache, cow_mamba=False)
+    finally:
+        cache.match_prefix = original_match
+    if len(observed) != 1:
+        raise AssertionError(f"expected one production match, saw {len(observed)}")
+    match = observed[0]
+    full_hit = int(match.full_kv_hit_length)
+    joint = int(match.device_prefix_len)
+    swa_branch = match.swa_branching_seqlen
+    matched_node = req.last_node
+    state_at_match = node_snapshot(cache, matched_node)
+    swa_contiguous = continuous_swa_value_len(cache, match.best_match_node)
+
+    prefix_indices = cache.prefix_device_indices(req)
+    if len(prefix_indices) != req.prefix_len:
+        raise AssertionError((len(prefix_indices), req.prefix_len))
+    if req.prefix_len:
+        cache.req_to_token_pool.write(
+            (req.kv.req_pool_idx, slice(0, req.prefix_len)),
+            prefix_indices.to(torch.int32),
+        )
+    req.kv.set_row_len(req.prefix_len)
+    cursor = req.prefix_len
+    while cursor < len(tokens):
+        end = min(cursor + CHUNK, len(tokens))
+        slots = alloc_token_slots(cache, end - cursor)
+        cache.req_to_token_pool.write(
+            (req.kv.req_pool_idx, slice(cursor, end)), slots.to(torch.int32)
+        )
+        req.kv.allocate_prealloc(end)
+        req.kv.commit_prealloc(end)
+        req.extend_end = end
+        req.full_untruncated_fill_ids = array("q", tokens)
+        checkpoint_kv_cache(req, cache)
+        cursor = end
+
+    # Prefill forwards every prompt token and samples output[0]. A non-speculative
+    # decode forwards output[0..N-2], so the final sampled output token has no KV.
+    req.output_ids = array("q")
+    for index, token in enumerate(generated[:-1]):
+        loc = alloc_token_slots(cache, 1)
+        pos = len(tokens) + index
+        cache.req_to_token_pool.write((req.kv.req_pool_idx, pos), loc[0].to(torch.int32))
+        req.kv.allocate_decode(1)
+        req.output_ids.append(token)
+        req.full_untruncated_fill_ids = array("q", tokens) + req.output_ids
+        req.extend_end = pos + 1
+        retire_window(req, req.extend_end, cache)
+    req.output_ids.append(generated[-1])
+    req.full_untruncated_fill_ids = array("q", tokens) + req.output_ids
+    req.finished_reason = FINISH_LENGTH(1)
+    req.finished_len = len(generated)
+    req.finished_output = True
+    release_kv_cache(req, cache, checkpoint=True)
+    if req.lock is not None or req.kv.holds_kv:
+        raise AssertionError("request release did not return row and lock")
+    return {
+        "send_position": item["send_position"],
+        "client": item["client"],
+        "round": item["round"],
+        "prompt_len": len(tokens),
+        "prompt_sha": item["prompt_sha"],
+        "oracle_tokens": item["oracle_tokens"],
+        "full_hit_tokens": full_hit,
+        "swa_branching_seqlen": swa_branch,
+        "swa_contiguous_valid_tokens": swa_contiguous,
+        "joint_prefix_tokens": joint,
+        "prefix_len_after_req_init": req.prefix_len,
+        "first_invalid": item["oracle_tokens"] > joint,
+        "match_node": state_at_match,
+        "prior_node_before_match": prior_node_before_match,
+        "eviction_event_count": len(evictions),
+    }
+
+
+def run_condition(name: str, fixture: list[dict], full_capacity: int, swa_capacity: int):
+    cache, allocator = build_cache(full_capacity, swa_capacity)
+    evictions: list[dict] = []
+    _attach_accounting(cache, evictions)
+    cache.tree_core.sanity_check([], [])
+    observed = []
+    first_failure = None
+    previous_by_client: dict[int, dict] = {}
+    for item in fixture:
+        before_events = len(evictions)
+        prior = previous_by_client.get(item["client"])
+        row = run_request(
+            cache,
+            allocator,
+            item,
+            evictions,
+            prior_node_id=prior["match_node_id"] if prior else None,
+        )
+        row["full_evicted_since_prior"] = sum(
+            e["full_evicted"] for e in evictions[before_events:]
+        )
+        row["swa_evicted_since_prior"] = sum(
+            sum(e["window_evicted"].values()) for e in evictions[before_events:]
+        )
+        row["evictions_during_request"] = evictions[before_events:]
+        row["oracle_fraction"] = (
+            row["joint_prefix_tokens"] / row["oracle_tokens"]
+            if row["oracle_tokens"]
+            else 1.0
+        )
+        if row["first_invalid"] and first_failure is None:
+            row["prior_client_match"] = prior
+            row["intervening_evictions"] = (
+                evictions[prior["eviction_event_count"] : before_events]
+                if prior
+                else []
+            )
+            row["prior_node_after_intervening_sends"] = row[
+                "prior_node_before_match"
+            ]
+            row["prior_node_before_intervening_sends"] = (
+                prior["match_node_state"] if prior else None
+            )
+            first_failure = row
+        previous_by_client[item["client"]] = {
+            "send_position": item["send_position"],
+            "round": item["round"],
+            "match_node_id": row["match_node"].get("node_id"),
+            "match_node_state": row["match_node"],
+            "joint_prefix_tokens": row["joint_prefix_tokens"],
+            "eviction_event_count": len(evictions),
+        }
+        observed.append(row)
+    cache.tree_core.sanity_check([], [])
+    summary = {
+        "condition": name,
+        "full_capacity": full_capacity,
+        "swa_capacity": swa_capacity,
+        "actual_window": cache.sliding_window_size,
+        "actual_slot_window": cache.components[ComponentType.SWA].slot.window,
+        "retained_windows": cache.window_lengths(),
+        "request_count": len(observed),
+        "oracle_tokens": sum(x["oracle_tokens"] for x in observed),
+        "full_hit_tokens": sum(x["full_hit_tokens"] for x in observed),
+        "joint_reusable_tokens": sum(x["joint_prefix_tokens"] for x in observed),
+        "swa_contiguous_valid_tokens": sum(
+            x["swa_contiguous_valid_tokens"] for x in observed
+        ),
+        "oracle_fraction": (
+            sum(x["joint_prefix_tokens"] for x in observed)
+            / max(1, sum(x["oracle_tokens"] for x in observed))
+        ),
+        "full_evicted_tokens": sum(e["full_evicted"] for e in evictions),
+        "swa_evicted_tokens": sum(
+            sum(e["window_evicted"].values()) for e in evictions
+        ),
+        "first_failure": first_failure,
+        "eviction_events": evictions,
+        "requests": observed,
+        "full_allocator_available_end": allocator.full_available_size(),
+        "swa_allocator_available_end": allocator.swa_available_size(),
+    }
+    return summary
+
+
+class T007BOracle(TestCase):
+    def test_m06_generated_fixture_hashes_match_all_800_records(self):
+        fixture, _ = build_fixture()
+        self.assertEqual(len(fixture), CLIENTS * ROUNDS)
+        self.assertEqual(
+            {client: sum(x["client"] == client for x in fixture) for client in range(CLIENTS)},
+            {client: ROUNDS for client in range(CLIENTS)},
+        )
+
+    def test_two_round_generated_history_exact_oracle(self):
+        P = list(range(10_000, 11_024))
+        Y = list(range(40_000, 40_256))
+        Y_prime = list(range(50_000, 50_256))
+        Q = list(range(20_000, 21_024))
+        expected_committed = len(P) + len(Y) - 1
+        outcomes = {}
+        for branch, second_output in (("A", Y), ("B", Y_prime)):
+            cache, allocator = build_cache(8192, 4096)
+            no_evictions = []
+            first = {
+                "client": 0,
+                "round": 0,
+                "send_position": 0,
+                "prompt": P,
+                "output": Y,
+                "prompt_sha": _token_hash(P),
+                "oracle_tokens": 0,
+            }
+            run_request(cache, allocator, first, no_evictions)
+            second_prompt = P + second_output + Q
+            observed = []
+            old_match = cache.match_prefix
+
+            def capture(params):
+                result = old_match(params)
+                observed.append(result)
+                return result
+
+            cache.match_prefix = capture
+            req = Req(
+                rid=f"oracle-{branch}",
+                origin_input_text="",
+                origin_input_ids=array("q", second_prompt),
+                sampling_params=SamplingParams(temperature=0, max_new_tokens=1),
+            )
+            cache.req_to_token_pool.alloc([req])
+            req.init_next_round_input(cache, cow_mamba=False)
+            match = observed[0]
+            cache.match_prefix = old_match
+            expected_full = (
+                expected_committed if branch == "A" else len(P)
+            )
+            expected_joint = expected_full
+            self.assertEqual(match.full_kv_hit_length, expected_full)
+            self.assertEqual(match.device_prefix_len, expected_joint)
+            outcomes[branch] = {
+                "full_expected": expected_full,
+                "full_actual": match.full_kv_hit_length,
+                "joint_expected": expected_joint,
+                "joint_actual": match.device_prefix_len,
+                "swa_branching_seqlen": match.swa_branching_seqlen,
+                "reason": "Full and SWA values are both resident for the matched "
+                "contiguous prefix; B diverges at Y[0], while A matches through "
+                "the final forwarded output token. The last generated token has "
+                "no KV because it was never forwarded.",
+            }
+            # The match lock acquired by init_next_round_input is released normally.
+            cache.unlock(req.lock)
+            req.lock = None
+            cache.req_to_token_pool.free(req)
+            cache.tree_core.sanity_check([], [])
+        self.assertEqual(outcomes["A"]["full_actual"], 1279)
+        self.assertEqual(outcomes["B"]["full_actual"], 1024)
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--out", type=Path, required=True)
+    parser.add_argument("--oracle-only", action="store_true")
+    args = parser.parse_args()
+    args.out.mkdir(parents=True, exist_ok=True)
+    fixture, send_order = build_fixture()
+    (args.out / "fixture-check.json").write_text(
+        json.dumps(
+            {
+                "m06_hash_file": str(M06_HASHES),
+                "m06_records": len(send_order),
+                "matched_records": len(fixture),
+                "per_client_counts": {
+                    str(i): sum(row["client"] == i for row in fixture)
+                    for i in range(CLIENTS)
+                },
+                "history_kind": "fixed-history deterministic simulated outputs; "
+                "not captured model generations",
+                "send_order": "M06 C-8 L1 hashes.jsonl global send sequence",
+            },
+            indent=2,
+        )
+        + "\n"
+    )
+    if args.oracle_only:
+        return
+    conditions = [
+        ("A-full-and-swa-sufficient", 2_000_000, 1_000_000),
+        ("B-full-sufficient-swa-40960", 2_000_000, SWA_PROD),
+        ("C-full-1123829-swa-sufficient", FULL_PROD, 1_000_000),
+        ("D-full-1123829-swa-40960", FULL_PROD, SWA_PROD),
+    ]
+    summaries = []
+    for name, full_cap, swa_cap in conditions:
+        summary = run_condition(name, fixture, full_cap, swa_cap)
+        summaries.append(summary)
+        target = args.out / f"{name}.json"
+        target.write_text(json.dumps(summary, indent=2) + "\n")
+    (args.out / "summary.json").write_text(json.dumps(summaries, indent=2) + "\n")
+    sufficient = summaries[0]
+    if sufficient["full_evicted_tokens"] or sufficient["swa_evicted_tokens"]:
+        raise AssertionError(
+            "the independently enlarged capacity control evicted cached capacity: "
+            f"Full={sufficient['full_evicted_tokens']} SWA={sufficient['swa_evicted_tokens']}"
+        )
+
+
+if __name__ == "__main__":
+    main()
