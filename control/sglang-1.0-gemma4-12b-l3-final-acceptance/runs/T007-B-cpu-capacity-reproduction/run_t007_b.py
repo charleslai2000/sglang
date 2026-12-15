@@ -167,6 +167,8 @@ def build_fixture() -> tuple[list[dict], list[dict]]:
         )
     if any(n != ROUNDS for n in seen.values()):
         raise AssertionError(f"incomplete per-client histories: {seen}")
+    if max(len(row["prompt"]) + OUTPUT_LEN for row in fixture) > 32768:
+        raise AssertionError("fixture exceeds the required 32,768-token context")
     return fixture, order
 
 
@@ -341,6 +343,16 @@ def run_request(
 
 def run_condition(name: str, fixture: list[dict], full_capacity: int, swa_capacity: int):
     cache, allocator = build_cache(full_capacity, swa_capacity)
+    if cache.components[ComponentType.SWA].slot.window != WINDOW:
+        raise AssertionError(
+            f"actual SWA slot window is {cache.components[ComponentType.SWA].slot.window}, expected {WINDOW}"
+        )
+    if dict(cache.window_lengths()).get("swa") != WINDOW:
+        raise AssertionError(f"actual SWA retention is not {WINDOW}: {cache.window_lengths()}")
+    if allocator._size_full != full_capacity or allocator._size_swa != swa_capacity:
+        raise AssertionError(
+            f"logical pool capacities differ: {allocator._size_full=}, {allocator._size_swa=}"
+        )
     evictions: list[dict] = []
     _attach_accounting(cache, evictions)
     cache.tree_core.sanity_check([], [])
@@ -397,6 +409,8 @@ def run_condition(name: str, fixture: list[dict], full_capacity: int, swa_capaci
         "condition": name,
         "full_capacity": full_capacity,
         "swa_capacity": swa_capacity,
+        "allocator_full_capacity": allocator._size_full,
+        "allocator_swa_capacity": allocator._size_swa,
         "actual_window": cache.sliding_window_size,
         "actual_slot_window": cache.components[ComponentType.SWA].slot.window,
         "retained_windows": cache.window_lengths(),
@@ -425,6 +439,15 @@ def run_condition(name: str, fixture: list[dict], full_capacity: int, swa_capaci
 
 
 class T007BOracle(TestCase):
+    def test_parameterized_real_cache_keeps_production_logical_capacities(self):
+        cache, allocator = build_cache(FULL_PROD, SWA_PROD)
+        self.assertEqual(cache.page_size, PAGE)
+        self.assertEqual(cache.components[ComponentType.SWA].slot.window, WINDOW)
+        self.assertEqual(dict(cache.window_lengths()), {"swa": WINDOW})
+        self.assertEqual(allocator._size_full, FULL_PROD)
+        self.assertEqual(allocator._size_swa, SWA_PROD)
+        self.assertEqual(cache.req_to_token_pool.req_to_token.shape, (CLIENTS, 32768))
+
     def test_m06_generated_fixture_hashes_match_all_800_records(self):
         fixture, _ = build_fixture()
         self.assertEqual(len(fixture), CLIENTS * ROUNDS)
