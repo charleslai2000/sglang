@@ -1,6 +1,6 @@
 # T007-B — Real-capacity C-8 cache lifecycle reproduction
 
-Status: ACTIVE
+Status: COMPLETE (2026-12-15)
 
 ## Goal
 Establish whether real Full/SWA pool capacities and normal request lifecycle

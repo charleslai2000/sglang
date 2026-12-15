@@ -1,6 +1,6 @@
 # T007-B — Real-capacity C-8 cache lifecycle reproduction
 
-Status: ACTIVE
+Status: DONE (2026-12-15)
 Work area: experiments
 
 ## Objective
@@ -14,34 +14,31 @@ capacities and production Rust TreeCore behavior.
 - M06 C-8 L1 send hashes at
   `control/sglang-1.0-gemma4-12b-l3-final-acceptance/runs/m06-acceptance-20261212T024900Z/cells/c8-l1/hashes.jsonl`.
 - Driver and fixture configuration at
-  `control/sglang-1.0-gemma4-12b-l3-final-acceptance/runs/T007-B-cpu-capacity-reproduction/`.
+  `control/sglang-1.0-gemma4-12b-t007-b-capacity-reproduction/runs/T007-B-cpu-capacity-reproduction/`.
 
 ## Completion
 - [x] Parameterize the existing `_swa_cache` constructor for page, window,
   logical Full/SWA capacities, request count, context, and minimal CPU head size.
 - [x] Reconstruct the M06 fixed-history client prompts and prove the exact
   single-client A/B oracle at the production non-speculative commit boundary.
-- [ ] Complete all four 800-request serial conditions with exact prompt-hash
+- [x] Complete all four 800-request serial conditions with exact prompt-hash
   validation, Full/SWA separate eviction totals, request-level prefix accounting,
   first-failure node state and before/after pool/LRU/lock snapshots.
-- [ ] Prove enlarged-capacity A has no Full or SWA capacity eviction; otherwise
+- [x] Prove enlarged-capacity A has no Full or SWA capacity eviction; otherwise
   explain the measured allocator behavior.
-- [ ] Deliver review report, full diff from `8615b742`, fixed commit and
+- [x] Deliver review report, full diff from `8615b742`, fixed commit and
   independent annotated tag. Retain actual generation-history and serial-order
   evidence limitations.
 
 ## Result
-WIP commit `57db46ac57` is pushed. Exact oracle and fixture hash tests passed in
-prior iterations; the latest separated-stream fixture hash test passed 1/1.
-The M06 fixed-history prompt RNG reproduces all 800 hashes; cached server
-generation uses a distinct deterministic simulation because historical
-response IDs are unavailable. The initial 2,000,000/1,000,000 nominally
-sufficient A cell evicted 12,750 Full and 24,010 SWA tokens. That diagnostic
-artifact is preserved, and the run was stopped before interpreting B/C/D. A
-corrected four-cell matrix is prepared at
-`/data/tmp/T007/T007-B-capacity-matrix-20261215T1945Z/` with 12,000,000-token
-Full and SWA control pools and explicit per-pool no-eviction gates.
+All four serial cells and the exact oracle/config/fixture tests passed. The final
+four-cell result, complete B/D Inspector path trace, baseline diff and evidence
+limits are in `/data/tmp/T007/final/`. Fixed-history prompts reproduce the M06
+hashes; deterministic cache output differs in all 800 client rounds and is not
+real Gemma4 output. This serial mechanism reproduction does not model server
+concurrent scheduling. The initial diagnostic capacities and incorrect
+zero-component-eviction gate are retained but excluded from final conclusions.
 
 ## Remaining
-Matrix completion, combined final correctness run, report/diff/tag, and final
-worktree/resource audit.
+Fixed candidate and independent annotated tag are recorded in the final review
+bundle. Serial replay does not establish production concurrent scheduling.

@@ -1,43 +1,42 @@
 # Plan — T007-B real-capacity C-8 reproduction
 
-Status: ACTIVE — correcting the expanded control capacities after the first
-control cell exposed Full/SWA eviction.
+Status: COMPLETE (2026-12-15)
 
-## Established
-- Baseline is `8615b742d19760796fa2e989a3d9facbcbf9ac55`.
-- WIP implementation is pushed through `57db46ac57`; parameterized `_swa_cache`
-  keeps logical Full/SWA capacities while using one-dimensional CPU KV tensors.
-- The exact two-client oracle passed earlier: branch A Full/joint=1,279 and
-  branch B=1,024, accounting for the last generated token lacking KV until a
-  later forward. The fixed-history prompt hash reconstruction passed all 800
-  records before the cache-generation stream was separated.
-- The parameterized fixture verified page=1, slot window/retention=1,023,
-  Full=1,123,829, SWA=40,960, 40 usable request rows (plus the reserved row 0),
-  and 32,768 context.
-- M06 `fixed_history_tokens` drives the client prompt history but does not
-  describe response token IDs held in the server cache. The current driver
-  keeps these streams separate. Its prompt-side stream reproduces M06 hashes;
-  its deterministic cached output stream is a simulation, not actual Gemma4
-  generations.
-- Latest fixed-history hash test passed 1/1 after stream separation. The exact
-  oracle and configuration tests need one final combined run after code freeze.
-- Initial diagnostic A at 2,000,000 Full / 1,000,000 SWA completed all 800
-  requests but evicted 12,750 Full and 24,010 SWA tokens; final availability was
-  794,997 / 817. This is direct evidence those capacities were not sufficient.
-  Its artifact is retained at
-  `/data/tmp/T007/T007-B-capacity-matrix-20261215T1940Z/A-full-and-swa-sufficient.json`
-  and is excluded from the final four-cell comparison.
+## Result
+- The production Rust TreeCore CPU experiment ran all four 40-client ×
+  20-round cells, 800 requests per cell, in the M06 L1 global send order.
+  Every prompt hash matched the existing fixture. The final exact oracle,
+  config and fixture tests passed 3/3.
+- Aggregate Oracle/Full/joint/SWA-contiguous tokens: A
+  9,533,440/9,533,447/9,533,447/777,487; B
+  9,533,440/9,533,447/16/16; C
+  9,533,440/9,533,447/9,533,447/777,487; D
+  9,533,440/9,533,447/16/16. Full/SWA component values evicted: A 0/0,
+  B 202,980/5,948,628, C 94,095/94,095, D 202,980/5,948,628.
+- B/D first failed at send 40 (client 0, round 1): Oracle 1,024, Full hit
+  1,024, SWA contiguous 1, joint prefix 1. The final Inspector trace records
+  the prompt path before and after 39 other requests: node 2 kept its 1,023
+  Full values but lost all 1,023 SWA values; node 3 retained one Full/SWA value.
+  A/C had no Oracle failure. Raw lock, LRU, node-value, eviction and pool
+  evidence is retained in the review bundle.
+- Sufficient controls had at least 32,768 free tokens after every request:
+  A Full/SWA minima 10,782,247/10,976,807; B Full 10,985,227; C SWA
+  11,055,336. The other pool can evict shared-node values, so component-value
+  eviction totals are not themselves proof that the enlarged pool was short.
+  The initial zero-component-eviction gate was incorrect and remains preserved
+  as a diagnostic artifact alongside the corrected headroom gate.
+- M06 fixed-history tokens reproduce the prompts; cache outputs use a separate
+  deterministic stream and differ in all 800 client rounds. They are not real
+  Gemma4 generations. The deterministic serial mechanism replay does not
+  establish production concurrent-scheduler behavior.
 
-## Active frontier
-- The initial run was stopped after A showed the “sufficient” capacities were
-  too small; its supervisor and Python process were reaped. GPU returned to
-  1 MiB/0%, port 31690 and GPU lock are clear.
-- Corrected matrix is prepared under
-  `/data/tmp/T007/T007-B-capacity-matrix-20261215T1945Z/`.
-- Conditions: A Full/SWA 12,000,000/12,000,000; B 12,000,000/40,960; C
-  1,123,829/12,000,000; D 1,123,829/40,960. A/B/C separately gate zero
-  evictions in each declared sufficient pool.
-- Next: inspect terminal output/artifacts once; repair any lifecycle mismatch
-  while preserving measured failures, rerun remaining incomplete cells only
-  when no duplicate process is active, then produce final four-cell report,
-  full diff and independent annotated tag.
+## Evidence
+- Full four-cell records: `/data/tmp/T007/T007-B-capacity-matrix-20261215T1945Z/`.
+- Final B/D path snapshots: `/data/tmp/T007/T007-B-causal-path-20261215T2010Z/`.
+- Summary, report, test log and full baseline diff: `/data/tmp/T007/final/`.
+- Baseline: `8615b742d19760796fa2e989a3d9facbcbf9ac55`.
+- Code is under `runs/T007-B-cpu-capacity-reproduction/` in this Goal folder.
+
+## Remaining
+None. No GPU work, M06 benchmark rerun, production policy change, or unrelated
+investigation was performed.
