@@ -3080,8 +3080,18 @@ def _swa_cache(
     ring=False,
     request_window=False,
     component_registry_override=None,
+    full_capacity: int = 64,
+    swa_capacity: int = 64,
+    max_num_reqs: int = 4,
+    max_context_len: int = 64,
+    physical_head_dim: int = 8,
 ):
-    """A real UnifiedRadixCache and SWA allocator, defaulting to the Rust core."""
+    """A real UnifiedRadixCache and SWA allocator, defaulting to the Rust core.
+
+    Pool capacities are independently configurable for CPU lifecycle reproductions.
+    ``physical_head_dim`` keeps the backing tensor small while allocator slot counts
+    retain their logical production values.
+    """
     from sglang.srt.mem_cache.allocator.swa import SWATokenToKVPoolAllocator
     from sglang.srt.mem_cache.memory_pool import ReqToTokenPool
     from sglang.srt.mem_cache.swa_memory_pool import SWAKVPool
@@ -3092,15 +3102,18 @@ def _swa_cache(
         ServerArgs(model_path="dummy", page_size=page_size)
     )
     req_to_token_pool = ReqToTokenPool(
-        size=4, max_context_len=64, device="cpu", enable_memory_saver=False
+        size=max_num_reqs,
+        max_context_len=max_context_len,
+        device="cpu",
+        enable_memory_saver=False,
     )
     kv_pool = SWAKVPool(
-        size=64,
-        size_swa=64,
+        size=full_capacity,
+        size_swa=swa_capacity,
         page_size=page_size,
         dtype=torch.bfloat16,
         head_num=1,
-        head_dim=8,
+        head_dim=physical_head_dim,
         swa_attention_layer_ids=[0],
         full_attention_layer_ids=[1],
         device="cpu",
@@ -3111,8 +3124,8 @@ def _swa_cache(
         # Stand-in for DeepSeek-V4.1's encoder-replay request window.
         kv_pool.request_window = object()
     allocator = SWATokenToKVPoolAllocator(
-        size=64,
-        size_swa=64,
+        size=full_capacity,
+        size_swa=swa_capacity,
         page_size=page_size,
         dtype=torch.bfloat16,
         device="cpu",
