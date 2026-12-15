@@ -33,11 +33,14 @@ capacities and production Rust TreeCore behavior.
 ## Result
 WIP commit `57db46ac57` is pushed. Exact oracle and fixture hash tests passed in
 prior iterations; the latest separated-stream fixture hash test passed 1/1.
-Current matrix run is active at
-`/data/tmp/T007/T007-B-capacity-matrix-20261215T1940Z/` (supervisor PID 492269,
-driver PID 492271). The benchmark's fixed-history prompt RNG is reproduced
-exactly; cached server generation uses a distinct deterministic simulation
-because historical response IDs are unavailable.
+The M06 fixed-history prompt RNG reproduces all 800 hashes; cached server
+generation uses a distinct deterministic simulation because historical
+response IDs are unavailable. The initial 2,000,000/1,000,000 nominally
+sufficient A cell evicted 12,750 Full and 24,010 SWA tokens. That diagnostic
+artifact is preserved, and the run was stopped before interpreting B/C/D. A
+corrected four-cell matrix is prepared at
+`/data/tmp/T007/T007-B-capacity-matrix-20261215T1945Z/` with 12,000,000-token
+Full and SWA control pools and explicit per-pool no-eviction gates.
 
 ## Remaining
 Matrix completion, combined final correctness run, report/diff/tag, and final

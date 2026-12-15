@@ -1,6 +1,7 @@
 # Plan — T007-B real-capacity C-8 reproduction
 
-Status: ACTIVE — CPU capacity matrix running.
+Status: ACTIVE — correcting the expanded control capacities after the first
+control cell exposed Full/SWA eviction.
 
 ## Established
 - Baseline is `8615b742d19760796fa2e989a3d9facbcbf9ac55`.
@@ -20,13 +21,22 @@ Status: ACTIVE — CPU capacity matrix running.
   generations.
 - Latest fixed-history hash test passed 1/1 after stream separation. The exact
   oracle and configuration tests need one final combined run after code freeze.
+- Initial diagnostic A at 2,000,000 Full / 1,000,000 SWA completed all 800
+  requests but evicted 12,750 Full and 24,010 SWA tokens; final availability was
+  794,997 / 817. This is direct evidence those capacities were not sufficient.
+  Its artifact is retained at
+  `/data/tmp/T007/T007-B-capacity-matrix-20261215T1940Z/A-full-and-swa-sufficient.json`
+  and is excluded from the final four-cell comparison.
 
 ## Active frontier
-- Four serial CPU cells are running under `/data/tmp/T007/T007-B-capacity-matrix-20261215T1940Z/`.
-- Supervisor PID 492269, Python PID 492271, bounded at 7,200 seconds with 60
-  seconds cleanup; CUDA hidden and GPU observed at 1 MiB/0%.
-- Conditions: A Full/SWA 2,000,000/1,000,000; B 2,000,000/40,960; C
-  1,123,829/1,000,000; D 1,123,829/40,960.
+- The initial run was stopped after A showed the “sufficient” capacities were
+  too small; its supervisor and Python process were reaped. GPU returned to
+  1 MiB/0%, port 31690 and GPU lock are clear.
+- Corrected matrix is prepared under
+  `/data/tmp/T007/T007-B-capacity-matrix-20261215T1945Z/`.
+- Conditions: A Full/SWA 12,000,000/12,000,000; B 12,000,000/40,960; C
+  1,123,829/12,000,000; D 1,123,829/40,960. A/B/C separately gate zero
+  evictions in each declared sufficient pool.
 - Next: inspect terminal output/artifacts once; repair any lifecycle mismatch
   while preserving measured failures, rerun remaining incomplete cells only
   when no duplicate process is active, then produce final four-cell report,

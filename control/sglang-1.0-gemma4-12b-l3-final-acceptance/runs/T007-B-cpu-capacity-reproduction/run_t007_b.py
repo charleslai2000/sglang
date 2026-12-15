@@ -597,9 +597,9 @@ def main():
     if args.oracle_only:
         return
     conditions = [
-        ("A-full-and-swa-sufficient", 2_000_000, 1_000_000),
-        ("B-full-sufficient-swa-40960", 2_000_000, SWA_PROD),
-        ("C-full-1123829-swa-sufficient", FULL_PROD, 1_000_000),
+        ("A-full-and-swa-sufficient", 12_000_000, 12_000_000),
+        ("B-full-sufficient-swa-40960", 12_000_000, SWA_PROD),
+        ("C-full-1123829-swa-sufficient", FULL_PROD, 12_000_000),
         ("D-full-1123829-swa-40960", FULL_PROD, SWA_PROD),
     ]
     summaries = []
@@ -609,12 +609,34 @@ def main():
         target = args.out / f"{name}.json"
         target.write_text(json.dumps(summary, indent=2) + "\n")
     (args.out / "summary.json").write_text(json.dumps(summaries, indent=2) + "\n")
-    sufficient = summaries[0]
-    if sufficient["full_evicted_tokens"] or sufficient["swa_evicted_tokens"]:
-        raise AssertionError(
-            "the independently enlarged capacity control evicted cached capacity: "
-            f"Full={sufficient['full_evicted_tokens']} SWA={sufficient['swa_evicted_tokens']}"
-        )
+    gates = [
+        {
+            "condition": "A-full-and-swa-sufficient",
+            "pool": "Full",
+            "evicted_tokens": summaries[0]["full_evicted_tokens"],
+        },
+        {
+            "condition": "A-full-and-swa-sufficient",
+            "pool": "SWA",
+            "evicted_tokens": summaries[0]["swa_evicted_tokens"],
+        },
+        {
+            "condition": "B-full-sufficient-swa-40960",
+            "pool": "Full",
+            "evicted_tokens": summaries[1]["full_evicted_tokens"],
+        },
+        {
+            "condition": "C-full-1123829-swa-sufficient",
+            "pool": "SWA",
+            "evicted_tokens": summaries[2]["swa_evicted_tokens"],
+        },
+    ]
+    for gate in gates:
+        gate["passed"] = gate["evicted_tokens"] == 0
+    (args.out / "capacity-gates.json").write_text(json.dumps(gates, indent=2) + "\n")
+    failed = [gate for gate in gates if not gate["passed"]]
+    if failed:
+        raise AssertionError(f"expanded-pool no-eviction gates failed: {failed}")
 
 
 if __name__ == "__main__":
