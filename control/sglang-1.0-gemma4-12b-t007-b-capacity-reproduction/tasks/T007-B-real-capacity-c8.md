@@ -1,6 +1,6 @@
 # T007-B — Real-capacity C-8 cache lifecycle reproduction
 
-Status: ACTIVE  
+Status: ACTIVE
 Work area: experiments
 
 ## Objective
