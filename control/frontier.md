@@ -9,6 +9,8 @@
   - review diff: `control/sglang-1.0-gemma4-12b-l3-async-prefetch-overlap/runs/T002-SWA-DIRECT-READ.diff` (SHA-256 `4b6a5bcc372034bb82aa42124b22ed22ffbbf3d78982af7975e35c958f96781d`)
   - report: `control/sglang-1.0-gemma4-12b-l3-async-prefetch-overlap/runs/T002-FINAL-EVIDENCE-20261214.md`; raw `/data/tmp/l3-async-prefetch-overlap-20261212/t002-serving-ab-20261214T200000Z/`
   - task: `control/sglang-1.0-gemma4-12b-l3-async-prefetch-overlap/tasks/T002-extent-swa-direct-read.md`
+- T003 C-8 concurrency A/B for Extent SWA direct-read — DONE (2026-12-15), descriptive traced single pair; no C-8 improvement demonstrated. Matched ordered request hashes and 800/800 success in both arms. Direct-on vs off throughput 0.1963 vs 0.2140 req/s (−8.28%), average latency 198.68 vs 183.54 s, average TTFT 114.09 vs 77.46 s; TPOT was lower (0.3317 vs 0.4160 s). Cache-hit rates differed (0.1582 vs 0.2361); `SGLANG_HICACHE_EXTENT_IO_TRACE=1` was active in both, and event counts do not prove optimized dispatch (NOT VERIFIED). One pair and tracing/source differences prevent causal conclusions; no physical-media inference.
+  - task/results: `control/sglang-1.0-gemma4-12b-l3-async-prefetch-overlap/tasks/T003-c8-direct-swa-concurrency.md`; raw artifacts `/data/tmp/l3-async-prefetch-overlap-20261212/t003-c8-concurrency-20261214T224700Z/`; services and GPU resources cleaned up.
 
 ## sglang-1.0-gemma4-12b-l3-recovery-reliability
 - T001 Recovery reliability and wait_complete stall — COMPLETE (2026-12-11); M02/M03/M04 frozen.
