@@ -542,6 +542,10 @@ class T007BOracle(TestCase):
         fixture, _ = build_fixture()
         self.assertEqual(len(fixture), CLIENTS * ROUNDS)
         self.assertEqual(
+            sum(row["cache_output_differs_from_fixed_history"] for row in fixture),
+            CLIENTS * ROUNDS,
+        )
+        self.assertEqual(
             {client: sum(x["client"] == client for x in fixture) for client in range(CLIENTS)},
             {client: ROUNDS for client in range(CLIENTS)},
         )
