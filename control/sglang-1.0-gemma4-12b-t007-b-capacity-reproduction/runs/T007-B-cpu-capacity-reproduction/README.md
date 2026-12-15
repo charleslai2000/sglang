@@ -1,7 +1,8 @@
 # T007-B CPU capacity reproduction
 
-Status: ACTIVE; the initial scaffold was expanded after the exact single-client
-oracle and 800-record fixture hash check passed.
+Status: COMPLETE for the CPU serial mechanism reproduction. The four cells
+completed 800 requests each; final results and evidence limits are in the
+T007 review bundle under `/data/tmp/T007/final/`.
 
 The experiment uses `_swa_cache` with a 1-token page, 1,023-token SWA window,
 independent Full/SWA logical pool capacities, 40 request rows, and 32,768-token
@@ -20,6 +21,14 @@ stream for simulated server generations cached by the lifecycle. These are
 neither the same as each other nor actual Gemma4 response tokens. No GPU or
 production runtime policy changes are part of this experiment.
 
-The expanded control capacities are Full=12,000,000 and SWA=12,000,000 tokens.
+The four cells found Full-only hits of 9,533,447 tokens in every condition.
+With SWA=12,000,000, joint reuse was 9,533,447 tokens and no Oracle failure
+occurred. With SWA=40,960, joint reuse was 16 tokens; the first Oracle failure
+was client 0, round 1, in both Full-capacity settings. Full and SWA component
+evictions are separately recorded; shared-tree eviction can free values from
+the other pool even when that pool has ample capacity. The serial result
+isolates cache-capacity behavior and does not establish service-side concurrent
+scheduling behavior.
+
 An initial 2,000,000/1,000,000 control was shown to be too small and is retained
-only as a diagnostic run; do not treat it as one of the four final conditions.
+only as a diagnostic run; it is not one of the four final conditions.

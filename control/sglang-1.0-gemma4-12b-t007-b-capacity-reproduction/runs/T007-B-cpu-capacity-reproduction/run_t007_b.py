@@ -124,6 +124,7 @@ def build_fixture() -> tuple[list[dict], list[dict]]:
     }
     offsets = {i: i * (ROUNDS - 1) for i in range(CLIENTS)}
     outputs: dict[tuple[int, int], list[int]] = {}
+    fixed_history_outputs: dict[tuple[int, int], list[int]] = {}
     prompts: dict[tuple[int, int], list[int]] = {}
     for client in range(CLIENTS):
         for round_id in range(ROUNDS):
@@ -132,6 +133,7 @@ def build_fixture() -> tuple[list[dict], list[dict]]:
                 fixed_history_rngs[client].randrange(1000, 200000)
                 for _ in range(OUTPUT_LEN)
             ]
+            fixed_history_outputs[client, round_id] = fixed_history_output
             generated = [
                 simulated_output_rngs[client].randrange(1000, 200000)
                 for _ in range(OUTPUT_LEN)
@@ -172,7 +174,7 @@ def build_fixture() -> tuple[list[dict], list[dict]]:
                 if round_id == 0
                 else max(0, len(prompt) - PROMPT_LEN - OUTPUT_LEN),
                 "cache_output_differs_from_fixed_history": (
-                    generated != fixed_history_output
+                    generated != fixed_history_outputs[client, round_id]
                 ),
             }
         )
