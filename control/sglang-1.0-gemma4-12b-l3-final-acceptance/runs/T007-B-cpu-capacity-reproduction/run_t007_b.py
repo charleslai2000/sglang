@@ -208,6 +208,9 @@ def path_snapshot(cache, node_id) -> list[dict]:
     path = []
     node = node_id
     while node is not None and node != root:
+        if not core.contains_node(node):
+            path.append(node_snapshot(cache, node))
+            break
         path.append(node_snapshot(cache, node))
         node = core.get_parent_node_id(node)
     return path
@@ -300,6 +303,7 @@ def run_request(
 
     def capture_match(params):
         nonlocal prior_node_before_match, prior_pool_before_match
+        nonlocal prior_prompt_path_before_match
         if prior_node_id is not None:
             prior_node_before_match = node_snapshot(cache, prior_node_id)
             prior_pool_before_match = pool_snapshot(cache, allocator)
