@@ -116,6 +116,8 @@ def build_native_cache(budget_bytes: int = BYTE_BUDGET):
         raise AssertionError(
             f"sized arena+fixed={sized.total_bytes + sized.fixed_bytes}, budget={budget_bytes}"
         )
+    if sized.total_bytes % 4_096 != 0:
+        raise AssertionError(f"arena size is not aligned to the sizing quantum: {sized.total_bytes}")
     # Use the production storage constructor with the production sized plan.
     from sglang.srt.mem_cache.kv.build import UnifiedBuildContext
 
@@ -197,6 +199,7 @@ def build_native_cache(budget_bytes: int = BYTE_BUDGET):
         "max_running_requests": sized.max_running_requests,
         "sink_bytes": plan.sink_bytes(),
         "alignment_bytes": 4096,
+        "arena_alignment_remainder": allocator.arena.total_bytes % 4_096,
         "decode_retirement_interval": 128,
         "decode_retirement_semantics": "production pre-decode interval; last sampled output token has no KV",
         "allocator_class": type(allocator).__name__,
