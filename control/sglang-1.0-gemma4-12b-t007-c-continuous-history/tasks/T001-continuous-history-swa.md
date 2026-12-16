@@ -13,7 +13,14 @@ Determine how continuous generated history and prompt-only finished release chan
 
 ## Completion
 - [ ] Reuse R1 D as A and run B/C/D with identical 800 prompt hashes and send order.
-- [ ] Exact two-round oracle and prompt-only release preservation/freeing assertions pass.
+- [x] Exact two-round oracle and prompt-only release preservation/freeing assertions pass.
 - [ ] Per-round Full/joint reuse, separate same-client/cross-client oracle counts, eviction/shortfall, and first-failure evidence are recorded.
 - [ ] Generated retained branches, temporary decode allocations, and historical SWA-window loss are distinguished.
 - [ ] One Markdown under `/data/tmp/T007/` contains results, R1-relative full diff, commit/tag, and remote status.
+
+## Result
+The CPU driver correctness suite passed 5 tests. The release semantic gate directly observed the prompt values retained, 255 decode-owned tokens released, no Full-trie prefix beyond the prompt, and lock/request-row return. B/C/D matrix is running from WIP commit `9ab6b9e2e8`; A will reuse the frozen R1 D output.
+
+## Remaining
+- Finish and audit B/C/D matrix artifacts, first mismatch and capacity/occupancy classification.
+- Build the single report, commit/push final candidate, create independent annotated tag, and verify remote refs.
