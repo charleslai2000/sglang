@@ -321,9 +321,9 @@ def main():
         "page_size": cache.page_size,
         "mru_experiment_env": os.environ.get(switch, "<unset>"),
     }
-    import sglang.srt.mem_cache.rust_tree_core.mem_cache as rust_mem_cache
-
-    binary_path = Path(rust_mem_cache.__file__).resolve()
+    # The fixture installs RustUnifiedTreeCoreInspector, whose selected binding
+    # (including the inspection feature) is the binary executing this tree.
+    binary_path = Path(cache.tree_core._bindings.__file__).resolve()
     runtime_config["rust_binary_path"] = str(binary_path)
     runtime_config["rust_binary_sha256"] = hashlib.sha256(binary_path.read_bytes()).hexdigest()
 

@@ -451,6 +451,7 @@ class RustUnifiedTreeCore(UnifiedTreeCoreInterface):
             mamba_host_hit_length=result.mamba_host_hit_length,
             mamba_branching_seqlen=result.mamba_branching_seqlen,
             full_kv_hit_length=result.full_kv_hit_length,
+            swa_match_end_mru_suppressed=result.swa_match_end_mru_suppressed,
             cache_actions=self._cache_actions_from_tagged(result.cache_actions),
         )
 

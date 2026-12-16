@@ -396,6 +396,8 @@ class MatchResult(NamedTuple):
     # its device pool: by tree slot id inside the tree, by sub-pool name once
     # the cache hands the match out (`with_window_hits_by_sub_pool`).
     window_host_hit_lengths: Mapping[ComponentType | str, int] = MappingProxyType({})
+    # Default-off TreeCore experiment evidence; ordinary callers receive False.
+    swa_match_end_mru_suppressed: bool = False
 
     def with_window_hits_by_sub_pool(
         self, sub_pool_of_slot: Callable[[ComponentType], str]
