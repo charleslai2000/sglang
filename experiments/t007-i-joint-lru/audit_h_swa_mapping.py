@@ -83,6 +83,16 @@ def main():
 
     cache, allocator, runtime = h.build_native_cache()
     core = cache.tree_core
+    binary = Path(core._bindings.__file__).resolve()
+    binary_sha256 = hashlib.sha256(binary.read_bytes()).hexdigest()
+    frozen_h = json.loads(
+        Path("/data/tmp/T007/T007-H-20261216/E-final/E-unified-memory.json").read_text()
+    )
+    expected_binary_sha256 = frozen_h["runtime"]["rust_binary_sha256"]
+    if binary_sha256 != expected_binary_sha256:
+        raise AssertionError(
+            f"focused H replay Inspector differs from frozen H: {binary_sha256} != {expected_binary_sha256}"
+        )
     swa_band = allocator.swa_attn_allocator
     full_band = allocator.full_attn_allocator
     swa_ct = h.d.ComponentType.SWA
@@ -310,6 +320,9 @@ def main():
         "request_count": len(rows),
         "identities_match_frozen_prefix": identity(rows) == identity(frozen),
         "runtime": runtime,
+        "rust_binary": str(binary),
+        "rust_binary_sha256": binary_sha256,
+        "matches_frozen_h_inspector": binary_sha256 == expected_binary_sha256,
         "focused_scene": focused,
         "swa_device_pack_calls": len(pack_events),
         "swa_device_pack_tree_ref_mapping_changes": sum(e["tree_ref_mapping_change_count"] for e in pack_events),
