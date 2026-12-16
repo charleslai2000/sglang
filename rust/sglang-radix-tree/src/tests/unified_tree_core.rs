@@ -45,6 +45,60 @@ fn t007_f_match_end_mru_gate_uses_token_lengths_and_exact_boundaries() {
         3, 3, 3, window, page,
     ));
 }
+
+#[test]
+fn t007_f_match_end_mru_switch_preserves_or_refreshes_the_swa_order() {
+    fn populated_core(experiment: bool) -> (UnifiedTreeCore<Vec<i64>>, Vec<NodeIdx_>) {
+        let mut tc = swa_match_core(/* window = */ 2);
+        tc.swa_match_end_mru_experiment = experiment;
+        let root = tc.arena.root();
+        let a = tc.add_new_node_(
+            root,
+            vec![1, 2],
+            &Tensor::from_slice(&[10i64, 11]),
+            0,
+            None,
+        );
+        let b = tc.add_new_node_(
+            a,
+            vec![3],
+            &Tensor::from_slice(&[12i64]),
+            0,
+            None,
+        );
+        let sentinel = tc.add_new_node_(
+            root,
+            vec![9],
+            &Tensor::from_slice(&[19i64]),
+            0,
+            None,
+        );
+        for node in [a, b, sentinel] {
+            set_swa_device_and_list(&mut tc, node);
+        }
+        (tc, vec![sentinel, b, a])
+    }
+
+    // With W=2, P=1, the key has exactly three unmatched suffix atoms.
+    let key = vec![1, 2, 3, 4, 5, 6];
+    let (mut off, initial) = populated_core(false);
+    let off_result = off.match_prefix(&match_params(&key));
+    assert!(!off_result.swa_match_end_mru_suppressed);
+    assert_eq!(off.device_lru_list(SWA).iter().collect::<Vec<_>>(), {
+        let mut expected = initial.clone();
+        expected.rotate_left(1);
+        expected
+    });
+
+    let (mut on, initial) = populated_core(true);
+    let on_result = on.match_prefix(&match_params(&key));
+    assert!(on_result.swa_match_end_mru_suppressed);
+    assert_eq!(on.device_lru_list(SWA).iter().collect::<Vec<_>>(), initial);
+
+    let (mut short, _) = populated_core(true);
+    let short_result = short.match_prefix(&match_params(&key[..5].to_vec()));
+    assert!(!short_result.swa_match_end_mru_suppressed);
+}
 use crate::components::{ComponentSet, FULL, Family, MAMBA, SWA, native_family};
 use crate::node::{NodeAccessError, ValueSlotIdx};
 use crate::test_utils::{accumulate_step, action_kinds, expect_action, matched_device_indices};
