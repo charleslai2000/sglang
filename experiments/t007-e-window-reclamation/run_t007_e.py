@@ -167,6 +167,8 @@ def analyze_windows(snap, endpoint_specs, window):
             "path_tokens_present": matched,
             "resident_window_tokens": len(covered_positions),
             "unique_physical_slots": len(slots),
+            "matched_path_node_ids": [node_id for node_id, _, _ in path],
+            "resident_physical_slot_ids": sorted(slots),
             "missing_or_tombstoned_window_positions": max(0, len(tokens) - start - len(covered_positions)),
         }
         endpoints.append(owner)
@@ -196,6 +198,9 @@ def analyze_windows(snap, endpoint_specs, window):
         "endpoints": endpoints,
         "per_endpoint": per_endpoint,
         "required_window_union_unique_physical_slots": len(required_ids),
+        "endpoint_window_token_positions": sum(x["tokens_in_window"] for x in per_endpoint.values()),
+        "endpoint_window_resident_positions": sum(x["resident_window_tokens"] for x in per_endpoint.values()),
+        "endpoint_window_missing_positions": sum(x["missing_or_tombstoned_window_positions"] for x in per_endpoint.values()),
         "resident_unique_physical_slots": len(resident),
         "resident_slots_shared_by_multiple_endpoints": sum(
             len(owners) > 1 for owners in endpoint_owners.values()
@@ -292,6 +297,16 @@ def main():
     cache, allocator = d.build_cache(full, swa)
     if allocator._size_full != full or allocator._size_swa != swa:
         raise AssertionError("replay logical capacities differ from frozen E/F")
+    from sglang.srt.environ import envs
+
+    runtime_config = {
+        "out_of_window_slot_freeing_enabled": envs.SGLANG_OPT_UNIFIED_CACHE_FREE_OUT_OF_WINDOW_SLOTS.get(),
+        "tree_core_backend_class": type(cache.tree_core).__name__,
+        "tree_core_mro": [cls.__name__ for cls in type(cache.tree_core).__mro__],
+        "actual_window": cache.components[ComponentType.SWA].slot.window,
+        "retained_window": dict(cache.window_lengths()),
+        "page_size": cache.page_size,
+    }
 
     evictions = []
     context = {"item": fixture[0], "prior_items": []}
@@ -319,6 +334,21 @@ def main():
         )
         snap["capacity_conservation"] = validate_conservation(snap)
         stages.append(snap)
+        return snap
+
+    def enrich_snapshot(snap):
+        item = state["item"]
+        snap["window_analysis"] = analyze_windows(
+            snap,
+            _endpoints_for_state(
+                fixture,
+                through_send=item["send_position"],
+                current_send=item["send_position"],
+                stage=snap["stage"],
+            ),
+            d.WINDOW,
+        )
+        snap["capacity_conservation"] = validate_conservation(snap)
         return snap
 
     real_init_next_round = d.Req.init_next_round_input
@@ -417,18 +447,19 @@ def main():
         if should_capture:
             first_pressure_sends.add(item["send_position"])
         before = (
-            snapshot(cache, allocator, req=state["req"], item=item, stage="before_evict_for_alloc")
+            enrich_snapshot(snapshot(cache, allocator, req=state["req"], item=item, stage="before_evict_for_alloc"))
             if should_capture
             else None
         )
         result = original_evict_for_alloc(demand)
         after = (
-            snapshot(cache, allocator, req=state["req"], item=item, stage="after_evict_for_alloc")
+            enrich_snapshot(snapshot(cache, allocator, req=state["req"], item=item, stage="after_evict_for_alloc"))
             if should_capture
             else None
         )
         if not should_capture:
             return result
+        stages.extend((before, after))
         before_ids = {int(node): row for node, row in before["nodes"].items()}
         after_ids = {int(node): row for node, row in after["nodes"].items()}
         changed = []
@@ -464,6 +495,7 @@ def main():
             state["decode_retire_count"] = 0
             if item["send_position"] in (41, 42):
                 capture("pre_pressure")
+            before_events = len(evictions)
             prior = previous.get(item["client"])
             row = d.run_request(
                 cache,
@@ -475,8 +507,11 @@ def main():
                 checkpoint_on_finish=True,
             )
             state["req"] = None
-            row["full_evicted_since_prior"] = 0
-            row["swa_evicted_since_prior"] = 0
+            request_events = evictions[before_events:]
+            row["full_evicted_since_prior"] = sum(e["full_evicted"] for e in request_events)
+            row["swa_evicted_since_prior"] = sum(
+                sum(e["window_evicted"].values()) for e in request_events
+            )
             rows.append(row)
             previous[item["client"]] = {
                 "match_node_id": row["finish_node_id"],
@@ -494,6 +529,7 @@ def main():
         "condition": args.condition,
         "source_baseline": "4782dae8da50d2efb22f827e1d6ad0290338b223",
         "capacity": {"full": full, "swa": swa},
+        "runtime_config": runtime_config,
         "window": d.WINDOW,
         "page_size": d.PAGE,
         "chunk": d.CHUNK,
@@ -521,6 +557,42 @@ def main():
             "swa_available": allocator.swa_available_size(),
         },
     }
+    source_path = Path("/data/tmp/T007/T007-D-20261216/cells") / (
+        "fixed-52480/fixed-52480.json"
+        if args.condition == "E"
+        else "continuous-52480/continuous-52480.json"
+    )
+    source = json.loads(source_path.read_text())
+    source_rows = source["requests"][: len(rows)]
+    source_validation = []
+    for actual, expected in zip(rows, source_rows):
+        fields = ("send_position", "client", "round", "prompt_len", "prompt_sha", "oracle_tokens", "full_hit_tokens", "joint_prefix_tokens")
+        differences = {key: [actual.get(key), expected.get(key)] for key in fields if actual.get(key) != expected.get(key)}
+        source_validation.append({"send_position": actual["send_position"], "matches_frozen_T007D": not differences, "differences": differences})
+    if not all(row["matches_frozen_T007D"] for row in source_validation):
+        raise AssertionError("bounded replay diverges from frozen T007-D E/F rows")
+    result["frozen_T007D_source"] = str(source_path)
+    result["frozen_T007D_source_matches"] = sum(row["matches_frozen_T007D"] for row in source_validation)
+    result["frozen_T007D_source_validation"] = source_validation
+    for victim in victim_diffs:
+        send = victim["send_position"]
+        before = next(s for s in stages if s["send_position"] == send and s["stage"] == "before_evict_for_alloc")
+        after = next(s for s in stages if s["send_position"] == send and s["stage"] == "after_evict_for_alloc")
+        changed_ids = {change["node_id"] for change in victim["changed_nodes"]}
+        damaged = {}
+        for owner, before_stats in before["window_analysis"]["per_endpoint"].items():
+            path_ids = set(before_stats["matched_path_node_ids"])
+            if not (path_ids & changed_ids):
+                continue
+            after_stats = after["window_analysis"]["per_endpoint"].get(owner)
+            if after_stats is not None and before_stats["resident_window_tokens"] > after_stats["resident_window_tokens"]:
+                damaged[owner] = {
+                    "resident_window_tokens_before": before_stats["resident_window_tokens"],
+                    "resident_window_tokens_after": after_stats["resident_window_tokens"],
+                    "lost_tokens": before_stats["resident_window_tokens"] - after_stats["resident_window_tokens"],
+                    "victim_path_nodes": sorted(path_ids & changed_ids),
+                }
+        victim["damaged_endpoint_windows"] = damaged
     output = args.out / f"{args.condition}-send0-42.json"
     output.write_text(json.dumps(result, indent=2) + "\n")
     print(output)
