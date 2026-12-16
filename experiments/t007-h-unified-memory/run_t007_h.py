@@ -360,6 +360,26 @@ def _node_digest(core, node_id):
     }
 
 
+def _compact_path(path):
+    """Drop slot arrays while retaining the Full/SWA ownership evidence."""
+    compact = []
+    for node in path:
+        row = {"node_id": node.get("node_id"), "present": node.get("present", False)}
+        for name in ("full", "swa"):
+            value = node.get(name)
+            row[f"{name}_value_count"] = 0 if value is None else len(value)
+            row[f"{name}_value_sha256"] = (
+                None
+                if value is None
+                else hashlib.sha256(",".join(map(str, value)).encode()).hexdigest()[:16]
+            )
+            row[f"{name}_device_lock"] = node.get(f"{name}_device_lock")
+            row[f"{name}_in_lru"] = node.get(f"{name}_in_lru")
+            row[f"{name}_lru_rank"] = node.get(f"{name}_lru_rank")
+        compact.append(row)
+    return compact
+
+
 def _mapping_reconcile(cache, allocator):
     core = cache.tree_core
     slots = {"full": set(), "swa": set()}
@@ -866,10 +886,32 @@ def main():
             intervening_victims,
             row,
         ) if row["joint_prefix_tokens"] < row["oracle_tokens"] else None
+        if miss_cause is not None:
+            required_path_ids = {
+                int(node["node_id"])
+                for node in prior_path_at_release
+                if node.get("present")
+            }
+            row["direct_causal_context"] = {
+                "prior_request": None
+                if prior is None
+                else {
+                    "send_position": prior["send_position"],
+                    "round": prior["round"],
+                },
+                "prior_finish_path_after_release": _compact_path(prior_path_at_release),
+                "victims_on_prior_path_before_current_match": [
+                    event
+                    for event in intervening_victims
+                    if event.get("node_id") in required_path_ids
+                ],
+            }
         residency = _native_residency(cache, allocator)
         if residency["budget_bytes"] > BYTE_BUDGET:
             raise AssertionError("runtime arena plus fixed allocations exceeded the frozen byte budget")
         previous[item["client"]] = {
+            "send_position": item["send_position"],
+            "round": item["round"],
             "match_node_id": row["finish_node_id"],
             "finish_node_id": row["finish_node_id"],
             "prompt_node_id": row["prompt_node_id"],
@@ -884,6 +926,7 @@ def main():
                 "full_hit_tokens", "joint_prefix_tokens", "oracle_fraction", "joint_input_fraction",
                 "full_evicted_since_prior", "swa_evicted_since_prior",
                 "decode_owned_tokens_after_release", "lock_returned_after_release",
+                "direct_causal_context",
             )
         })
         rows[-1]["resident_full_tree_tokens"] = residency["tree_full_tokens"]
