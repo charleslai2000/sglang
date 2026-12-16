@@ -7,10 +7,12 @@ import argparse
 import hashlib
 import importlib.util
 import json
+import os
 import sys
 from collections import defaultdict
 from pathlib import Path
 
+os.environ["CUDA_VISIBLE_DEVICES"] = ""
 import torch
 
 ROOT = Path(__file__).resolve().parents[2]
