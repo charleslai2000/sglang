@@ -51,6 +51,7 @@ WINDOW = 1_023
 CHUNK = 2_048
 CLIENTS = 40
 CONTEXT = 32_768
+EXPECTED_H_INSPECTOR_SHA256 = "3126b796911486a2544028593aba3cb74c25c7cc4654ddc4ebabb749ce18d08d"
 M06_HASHES = d.M06_HASHES
 RUN_ROOT = Path("/data/tmp/T007/T007-I-20261216")
 
@@ -171,6 +172,13 @@ def build_native_cache(budget_bytes: int = BYTE_BUDGET):
         raise AssertionError(f"native retained window mismatch: {cache.window_lengths()}")
     if allocator.verify_byte_accounting():
         raise AssertionError(allocator.verify_byte_accounting())
+    rust_binary = Path(cache.tree_core._bindings.__file__).resolve()
+    rust_binary_sha256 = hashlib.sha256(rust_binary.read_bytes()).hexdigest()
+    if rust_binary_sha256 != EXPECTED_H_INSPECTOR_SHA256:
+        raise AssertionError(
+            "T007-H frozen Inspector binary changed: "
+            f"{rust_binary_sha256} != {EXPECTED_H_INSPECTOR_SHA256}"
+        )
     return cache, allocator, {
         "upstream_commit": "168f85b3a1d85935da845cef2dd7fdd777329db1",
         "pool_configurator": "KVCacheConfigurator._unified_config_from_budget",
@@ -198,6 +206,11 @@ def build_native_cache(budget_bytes: int = BYTE_BUDGET):
         "eviction_policy": "joint_lru",
         "evicts_by_joint_lru": cache.evicts_by_joint_lru,
         "supports_joint_eviction": cache.tree_core.supports_joint_eviction,
+        "rust_binary": str(rust_binary),
+        "rust_binary_sha256": rust_binary_sha256,
+        "same_frozen_h_inspector_binary": rust_binary_sha256 == EXPECTED_H_INSPECTOR_SHA256,
+        "full_max_live_tokens": allocator.full_attn_allocator.max_live_tokens,
+        "full_unified_cap_tokens": sized.full_cap_tokens,
         "retained_windows": retained_windows,
         "members": [
             {
@@ -838,9 +851,6 @@ def main():
     if not args.joint_smoke and (args.limit != 800 or args.budget_bytes != BYTE_BUDGET):
         raise ValueError("formal E/F runs require all 800 requests and the frozen H byte budget")
     cache, allocator, runtime = build_native_cache(args.budget_bytes)
-    binary = Path(cache.tree_core._bindings.__file__).resolve()
-    runtime["rust_binary"] = str(binary)
-    runtime["rust_binary_sha256"] = hashlib.sha256(binary.read_bytes()).hexdigest()
     runtime["fixture_order_records"] = len(order)
     runtime["fixture_records"] = len(fixture)
     runtime["fixture_condition"] = args.condition
