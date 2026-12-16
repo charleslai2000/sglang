@@ -514,7 +514,13 @@ def main():
             return real_evict_step(component_type, tracker)
         lru = core.get_component_device_lru_node_ids(component_type)
         ranks = {node: rank for rank, node in enumerate(lru)}
-        ledger_before = core.component_evictable_size(component_type)
+        ledger_before = {
+            str(ct): {
+                "evictable": core.component_evictable_size(ct),
+                "protected": core.component_protected_size(ct),
+            }
+            for ct in (ComponentType.FULL, ComponentType.SWA)
+        }
         selected_before = None
         selected_index = None
         if component_type == ComponentType.SWA and lru:
@@ -548,8 +554,9 @@ def main():
                     "effective_priority": {"policy": "lru", "rank_mru0": selected_index},
                 }
         result = real_evict_step(component_type, tracker)
+        state["active_component"] = str(component_type)
         if component_type == ComponentType.SWA and selected_index is not None:
-            if result.node_id is not None and int(result.node_id) != int(lru[selected_index]):
+            if selected_index >= 0 and result.node_id is not None and int(result.node_id) != int(lru[selected_index]):
                 raise AssertionError(
                     f"SWA cursor reconstruction disagrees with returned leaf: "
                     f"{lru[selected_index]} != {result.node_id}"
@@ -577,7 +584,13 @@ def main():
             "made_progress": result.made_progress,
             "unbacked_tokens": result.unbacked_tokens,
             "component_evictable_before": ledger_before,
-            "component_evictable_after": core.component_evictable_size(component_type),
+            "component_state_after": {
+                str(ct): {
+                    "evictable": core.component_evictable_size(ct),
+                    "protected": core.component_protected_size(ct),
+                }
+                for ct in (ComponentType.FULL, ComponentType.SWA)
+            },
             "tracker_delta": {str(k): v for k, v in result.tracker.items()},
             "swa_selected_before": selected_before,
         })
@@ -609,7 +622,7 @@ def main():
                 if core.is_node_in_device_lru(node_id, ComponentType.SWA) else None
             ),
             # The frozen Inspector API does not expose Node::priority.
-            "priority": "unavailable-in-frozen-inspector-api",
+            "priority": "node_priority_not_exposed_by_frozen_inspector_api",
             "effective_priority": {"policy": "lru", "rank_mru0": None},
         }
         before["effective_priority"]["rank_mru0"] = (
@@ -628,7 +641,7 @@ def main():
         }
         direct_victim_events.append({
             "send_position": item["send_position"], "client": item["client"],
-            "round": item["round"], "walk": "leaf",
+            "round": item["round"], "walk_component": state.get("active_component"),
             "victim_before": before,
             "victim_node_exists_after": bool(core.contains_node(node_id)),
             "ledger_before": ledger_before, "ledger_after": ledger_after,
@@ -671,6 +684,11 @@ def main():
                 "swa_available_before": swa_available_before,
                 "full_short_before": full_short,
                 "swa_short_before": swa_short,
+                "full_shortfall_tokens": max(0, demand.full_tokens - full_available_before),
+                "swa_shortfall_tokens": {
+                    name: max(0, tokens - swa_available_before)
+                    for name, tokens in demand.window_tokens.items()
+                },
             })
             if pressure_index is not None:
                 pressure_counts[item["send_position"]] += 1
@@ -680,6 +698,8 @@ def main():
                 capacity_events[-1].update({
                     "full_evicted_tokens": result.num_tokens_evicted,
                     "window_evicted_tokens": dict(result.window_num_tokens_evicted),
+                    "full_available_after": allocator.full_available_size(),
+                    "swa_available_after": allocator.swa_available_size(),
                 })
             return result
         stage_suffix = "" if pressure_index == 0 else f"_{pressure_index + 1}"
@@ -811,6 +831,12 @@ def main():
                     "full_hit_tokens": row["full_hit_tokens"],
                     "joint_prefix_tokens": row["joint_prefix_tokens"],
                     "prior_node_before_match": row.get("prior_node_before_match"),
+                    "previous_finish_node_state_after_release": (
+                        prior.get("finish_node_state_after_release") if prior else None
+                    ),
+                    "previous_prompt_path_after_release": (
+                        prior.get("prompt_path_after_release") if prior else None
+                    ),
                     "prior_prompt_path_before_match": row.get("prior_prompt_path_before_match"),
                     "prompt_path_after_release": row.get("prompt_path_after_release"),
                     "prompt_state_before_release": row.get("prompt_state_before_release"),
@@ -826,6 +852,8 @@ def main():
             previous[item["client"]] = {
                 "match_node_id": row["finish_node_id"],
                 "prompt_node_id": row["prompt_node_id"],
+                "finish_node_state_after_release": row.get("finish_node"),
+                "prompt_path_after_release": row.get("prompt_path_after_release"),
             }
             rows.append({
                 key: row.get(key)
