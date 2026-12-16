@@ -621,6 +621,11 @@ def main():
             if len(observed_match) != 1:
                 raise AssertionError(f"expected one instrumented match, saw {len(observed_match)}")
             row["match_end_mru"] = observed_match[0]
+            if row["prefix_len_after_req_init"] != row["joint_prefix_tokens"]:
+                raise AssertionError(
+                    f"Req prefix length differs from the Rust joint hit at send {item['send_position']}: "
+                    f"{row['prefix_len_after_req_init']} != {row['joint_prefix_tokens']}"
+                )
             if row["full_hit_tokens"] > row["oracle_tokens"]:
                 raise AssertionError(
                     f"Full match exceeds the offline history oracle at send {item['send_position']}: "
