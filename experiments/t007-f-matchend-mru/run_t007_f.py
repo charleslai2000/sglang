@@ -621,6 +621,16 @@ def main():
             if len(observed_match) != 1:
                 raise AssertionError(f"expected one instrumented match, saw {len(observed_match)}")
             row["match_end_mru"] = observed_match[0]
+            if row["full_hit_tokens"] > row["oracle_tokens"]:
+                raise AssertionError(
+                    f"Full match exceeds the offline history oracle at send {item['send_position']}: "
+                    f"{row['full_hit_tokens']} > {row['oracle_tokens']}"
+                )
+            if row["joint_prefix_tokens"] > row["oracle_tokens"]:
+                raise AssertionError(
+                    f"joint match exceeds the offline history oracle at send {item['send_position']}: "
+                    f"{row['joint_prefix_tokens']} > {row['oracle_tokens']}"
+                )
             state["req"] = None
             request_events = evictions[before_events:]
             row["full_evicted_since_prior"] = sum(e["full_evicted"] for e in request_events)

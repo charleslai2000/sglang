@@ -31,6 +31,25 @@ def summarize(path: Path) -> dict:
     first_full_capacity_send = (
         None if first_full_capacity is None else int(first_full_capacity["send_position"])
     )
+
+    def loss_reason(row: dict) -> str:
+        if int(row["joint_prefix_tokens"]) >= int(row["oracle_tokens"]):
+            return "oracle-preserved"
+        if int(row["full_hit_tokens"]) >= int(row["oracle_tokens"]):
+            return "SWA-window-loss"
+        position = int(row["send_position"])
+        relevant_events = [
+            event for event in data.get("capacity_events", [])
+            if int(event["send_position"]) <= position
+        ]
+        if any(event["full_short_before"] for event in relevant_events):
+            return "independent-Full-capacity-shortage"
+        if any(
+            event["swa_short_before"] and int(event.get("full_evicted_tokens", 0)) > 0
+            for event in relevant_events
+        ):
+            return "Full-loss-cascaded-from-SWA-pressure"
+        return "Full-path-loss-unattributed"
     return {
         "path": str(path),
         "condition": data["condition"],
@@ -51,7 +70,10 @@ def summarize(path: Path) -> dict:
         ),
         "first_joint_loss": None
         if first_loss is None
-        else {k: first_loss[k] for k in ("send_position", "client", "round", "oracle_tokens", "full_hit_tokens", "joint_prefix_tokens")},
+        else {
+            **{k: first_loss[k] for k in ("send_position", "client", "round", "oracle_tokens", "full_hit_tokens", "joint_prefix_tokens")},
+            "reason": loss_reason(first_loss),
+        },
         "first_oracle_full_miss": None
         if full_short is None
         else {k: full_short[k] for k in ("send_position", "client", "round", "oracle_tokens", "full_hit_tokens", "joint_prefix_tokens")},

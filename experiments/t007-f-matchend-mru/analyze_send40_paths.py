@@ -42,7 +42,7 @@ def describe_endpoint(snap: dict, analysis: dict, owner: str) -> dict:
         children.setdefault(int(row["parent"]), []).append(int(child))
     path = []
     for node_id in stats["matched_path_node_ids"]:
-        row = nodes[int(node_id)]
+        row = nodes[str(int(node_id))]
         path.append({
             "node_id": int(node_id),
             "parent": row["parent"],
