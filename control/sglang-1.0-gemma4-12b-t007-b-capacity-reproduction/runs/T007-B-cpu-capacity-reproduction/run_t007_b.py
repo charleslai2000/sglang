@@ -460,8 +460,10 @@ def run_request(
         cache, match.best_match_node
     )
     full_endpoint = full_hit_endpoint(cache, tokens, full_hit)
+    # A Full hit can extend beyond SWA's retained window. Report SWA continuity
+    # only within the actual logical window, even when the Full path is longer.
     full_endpoint_swa_valid = continuous_swa_value_len(
-        cache, full_endpoint, limit=full_hit
+        cache, full_endpoint, limit=min(full_hit, WINDOW)
     )
 
     # Production takes this admission lock after matching and before any suffix
