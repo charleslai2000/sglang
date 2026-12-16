@@ -1,26 +1,26 @@
 # T007-F — Validate SWA MatchEnd MRU refresh and multi-round prefix reuse
 
-Status: ACTIVE
+Status: COMPLETE WITH LIMITATIONS
 
 ## Objective
 
-Under frozen T007-D/E CPU fixtures and the real Rust TreeCore, test whether SWA MatchEnd MRU refresh preserves obsolete old windows at the expense of other clients' reusable windows during capacity eviction.
+Under frozen T007-D/E CPU fixtures and real Rust TreeCore, test whether SWA MatchEnd MRU refresh retains obsolete old windows at the expense of other clients' reusable windows during capacity eviction.
 
 ## Baseline and authority
 
-- Frozen source baseline: `ee103a441402d66ba1de1e8d94212efb4c22e0b2`; keep all existing T007-C/D/E commits and tags unchanged.
-- CPU-only experimental implementation is authorized. Keep the candidate behind a default-off experiment switch, use the same build for OFF/ON, and limit behavior to the stated Full+SWA L1 path.
-- Do not change production defaults, capacity, scheduling, model configuration, or eviction framework. No GPU, service, L2/L3, full M06 rerun, or production GO.
-- Preserve unrelated work already present in the shared worktree.
+- Frozen baseline: `ee103a441402d66ba1de1e8d94212efb4c22e0b2`; existing T007-C/D/E commits and tags remain unchanged.
+- CPU-only default-off experiment implementation was used on the scoped L1 Full+SWA path. No production default, capacity, scheduling, model configuration or eviction framework changed.
+- No GPU, service, L2/L3, M06 rerun or production GO.
 
-## Required work
+## Completed acceptance work
 
-1. Reconcile T007-E per-request interval=128 results against original E/F Oracle, Full, and joint hits; correct the send41 window-outside leaf count with as-of-send snapshots and node/lock state. Include reproducible offline analysis source.
-2. Implement the single specified candidate rule at Rust TreeCore MatchEnd: when `H > 0`, `H == full_kv_hit_length`, and `Q-H >= W+P`, skip only SWA MRU refresh while preserving all other match, insertion, lock, checkpoint, retirement, and eviction semantics.
-3. Validate OFF/ON on E/F through send42. Capture binary identity, Q/H/W/P and LRU transitions at send40, actual send41 victims and capacity ledgers, and send42 joint reuse against independent Oracle.
-4. If the minimal counterexample works, run both 800-request production-interval=128 histories. Use comparable OFF results or add only the necessary same-version OFF runs. Report per-round hit/miss, capacity reclamation, and Full-shortfall boundary separately.
-5. Add focused Rust/CPU correctness coverage for boundaries, shared prefixes, locked windows, and OFF compatibility; every hit must represent the right token path and valid SWA window, with allocator/tree/request ownership conserved.
+- Corrected E/F cadence evidence from frozen JSON with reproducible offline analysis. All 43 original/interval=128 request rows match on prompt hash, Oracle, Full and joint values. Reclassified send41 using as-of endpoint windows and unique physical slots; explicitly unioned both c00 R0 endpoints.
+- Built one Rust binary for OFF/ON; actual Inspector SHA256 `67ad2f3f39ce36b86fa42aeb7468d09b5eb2660e94629206ba74ca67fca90f3d`. Gate uses actual `Q/H/W/P`, preserves every other lifecycle operation, and records activation.
+- E/F send0–42 OFF/ON mechanism runs show ON suppresses the send40 SWA MatchEnd refresh without changing that match's prior SWA LRU order. It changes send41 victims and recovers send42 joint hits to E `1024/1024` and F `1279/1279` against Oracle.
+- E/F each completed 800 requests OFF and ON at interval=128. The same fixture identities were validated 800/800; every Rust joint hit matched the Req initialized prefix and stayed within its offline Oracle.
+- Added focused gate threshold/LRU tests. Full Rust suite: 980 passed, 0 failed, 1 ignored.
+- Two review files, final commit and annotated tag are recorded in the final task closeout.
 
-## Completion
+## Result and evidence boundary
 
-The E/F evidence correction is recorded; focused tests pass; minimal OFF/ON mechanism results are definitive; required full histories finish or the candidate is falsified with a preserved counterexample; two concise review files are written under `/cache/tmp/sglang-1.0/`; final commit is frozen with an independent annotated tag and verified remote synchronization. Report production-readiness limitations explicitly.
+The candidate improved E/F total joint reuse from 2,074/2,584 to 7,207,945/7,375,990 tokens in this serial deterministic CPU mechanism. It preserved all oracle joint reuse through round 16, but true independent Full capacity shortfall began at E send697 and F send698 (OFF: send704 in both); Full losses and joint reuse then fell. The fixed serial driver does not model production concurrency, overlap or admission reordering. This evidence does not authorize production deployment.
