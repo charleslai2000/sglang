@@ -334,6 +334,7 @@ def main():
     victim_diffs = []
     state = {"item": None, "req": None, "decode_retire_count": 0}
     victim_steps = []
+    capacity_events = []
     real_checkpoint = d.checkpoint_kv_cache
     real_retire = d.retire_window
     real_release = d.release_kv_cache
@@ -477,17 +478,43 @@ def main():
 
     def tracked_evict_for_alloc(demand):
         item = state["item"]
-        if item is None or item["send_position"] not in (40, 41, 42):
+        if item is None:
             return original_evict_for_alloc(demand)
-        full_short = demand.full_tokens > allocator.full_available_size()
+        full_available_before = allocator.full_available_size()
+        swa_available_before = allocator.swa_available_size()
+        full_short = demand.full_tokens > full_available_before
         swa_short = any(
-            tokens > allocator.swa_available_size()
+            tokens > swa_available_before
             for tokens in demand.window_tokens.values()
         )
         should_capture = full_short or swa_short
-        pressure_index = pressure_counts[item["send_position"]] if should_capture else None
+        pressure_index = (
+            pressure_counts[item["send_position"]]
+            if should_capture and item["send_position"] in (40, 41, 42)
+            else None
+        )
         if should_capture:
-            pressure_counts[item["send_position"]] += 1
+            capacity_events.append({
+                "send_position": item["send_position"],
+                "client": item["client"],
+                "round": item["round"],
+                "demand_full_tokens": demand.full_tokens,
+                "demand_window_tokens": dict(demand.window_tokens),
+                "full_available_before": full_available_before,
+                "swa_available_before": swa_available_before,
+                "full_short_before": full_short,
+                "swa_short_before": swa_short,
+            })
+            if pressure_index is not None:
+                pressure_counts[item["send_position"]] += 1
+        if item["send_position"] not in (40, 41, 42):
+            result = original_evict_for_alloc(demand)
+            if should_capture:
+                capacity_events[-1].update({
+                    "full_evicted_tokens": result.num_tokens_evicted,
+                    "window_evicted_tokens": dict(result.window_num_tokens_evicted),
+                })
+            return result
         stage_suffix = "" if pressure_index == 0 else f"_{pressure_index + 1}"
         before = (
             enrich_snapshot(snapshot(cache, allocator, req=state["req"], item=item, stage=f"before_evict_for_alloc{stage_suffix}"))
@@ -495,6 +522,11 @@ def main():
             else None
         )
         result = original_evict_for_alloc(demand)
+        if should_capture:
+            capacity_events[-1].update({
+                "full_evicted_tokens": result.num_tokens_evicted,
+                "window_evicted_tokens": dict(result.window_num_tokens_evicted),
+            })
         after = (
             enrich_snapshot(snapshot(cache, allocator, req=state["req"], item=item, stage=f"after_evict_for_alloc{stage_suffix}"))
             if should_capture
@@ -517,6 +549,10 @@ def main():
             "client": item["client"],
             "round": item["round"],
             "demand": {"full_tokens": demand.full_tokens, "window_tokens": dict(demand.window_tokens)},
+            "full_available_before": before["allocator"]["full_available"],
+            "swa_available_before": before["allocator"]["swa_available"],
+            "full_short_before": full_short,
+            "swa_short_before": swa_short,
             "full_evicted": result.num_tokens_evicted,
             "window_evicted": dict(result.window_num_tokens_evicted),
             "changed_nodes": changed,
@@ -543,11 +579,20 @@ def main():
             prior = previous.get(item["client"])
             observed_match = []
             original_cache_match = cache.match_prefix
+            inspect_lru_order = item["send_position"] in (40, 41, 42)
 
             def record_match(params):
-                before_lru = [int(x) for x in core.get_component_device_lru_node_ids(ComponentType.SWA)]
+                before_lru = (
+                    [int(x) for x in core.get_component_device_lru_node_ids(ComponentType.SWA)]
+                    if inspect_lru_order
+                    else None
+                )
                 result = original_cache_match(params)
-                after_lru = [int(x) for x in core.get_component_device_lru_node_ids(ComponentType.SWA)]
+                after_lru = (
+                    [int(x) for x in core.get_component_device_lru_node_ids(ComponentType.SWA)]
+                    if inspect_lru_order
+                    else None
+                )
                 observed_match.append({
                     "Q_aligned_match_atoms": len(params.key),
                     "H_joint_device_hit_tokens": int(result.device_prefix_len),
@@ -630,6 +675,7 @@ def main():
         "snapshots": stages,
         "victim_diffs": victim_diffs,
         "victim_steps": victim_steps,
+        "capacity_events": capacity_events,
         "allocator_end": {
             "full_available": allocator.full_available_size(),
             "swa_available": allocator.swa_available_size(),

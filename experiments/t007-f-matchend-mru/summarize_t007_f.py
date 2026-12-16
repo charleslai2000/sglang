@@ -25,6 +25,12 @@ def summarize(path: Path) -> dict:
     first_loss = next(
         (r for r in rows if int(r["joint_prefix_tokens"]) < int(r["oracle_tokens"])), None
     )
+    first_full_capacity = next(
+        (e for e in data.get("capacity_events", []) if e["full_short_before"]), None
+    )
+    first_full_capacity_send = (
+        None if first_full_capacity is None else int(first_full_capacity["send_position"])
+    )
     return {
         "path": str(path),
         "condition": data["condition"],
@@ -46,9 +52,48 @@ def summarize(path: Path) -> dict:
         "first_joint_loss": None
         if first_loss is None
         else {k: first_loss[k] for k in ("send_position", "client", "round", "oracle_tokens", "full_hit_tokens", "joint_prefix_tokens")},
-        "first_full_shortfall": None
+        "first_oracle_full_miss": None
         if full_short is None
         else {k: full_short[k] for k in ("send_position", "client", "round", "oracle_tokens", "full_hit_tokens", "joint_prefix_tokens")},
+        "first_independent_full_capacity_shortage": first_full_capacity,
+        "reclaimed_full_during_full_shortage": sum(
+            int(e.get("full_evicted_tokens", 0))
+            for e in data.get("capacity_events", [])
+            if e["full_short_before"]
+        ),
+        "reclaimed_full_during_swa_only_pressure": sum(
+            int(e.get("full_evicted_tokens", 0))
+            for e in data.get("capacity_events", [])
+            if e["swa_short_before"] and not e["full_short_before"]
+        ),
+        "full_hit_summary_before_after_independent_shortage": {
+            "before": {
+                "requests": sum(
+                    1 for r in rows if first_full_capacity_send is None or int(r["send_position"]) < first_full_capacity_send
+                ),
+                "joint": sum(
+                    int(r["joint_prefix_tokens"]) for r in rows
+                    if first_full_capacity_send is None or int(r["send_position"]) < first_full_capacity_send
+                ),
+                "oracle": sum(
+                    int(r["oracle_tokens"]) for r in rows
+                    if first_full_capacity_send is None or int(r["send_position"]) < first_full_capacity_send
+                ),
+            },
+            "after": {
+                "requests": sum(
+                    1 for r in rows if first_full_capacity_send is not None and int(r["send_position"]) >= first_full_capacity_send
+                ),
+                "joint": sum(
+                    int(r["joint_prefix_tokens"]) for r in rows
+                    if first_full_capacity_send is not None and int(r["send_position"]) >= first_full_capacity_send
+                ),
+                "oracle": sum(
+                    int(r["oracle_tokens"]) for r in rows
+                    if first_full_capacity_send is not None and int(r["send_position"]) >= first_full_capacity_send
+                ),
+            },
+        },
         "full_reclaimed_tokens": sum(int(r.get("full_evicted_since_prior", 0)) for r in rows),
         "swa_reclaimed_tokens": sum(int(r.get("swa_evicted_since_prior", 0)) for r in rows),
         "rounds": {
