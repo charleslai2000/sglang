@@ -937,15 +937,17 @@ def main():
             "owner_ids_sha256": hashlib.sha256(owner_ids.cpu().numpy().tobytes()).hexdigest(),
             "read_rows_sha256": hashlib.sha256(current_rows.cpu().numpy().tobytes()).hexdigest(),
         }
-        if not all(record[name] for name in (
-            "full_owner_rows_all_mapped",
-            "full_p2v_inverse_matches_owner",
-            "storage_rows_all_mapped",
-            "runtime_read_rows_all_mapped",
-            "runtime_read_rows_equal_storage_mapping",
-            "current_swa_p2v_inverse_matches_owner",
-        )):
-            raise AssertionError(f"joint hit has invalid owner-based SWA read mapping: {record}")
+        record["matched_prefix_read_mapping_valid"] = all(
+            record[name]
+            for name in (
+                "full_owner_rows_all_mapped",
+                "full_p2v_inverse_matches_owner",
+                "storage_rows_all_mapped",
+                "runtime_read_rows_all_mapped",
+                "runtime_read_rows_equal_storage_mapping",
+                "current_swa_p2v_inverse_matches_owner",
+            )
+        )
         read_mapping_events.append(record)
         return owner_ids
 

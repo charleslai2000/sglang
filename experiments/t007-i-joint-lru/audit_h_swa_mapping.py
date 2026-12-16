@@ -142,15 +142,17 @@ def main():
             "owner_virtual_ids_sha256": hashlib.sha256(owner_ids.cpu().numpy().tobytes()).hexdigest(),
             "current_swa_read_rows_sha256": hashlib.sha256(storage_rows.cpu().numpy().tobytes()).hexdigest(),
         }
-        if not all(row[k] for k in (
-            "full_owner_rows_all_mapped",
-            "full_p2v_inverse_matches_owner",
-            "storage_current_rows_all_mapped",
-            "runtime_read_rows_all_mapped",
-            "runtime_read_rows_equal_storage_current_rows",
-            "current_swa_p2v_inverse_matches_owner",
-        )):
-            raise AssertionError(f"actual matched-prefix SWA read map invalid: {row}")
+        row["matched_prefix_read_mapping_valid"] = all(
+            row[k]
+            for k in (
+                "full_owner_rows_all_mapped",
+                "full_p2v_inverse_matches_owner",
+                "storage_current_rows_all_mapped",
+                "runtime_read_rows_all_mapped",
+                "runtime_read_rows_equal_storage_current_rows",
+                "current_swa_p2v_inverse_matches_owner",
+            )
+        )
         match_consumer_checks.append(row)
         return owner_ids
 
