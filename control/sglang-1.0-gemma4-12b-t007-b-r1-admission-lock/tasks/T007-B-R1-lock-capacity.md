@@ -1,6 +1,6 @@
 # T007-B-R1 — Lock and capacity validation
 
-Status: ACTIVE
+Status: COMPLETE
 Work area: experiments
 
 ## Objective
@@ -13,8 +13,8 @@ Mirror production prefill admission locks in the CPU lifecycle driver, prove pre
 - Existing T007-B fixture/code/artifacts and preserved annotated tag.
 
 ## Completion
-- [ ] Lock lifecycle and immediate post-init prefix capture mirror production.
-- [ ] Exact two-round Oracle and targeted prefix-protection assertions pass.
-- [ ] Revised A/B/C/D 800-request cells complete and old/new results are compared.
-- [ ] First SWA reclaim reports actual available, demand, shortfall, and Inspector prompt/generated occupancy; send-32 arithmetic reconciles.
-- [ ] One Markdown under `/data/tmp/T007/` contains full incremental diff, evidence, final commit/tag and remote sync status.
+- [x] Lock lifecycle and immediate post-init prefix capture mirror production.
+- [x] Exact two-round Oracle and targeted prefix-protection assertions pass.
+- [x] Revised A/B/C/D 800-request cells complete and old/new results are compared.
+- [x] First SWA reclaim reports actual available, demand, shortfall, and Inspector prompt/generated occupancy; send-32 arithmetic reconciles.
+- [x] One Markdown under `/data/tmp/T007/` contains full incremental diff, evidence, final commit/tag and remote sync status.

@@ -1,6 +1,6 @@
 # T007-B-R1 — Production admission lock and capacity validation
 
-Status: ACTIVE
+Status: COMPLETE
 
 ## Objective
 Correct the CPU reproduction's request lock lifecycle to mirror production prefill admission, then rerun the exact T007-B Oracle and four capacity cells. Capture pre-reclaim capacity arithmetic and retained prompt/generated branch occupancy.
