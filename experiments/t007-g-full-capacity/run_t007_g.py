@@ -718,7 +718,7 @@ def main():
         should_capture = full_short or swa_short
         pressure_index = (
             pressure_counts[item["send_position"]]
-            if should_capture and item["send_position"] in FOCUS_SENDS
+            if should_capture and item["send_position"] in (FOCUS_SENDS | SNAPSHOT_SENDS)
             else None
         )
         if should_capture:
@@ -842,6 +842,10 @@ def main():
                 capture("pre_pressure")
             before_events = len(evictions)
             prior = previous.get(item["client"])
+            prior_finish_path_before_match = (
+                path_snapshot(cache, prior["match_node_id"])
+                if prior and core.contains_node(prior["match_node_id"]) else None
+            )
             observed_match = []
             original_cache_match = cache.match_prefix
             inspect_lru_order = item["send_position"] in FOCUS_SENDS
@@ -907,6 +911,7 @@ def main():
             if len(observed_match) != 1:
                 raise AssertionError(f"expected one instrumented match, saw {len(observed_match)}")
             row["match_end_mru"] = observed_match[0]
+            finish_path_after_release = path_snapshot(cache, row["finish_node_id"])
             if row["prefix_len_after_req_init"] != row["joint_prefix_tokens"]:
                 raise AssertionError(
                     f"Req prefix length differs from the Rust joint hit at send {item['send_position']}: "
@@ -933,9 +938,10 @@ def main():
                     "previous_finish_node_state_after_release": (
                         prior.get("finish_node_state_after_release") if prior else None
                     ),
-                    "previous_prompt_path_after_release": (
-                        prior.get("prompt_path_after_release") if prior else None
+                    "previous_finish_path_after_release": (
+                        prior.get("finish_path_after_release") if prior else None
                     ),
+                    "prior_finish_path_before_match": prior_finish_path_before_match,
                     "prior_prompt_path_before_match": row.get("prior_prompt_path_before_match"),
                     "prompt_path_after_release": row.get("prompt_path_after_release"),
                     "prompt_state_before_release": row.get("prompt_state_before_release"),
@@ -953,6 +959,7 @@ def main():
                 "prompt_node_id": row["prompt_node_id"],
                 "finish_node_state_after_release": row.get("finish_node"),
                 "prompt_path_after_release": row.get("prompt_path_after_release"),
+                "finish_path_after_release": finish_path_after_release,
             }
             rows.append({
                 key: row.get(key)
