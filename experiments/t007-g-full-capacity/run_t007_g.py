@@ -263,6 +263,53 @@ def validate_conservation(snap):
     return report
 
 
+def physical_reconcile(cache, allocator, req=None):
+    """Physical slot de-dup and ledger reconciliation without changing LRU."""
+    core = cache.tree_core
+    root = cache.root_node_handle()
+    resident = {"full": [], "swa": []}
+    for raw_id in core.get_all_node_ids():
+        node_id = int(raw_id)
+        if node_id == root:
+            continue
+        for component, name in ((ComponentType.FULL, "full"), (ComponentType.SWA, "swa")):
+            values = core.get_component_device_value(node_id, component)
+            if values is not None:
+                resident[name].extend(int(x) for x in values.tolist())
+    active = {"full": [], "swa": []}
+    if req is not None:
+        end = req.kv.kv_allocated_len
+        start = req.kv.cache_protected_len
+        row = cache.req_to_token_pool.req_to_token[req.kv.req_pool_idx, :end].to(torch.int64)
+        active["full"] = [int(x) for x in row[start:end].tolist()]
+        if end > start:
+            window_ids = cache.kv_storage().window_ids("swa", row[start:end])
+            dead = max(start, req.kv.get_evicted_seqlen("swa"))
+            active["swa"] = [int(x) for x in window_ids[dead - start:].tolist()]
+    result = {}
+    for name in ("full", "swa"):
+        refs = resident[name]
+        unique = set(refs)
+        active_unique = set(active[name]) - unique
+        ct = ComponentType.FULL if name == "full" else ComponentType.SWA
+        ledger = core.component_evictable_size(ct) + core.component_protected_size(ct)
+        available = allocator.full_available_size() if name == "full" else allocator.swa_available_size()
+        capacity = allocator._size_full if name == "full" else allocator._size_swa
+        accounted = len(unique) + len(active_unique) + available
+        result[name] = {
+            "tree_value_references": len(refs), "tree_unique_physical_slots": len(unique),
+            "tree_duplicate_references": len(refs) - len(unique),
+            "tree_ledger_tokens": ledger, "active_request_unique_non_tree_slots": len(active_unique),
+            "allocator_available": available, "capacity": capacity,
+            "accounted_unique_physical_slots": accounted,
+            "ledger_matches_resident": ledger == len(refs),
+            "capacity_matches": accounted == capacity,
+        }
+        if ledger != len(refs) or len(refs) != len(unique) or accounted != capacity:
+            raise AssertionError(f"physical/ledger/capacity mismatch ({name}): {result[name]}")
+    return result
+
+
 def _endpoints_for_state(fixture, through_send, current_send, stage):
     latest = {}
     for item in fixture[: through_send + 1]:
@@ -357,6 +404,7 @@ def main():
     direct_victim_events = []
     request_conservation = []
     causal_observations = []
+    physical_scenes = []
     real_checkpoint = d.checkpoint_kv_cache
     real_retire = d.retire_window
     real_release = d.release_kv_cache
@@ -692,6 +740,25 @@ def main():
             })
             if pressure_index is not None:
                 pressure_counts[item["send_position"]] += 1
+        key_full_pressure = (
+            item["send_position"] in FOCUS_SENDS
+            and full_short
+            and not any(x.get("kind") == "first_full_pressure" for x in physical_scenes)
+        )
+        if key_full_pressure:
+            physical_scenes.append({
+                "send_position": item["send_position"], "client": item["client"],
+                "round": item["round"], "kind": "first_full_pressure",
+                "stage": "before_eviction", "demand_full": demand.full_tokens,
+                "demand_windows": dict(demand.window_tokens),
+                "full_available": full_available_before, "swa_available": swa_available_before,
+                "full_shortfall": max(0, demand.full_tokens - full_available_before),
+                "swa_shortfall": {
+                    name: max(0, tokens - swa_available_before)
+                    for name, tokens in demand.window_tokens.items()
+                },
+                "physical": physical_reconcile(cache, allocator, state["req"]),
+            })
         if item["send_position"] not in SNAPSHOT_SENDS:
             result = original_evict_for_alloc(demand)
             if should_capture:
@@ -700,6 +767,17 @@ def main():
                     "window_evicted_tokens": dict(result.window_num_tokens_evicted),
                     "full_available_after": allocator.full_available_size(),
                     "swa_available_after": allocator.swa_available_size(),
+                })
+            if key_full_pressure:
+                physical_scenes.append({
+                    "send_position": item["send_position"], "client": item["client"],
+                    "round": item["round"], "kind": "first_full_pressure",
+                    "stage": "after_eviction_before_allocation",
+                    "full_available": allocator.full_available_size(),
+                    "swa_available": allocator.swa_available_size(),
+                    "full_evicted": result.num_tokens_evicted,
+                    "window_evicted": dict(result.window_num_tokens_evicted),
+                    "physical": physical_reconcile(cache, allocator, state["req"]),
                 })
             return result
         stage_suffix = "" if pressure_index == 0 else f"_{pressure_index + 1}"
@@ -769,12 +847,33 @@ def main():
             inspect_lru_order = item["send_position"] in FOCUS_SENDS
 
             def record_match(params):
+                physical_before_match = (
+                    physical_reconcile(cache, allocator)
+                    if item["send_position"] == 699 else None
+                )
                 before_lru = (
                     [int(x) for x in core.get_component_device_lru_node_ids(ComponentType.SWA)]
                     if inspect_lru_order
                     else None
                 )
                 result = original_cache_match(params)
+                if item["send_position"] == 699:
+                    physical_scenes.append({
+                        "send_position": item["send_position"], "client": item["client"],
+                        "round": item["round"], "kind": "first_joint_loss_match",
+                        "stage": "before_match", "physical": physical_before_match,
+                        "oracle_tokens": item["oracle_tokens"],
+                        "full_hit": int(result.full_kv_hit_length),
+                        "joint_hit": int(result.device_prefix_len),
+                    })
+                    physical_scenes.append({
+                        "send_position": item["send_position"], "client": item["client"],
+                        "round": item["round"], "kind": "first_joint_loss_match",
+                        "stage": "after_match", "physical": physical_reconcile(cache, allocator),
+                        "oracle_tokens": item["oracle_tokens"],
+                        "full_hit": int(result.full_kv_hit_length),
+                        "joint_hit": int(result.device_prefix_len),
+                    })
                 after_lru = (
                     [int(x) for x in core.get_component_device_lru_node_ids(ComponentType.SWA)]
                     if inspect_lru_order
@@ -910,6 +1009,7 @@ def main():
         "direct_victim_events": direct_victim_events,
         "causal_observations": causal_observations,
         "request_release_conservation": request_conservation,
+        "physical_scenes": physical_scenes,
         "capacity_events": capacity_events,
         "allocator_end": {
             "full_available": allocator.full_available_size(),
