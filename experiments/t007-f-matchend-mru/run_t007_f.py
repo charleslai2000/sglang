@@ -110,14 +110,14 @@ def _walk_endpoint(snapshot_data, tokens):
     nodes = snapshot_data["nodes"]
     children = defaultdict(list)
     for node_id, info in nodes.items():
-        children[info["parent"]].append(node_id)
+        children[int(info["parent"])].append(int(node_id))
     offset = 0
     parent = int(snapshot_data["root_node_id"])
     path = []
     while offset < len(tokens):
         found = None
         for node_id in children[parent]:
-            edge = nodes[node_id]["edge"]
+            edge = nodes[str(node_id)]["edge"]
             take = min(len(edge), len(tokens) - offset)
             if edge[:take] == tokens[offset : offset + take]:
                 found = node_id, take
@@ -127,7 +127,7 @@ def _walk_endpoint(snapshot_data, tokens):
         node_id, take = found
         path.append((node_id, offset, take))
         offset += take
-        if take < len(nodes[node_id]["edge"]):
+        if take < len(nodes[str(node_id)]["edge"]):
             break
         parent = node_id
     return offset, path
@@ -147,7 +147,7 @@ def analyze_windows(snap, endpoint_specs, window):
         slots = set()
         covered_positions = set()
         for node_id, absolute_start, take in path:
-            info = nodes[node_id]
+            info = nodes[str(node_id)]
             edge_len = len(info["edge"])
             value_len = len(info["swa"])
             value_start = absolute_start + max(0, edge_len - value_len)

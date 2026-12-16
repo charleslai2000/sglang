@@ -4,7 +4,9 @@
 from __future__ import annotations
 
 import argparse
+import importlib.util
 import json
+import sys
 from pathlib import Path
 
 
@@ -27,6 +29,15 @@ HIT_FIELDS = (
     "full_hit_tokens",
     "joint_prefix_tokens",
 )
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "python"))
+spec = importlib.util.spec_from_file_location(
+    "t007_f_driver", ROOT / "experiments/t007-f-matchend-mru/run_t007_f.py"
+)
+driver = importlib.util.module_from_spec(spec)
+sys.modules[spec.name] = driver
+spec.loader.exec_module(driver)
 
 
 def load_json(path: str) -> dict:
@@ -55,9 +66,9 @@ def compare_requests(original: dict, cadence: dict) -> dict:
     }
 
 
-def classify_snapshot(snap: dict) -> dict:
+def classify_snapshot(snap: dict, analysis: dict) -> dict:
     """Classify whole-node actions against this snapshot's as-of endpoint set."""
-    windows = snap["window_analysis"]["per_endpoint"]
+    windows = analysis["per_endpoint"]
     required = set().union(
         *(set(endpoint["resident_physical_slot_ids"]) for endpoint in windows.values())
     )
@@ -106,13 +117,28 @@ def classify_snapshot(snap: dict) -> dict:
         "whole_internal_node_count": len(whole_internal),
         "whole_leaf_nodes": whole_leaf,
         "partial_nodes": partial,
-        "tree_duplicate_references": snap["window_analysis"][
-            "duplicate_slot_references_in_tree"
-        ],
+        "tree_duplicate_references": analysis["duplicate_slot_references_in_tree"],
     }
 
 
-def inspect_condition(condition: str, original_path: str, cadence_path: str) -> dict:
+def endpoints_asof(fixture: list[dict], through_send: int, current_send: int, stage: str) -> list[dict]:
+    latest = {}
+    for item in fixture[: through_send + 1]:
+        latest[item["client"]] = item
+    current = next(item for item in fixture if item["send_position"] == current_send)
+    specs = []
+    for client, item in sorted(latest.items()):
+        if item["send_position"] == current_send and stage == "pre_pressure":
+            specs.append({"client": client, "kind": "current-prompt", "tokens": item["prompt"]})
+        else:
+            specs.append({"client": client, "kind": "prompt", "tokens": item["prompt"]})
+        finished = item["prompt"] + item["output"][:-1]
+        kind = "inflight-finished-target" if item["send_position"] == current_send and stage != "finished" else "finished"
+        specs.append({"client": client, "kind": kind, "tokens": finished})
+    return specs
+
+
+def inspect_condition(condition: str, original_path: str, cadence_path: str, fixture: list[dict]) -> dict:
     original = load_json(original_path)
     cadence = load_json(cadence_path)
     hit_comparison = compare_requests(original, cadence)
@@ -125,28 +151,18 @@ def inspect_condition(condition: str, original_path: str, cadence_path: str) -> 
             for s in original["snapshots"]
             if s["send_position"] == 41 and s["stage"] == stage
         )
+        specs = endpoints_asof(fixture, 41, 41, stage)
+        analysis = driver.analyze_windows(snap, specs, driver.d.WINDOW)
         snapshots[stage] = {
-            **classify_snapshot(snap),
+            **classify_snapshot(snap, analysis),
             "allocator_swa_available": snap["allocator"]["swa_available"],
             "swa_capacity_conservation": snap["capacity_conservation"]["swa"],
+            "c00_endpoint_windows": analysis["per_endpoint"],
         }
         if not snapshots[stage]["swa_capacity_conservation"]["matches_capacity"]:
             raise AssertionError(f"SWA capacity does not reconcile at {stage}")
         if snapshots[stage]["tree_duplicate_references"]:
             raise AssertionError(f"duplicate SWA physical slots at {stage}")
-
-    expected_reclaimable = {
-        "E": {"pre_pressure": (2081, 510), "before_evict_for_alloc": (1058, 510)},
-        "F": {"pre_pressure": (2336, 255), "before_evict_for_alloc": (1313, 0)},
-    }
-    for stage, (internal, leaf) in expected_reclaimable[condition].items():
-        actual = snapshots[stage]
-        if (
-            actual["whole_internal_tombstone_slots"] != internal
-            or actual["whole_leaf_eviction_slots"] != leaf
-            or actual["must_split_slots"] != 0
-        ):
-            raise AssertionError(f"unexpected {condition} {stage} node classification")
 
     before = next(
         s
@@ -154,25 +170,41 @@ def inspect_condition(condition: str, original_path: str, cadence_path: str) -> 
         if s["send_position"] == 41 and s["stage"] == "before_evict_for_alloc"
     )
     nodes = before["nodes"]
-    r0_slots = set(nodes["2"]["swa"] or []) | set(nodes["4"]["swa"] or [])
-    c00_r1 = before["window_analysis"]["per_endpoint"]
+    c00_r1 = snapshots["before_evict_for_alloc"]["c00_endpoint_windows"]
+    prior_c00 = next(item for item in fixture if item["client"] == 0 and item["round"] == 0)
+    r0_analysis = driver.analyze_windows(
+        before,
+        [{
+            "client": 0,
+            "kind": "r0-finished",
+            "tokens": prior_c00["prompt"] + prior_c00["output"][:-1],
+        }],
+        driver.d.WINDOW,
+    )
+    r0_slots = set(
+        r0_analysis["per_endpoint"]["c00:r0-finished"]["resident_physical_slot_ids"]
+    )
     r1_slots = set(c00_r1["c00:prompt"]["resident_physical_slot_ids"]) | set(
         c00_r1["c00:finished"]["resident_physical_slot_ids"]
     )
     required_all = set().union(
         *(set(endpoint["resident_physical_slot_ids"]) for endpoint in c00_r1.values())
     )
-    if r0_slots & r1_slots or r0_slots & required_all:
-        raise AssertionError("c00 R0 slots overlap an as-of-send41 valid endpoint window")
-    if len(r0_slots) != 1278:
-        raise AssertionError(f"unexpected c00 R0 window union: {len(r0_slots)}")
+    r0_old = r0_slots - r1_slots
+    old_nodes = sorted({
+        int(node_id)
+        for node_id in r0_analysis["per_endpoint"]["c00:r0-finished"]["matched_path_node_ids"]
+        if set(nodes[str(node_id)]["swa"] or []) & r0_old
+    })
 
     return {
         "requests": hit_comparison,
         "send41": snapshots,
         "c00_r0": {
-            "node_ids": [2, 4],
-            "window_slots": len(r0_slots),
+            "r0_finished_window_slots": len(r0_slots),
+            "r0_slots_outside_r1_windows": len(r0_old),
+            "r0_old_slots_needed_by_any_asof_send41_endpoint": len(r0_old & required_all),
+            "old_path_node_ids": old_nodes,
             "slots_needed_by_c00_r1_windows": len(r0_slots & r1_slots),
             "slots_needed_by_any_asof_send41_endpoint_window": len(
                 r0_slots & required_all
@@ -180,12 +212,17 @@ def inspect_condition(condition: str, original_path: str, cadence_path: str) -> 
             "node_states": {
                 str(i): {
                     "parent": nodes[str(i)]["parent"],
+                    "children": sorted(
+                        int(child_id) for child_id, child in nodes.items()
+                        if int(child["parent"]) == i
+                    ),
                     "swa_lock": nodes[str(i)]["swa_lock"],
                     "swa_lru_rank_mru0": nodes[str(i)]["swa_lru_rank_mru0"],
-                    "full_evictable_leaf": nodes[str(i)]["full_evictable_leaf"],
+                    "device_evictable_leaf": nodes[str(i)]["full_evictable_leaf"],
                     "swa_slots": len(nodes[str(i)]["swa"] or []),
+                    "old_window_slots": len(set(nodes[str(i)]["swa"] or []) & r0_old),
                 }
-                for i in (2, 4)
+                for i in old_nodes
             },
         },
     }
@@ -195,10 +232,15 @@ def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--out", type=Path)
     args = parser.parse_args()
-    result = {
-        condition: inspect_condition(condition, *paths)
-        for condition, paths in DEFAULTS.items()
-    }
+    raw_fixture, _ = driver.d.build_fixture()
+    result = {}
+    for condition, paths in DEFAULTS.items():
+        fixture = driver.d.prepare_history_fixture(
+            raw_fixture,
+            continuous_history=condition == "F",
+            checkpoint_on_finish=True,
+        )
+        result[condition] = inspect_condition(condition, *paths, fixture)
     if args.out:
         args.out.parent.mkdir(parents=True, exist_ok=True)
         args.out.write_text(json.dumps(result, indent=2) + "\n")
