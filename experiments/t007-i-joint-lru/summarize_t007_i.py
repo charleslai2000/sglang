@@ -64,7 +64,7 @@ def main():
             for row in rows
             if "actual_swa_mapping_audit" in row
         ]
-        map_tables_ok = bool(mappings) and all(
+        map_tables_ok = len(mappings) == 800 and all(
             all(
                 part[key]
                 for part in scene.values()
@@ -88,7 +88,7 @@ def main():
             and event["current_swa_p2v_inverse_matches_owner"]
             for event in actual_reads
         )
-        metadata_audit_reported = bool(actual_mapping_audits) and all(
+        metadata_audit_reported = len(actual_mapping_audits) == 800 and all(
             "all_live_tree_ref_owner_mapping_failures" in scene
             and "unpairable_swa_references" in scene
             for scene in actual_mapping_audits
