@@ -383,6 +383,13 @@ def main():
         "mru_experiment_env": os.environ.get(switch, "<unset>"),
         "logical_full_capacity": full,
         "logical_swa_capacity": swa,
+        "full_bytes_per_token": d.FULL_BYTES_PER_TOKEN,
+        "swa_bytes_per_token": d.SWA_BYTES_PER_TOKEN,
+        "logical_pool_bytes": full * d.FULL_BYTES_PER_TOKEN + swa * d.SWA_BYTES_PER_TOKEN,
+        "original_full_swa_budget_bytes": d.KV_BUDGET_BYTES,
+        "over_original_budget_bytes": (
+            full * d.FULL_BYTES_PER_TOKEN + swa * d.SWA_BYTES_PER_TOKEN - d.KV_BUDGET_BYTES
+        ),
     }
     # The fixture installs RustUnifiedTreeCoreInspector, whose selected binding
     # (including the inspection feature) is the binary executing this tree.
