@@ -1221,7 +1221,7 @@ class T007BOracle(TestCase):
         )
         self.assertEqual(prepared[1]["oracle_same_client_tokens"], len(prompt0) + 255)
         self.assertEqual(prepared[1]["oracle_tokens"], len(prompt0) + 255)
-        self.assertEqual(prepared[1]["output"], output0)
+        self.assertEqual(prepared[1]["output"], fixed[1]["fixed_history_output"])
 
     def test_checkpoint_false_keeps_prompt_and_releases_decode_suffix(self):
         prompt = list(range(10_000, 11_024))
