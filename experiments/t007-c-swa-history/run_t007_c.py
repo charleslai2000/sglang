@@ -472,12 +472,12 @@ def prepare_history_fixture(
             item["oracle_same_client_tokens"],
             item["oracle_cross_client_tokens"],
         )
-        # The oracle follows the fixed fixture history, regardless of the cache
-        # policy under study. In continuous cells this is also the deterministic
-        # simulated output; in fixed-history cells it represents the next-round
-        # input history. Prompt-only cells still need the same ideal oracle so
-        # their missing generated branch is measured as a cache loss.
-        oracle_history = prompt + item["fixed_history_output"][:-1]
+        # The Oracle follows the modeled cache history, regardless of checkpoint
+        # policy. Continuous cells set output to the fixture's next-round history,
+        # so the previous prompt plus 255 forwarded outputs can match. In fixed
+        # history cells the simulated output intentionally diverges from the
+        # fixture's next prompt, so only the previous prompt is reusable.
+        oracle_history = prompt + item["output"][:-1]
         cache_history.append((item["client"], oracle_history))
         by_send.append(item)
     if continuous_history:
@@ -1239,7 +1239,7 @@ class T007BOracle(TestCase):
         self.assertEqual(prepared[1]["oracle_tokens"], len(prompt0) + 255)
         self.assertEqual(prepared[1]["output"], fixed[1]["fixed_history_output"])
 
-    def test_prompt_only_oracle_still_counts_fixture_generated_branch(self):
+    def test_prompt_only_oracle_tracks_fixed_or_continuous_history(self):
         prompt0 = list(range(10_000, 11_024))
         history_output = list(range(20_000, 20_256))
         prompt1 = prompt0 + history_output + list(range(30_000, 31_024))
@@ -1261,11 +1261,17 @@ class T007BOracle(TestCase):
                 "fixed_history_output": list(range(60_000, 60_256)),
             },
         ]
-        prepared = prepare_history_fixture(
+        fixed_prepared = prepare_history_fixture(
             fixed, continuous_history=False, checkpoint_on_finish=False
         )
-        self.assertEqual(prepared[1]["oracle_same_client_tokens"], len(prompt0) + 255)
-        self.assertNotEqual(prepared[0]["output"], history_output)
+        self.assertEqual(fixed_prepared[1]["oracle_same_client_tokens"], len(prompt0))
+        self.assertNotEqual(fixed_prepared[0]["output"], history_output)
+        continuous_prepared = prepare_history_fixture(
+            fixed, continuous_history=True, checkpoint_on_finish=False
+        )
+        self.assertEqual(
+            continuous_prepared[1]["oracle_same_client_tokens"], len(prompt0) + 255
+        )
 
     def test_checkpoint_false_keeps_prompt_and_releases_decode_suffix(self):
         prompt = list(range(10_000, 11_024))
