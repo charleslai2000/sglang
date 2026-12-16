@@ -1,6 +1,6 @@
 # T007-I — Native joint_lru CPU verification
 
-Status: ACTIVE
+Status: DONE
 Work area: `experiments/`
 
 ## Objective
@@ -17,8 +17,8 @@ Follow `goal.md`. Keep all changes experiment-only. Capture actual joint victim 
 
 ## Result
 
-Runner, strict summarizer, exact fixture guard, allocator release checks, actual Rust joint-victim capture, and H focused mapping observer implemented. WIP commits are pushed through `056d50ee6c`. H send559 replay completed with exact frozen counts; device-pack remaps account for every stale reference, while the actual matched-prefix owner-ID maps passed all 560 request checks. Native preflight passed: joint walk support is active, E/F send40 Oracle hits are 1024/1279, and a low-budget smoke selected 23 actual Rust joint victims over six walks without fallback.
+Both frozen 800-request CPU cells completed. Strict summary reports `FAIL` only for the complete-prefix target; frozen identities/Oracle, native route, byte budget, request release, allocator ledger, and actual L1 read mappings pass for E and F. Review evidence and the implementation diff with source call chain are in `/cache/tmp/sglang-1.0/`.
 
 ## Remaining
 
-Complete original-budget E/F, analyze round/victim causality and mapping evidence, then publish final evidence and freeze the Goal.
+None within this Goal. The result does not establish GPU behavior or production readiness.
