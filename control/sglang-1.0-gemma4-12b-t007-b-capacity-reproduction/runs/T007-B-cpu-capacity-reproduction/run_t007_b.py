@@ -271,30 +271,128 @@ def pool_snapshot(cache, allocator) -> dict:
     }
 
 
-def _attach_accounting(cache, events: list[dict]) -> None:
+def retained_prompt_generated_occupancy(cache, prior_items: list[dict]) -> dict:
+    """Classify resident Inspector values by the prior prompt/output sequences."""
+    core = cache.tree_core
+    prior = [
+        (item["prompt"], item["prompt"] + item["output"][:-1])
+        for item in prior_items
+    ]
+    counts = {
+        "full_prompt": 0,
+        "full_generated": 0,
+        "full_unattributed": 0,
+        "swa_prompt": 0,
+        "swa_generated": 0,
+        "swa_unattributed": 0,
+    }
+
+    def classify(path_tokens, position):
+        matches = [
+            prompt
+            for prompt, sequence in prior
+            if position < len(sequence)
+            and sequence[: position + 1] == path_tokens[: position + 1]
+        ]
+        if not matches:
+            return "unattributed"
+        return "prompt" if any(position < len(prompt) for prompt in matches) else "generated"
+
+    def walk(parent, prefix):
+        for node in core.get_child_node_ids(parent):
+            edge = core.get_node_token_ids(node)
+            path_tokens = prefix + edge
+            for component, label in (
+                (ComponentType.FULL, "full"),
+                (ComponentType.SWA, "swa"),
+            ):
+                values = core.get_component_device_value(node, component)
+                if values is not None:
+                    start = max(0, len(edge) - len(values))
+                    for index in range(len(values)):
+                        position = len(prefix) + start + index
+                        kind = classify(path_tokens, position)
+                        counts[f"{label}_{kind}"] += 1
+            walk(node, path_tokens)
+
+    walk(cache.root_node_handle(), [])
+    counts["full_total_inspector_values"] = sum(
+        counts[f"full_{kind}"] for kind in ("prompt", "generated", "unattributed")
+    )
+    counts["swa_total_inspector_values"] = sum(
+        counts[f"swa_{kind}"] for kind in ("prompt", "generated", "unattributed")
+    )
+    return counts
+
+
+def _attach_accounting(cache, allocator, events: list[dict], context: dict) -> None:
     original_evict_for_alloc = cache.evict_for_alloc
     original_evict = cache.evict
+    first_swa_shortfall_snapshot = None
 
     def evict_for_alloc(demand):
+        nonlocal first_swa_shortfall_snapshot
+        full_available_before = allocator.full_available_size()
+        swa_available_before = allocator.swa_available_size()
+        full_demand = demand.full_tokens
+        window_demand = dict(demand.window_tokens)
+        swa_demand = window_demand.get("swa", 0)
+        full_shortfall = max(0, full_demand - full_available_before)
+        swa_shortfall = max(0, swa_demand - swa_available_before)
+        occupancy_before = None
+        if swa_shortfall and first_swa_shortfall_snapshot is None:
+            occupancy_before = retained_prompt_generated_occupancy(
+                cache, context["prior_items"]
+            )
+            first_swa_shortfall_snapshot = occupancy_before
         result = original_evict_for_alloc(demand)
-        events.append(
-            {
+        event = {
                 "path": "evict_for_alloc",
-                "full_demand": demand.full_tokens,
-                "window_demand": dict(demand.window_tokens),
+                "send_position": context["item"]["send_position"],
+                "client": context["item"]["client"],
+                "round": context["item"]["round"],
+                "full_available_before": full_available_before,
+                "swa_available_before": swa_available_before,
+                "full_demand": full_demand,
+                "window_demand": window_demand,
+                "full_shortfall": full_shortfall,
+                "swa_shortfall": swa_shortfall,
                 "full_evicted": result.num_tokens_evicted,
                 "window_evicted": dict(result.window_num_tokens_evicted),
             }
-        )
+        if occupancy_before is not None:
+            event["retained_branch_occupancy_before_first_swa_shortfall"] = occupancy_before
+        if (
+            first_swa_shortfall_snapshot is not None
+            and not any(e.get("first_swa_capacity_reclaim") for e in events)
+            and sum(event["window_evicted"].values()) > 0
+        ):
+            event["first_swa_capacity_reclaim"] = True
+            event["retained_branch_occupancy_before_first_swa_shortfall"] = (
+                first_swa_shortfall_snapshot
+            )
+        events.append(event)
         return result
 
     def evict(params):
+        full_available_before = allocator.full_available_size()
+        swa_available_before = allocator.swa_available_size()
         result = original_evict(params)
         events.append(
             {
                 "path": "evict",
+                "send_position": context["item"]["send_position"],
+                "client": context["item"]["client"],
+                "round": context["item"]["round"],
+                "full_available_before": full_available_before,
+                "swa_available_before": swa_available_before,
                 "full_demand": params.num_tokens,
                 "window_demand": dict(params.window_num_tokens),
+                "full_shortfall": max(0, params.num_tokens - full_available_before),
+                "swa_shortfall": max(
+                    0,
+                    sum(params.window_num_tokens.values()) - swa_available_before,
+                ),
                 "full_evicted": result.num_tokens_evicted,
                 "window_evicted": dict(result.window_num_tokens_evicted),
             }
@@ -358,6 +456,9 @@ def run_request(
     matched_node = req.last_node
     state_at_match = node_snapshot(cache, matched_node)
     accepted_match_swa_contiguous = continuous_swa_value_len(cache, req.last_node)
+    consensus_match_swa_contiguous = continuous_swa_value_len(
+        cache, match.best_match_node
+    )
     full_endpoint = full_hit_endpoint(cache, tokens, full_hit)
     full_endpoint_swa_valid = continuous_swa_value_len(
         cache, full_endpoint, limit=full_hit
@@ -462,7 +563,8 @@ def run_request(
         "oracle_tokens": item["oracle_tokens"],
         "full_hit_tokens": full_hit,
         "swa_branching_seqlen": swa_branch,
-        "swa_contiguous_valid_tokens": accepted_match_swa_contiguous,
+        "swa_contiguous_valid_tokens": consensus_match_swa_contiguous,
+        "consensus_match_swa_contiguous_valid_tokens": consensus_match_swa_contiguous,
         "accepted_match_swa_contiguous_valid_tokens": accepted_match_swa_contiguous,
         "full_hit_endpoint_node": full_endpoint,
         "full_hit_endpoint_swa_valid_tokens": full_endpoint_swa_valid,
@@ -498,12 +600,15 @@ def run_condition(name: str, fixture: list[dict], full_capacity: int, swa_capaci
             f"logical pool capacities differ: {allocator._size_full=}, {allocator._size_swa=}"
         )
     evictions: list[dict] = []
-    _attach_accounting(cache, evictions)
+    accounting_context = {"item": fixture[0], "prior_items": []}
+    _attach_accounting(cache, allocator, evictions, accounting_context)
     cache.tree_core.sanity_check([], [])
     observed = []
     first_failure = None
     previous_by_client: dict[int, dict] = {}
     for item in fixture:
+        accounting_context["item"] = item
+        accounting_context["prior_items"] = fixture[: item["send_position"]]
         before_events = len(evictions)
         prior = previous_by_client.get(item["client"])
         row = run_request(
@@ -564,6 +669,34 @@ def run_condition(name: str, fixture: list[dict], full_capacity: int, swa_capaci
             "eviction_event_count": len(evictions),
         }
         observed.append(row)
+    first_swa_reclaim = next(
+        (
+            event
+            for event in evictions
+            if sum(event.get("window_evicted", {}).values()) > 0
+            and event.get("window_demand", {}).get("swa", 0) > 0
+            and event.get("swa_shortfall", 0) > 0
+        ),
+        None,
+    )
+    if swa_capacity == SWA_PROD:
+        if first_swa_reclaim is None:
+            raise AssertionError("SWA-constrained run had no measured SWA shortfall/reclaim")
+        if first_swa_reclaim["send_position"] != 32:
+            raise AssertionError(
+                f"expected first SWA capacity reclaim at send 32, got {first_swa_reclaim['send_position']}"
+            )
+        demand = first_swa_reclaim["window_demand"]["swa"]
+        expected_shortfall = max(
+            0, demand - first_swa_reclaim["swa_available_before"]
+        )
+        actual_evicted = first_swa_reclaim["window_evicted"]["swa"]
+        if first_swa_reclaim["swa_shortfall"] != expected_shortfall:
+            raise AssertionError("SWA send-32 shortfall arithmetic does not reconcile")
+        if actual_evicted < expected_shortfall:
+            raise AssertionError("SWA send-32 eviction did not cover measured shortfall")
+        if "retained_branch_occupancy_before_first_swa_shortfall" not in first_swa_reclaim:
+            raise AssertionError("missing pre-reclaim Inspector branch occupancy snapshot")
     cache.tree_core.sanity_check([], [])
     summary = {
         "condition": name,
@@ -581,6 +714,15 @@ def run_condition(name: str, fixture: list[dict], full_capacity: int, swa_capaci
         "swa_contiguous_valid_tokens": sum(
             x["swa_contiguous_valid_tokens"] for x in observed
         ),
+        "consensus_match_swa_contiguous_valid_tokens": sum(
+            x["consensus_match_swa_contiguous_valid_tokens"] for x in observed
+        ),
+        "accepted_match_swa_contiguous_valid_tokens": sum(
+            x["accepted_match_swa_contiguous_valid_tokens"] for x in observed
+        ),
+        "full_hit_endpoint_swa_valid_tokens": sum(
+            x["full_hit_endpoint_swa_valid_tokens"] for x in observed
+        ),
         "oracle_fraction": (
             sum(x["joint_prefix_tokens"] for x in observed)
             / max(1, sum(x["oracle_tokens"] for x in observed))
@@ -590,6 +732,7 @@ def run_condition(name: str, fixture: list[dict], full_capacity: int, swa_capaci
             sum(e["window_evicted"].values()) for e in evictions
         ),
         "first_failure": first_failure,
+        "first_swa_capacity_reclaim": first_swa_reclaim,
         "eviction_events": evictions,
         "requests": observed,
         "full_allocator_available_end": allocator.full_available_size(),
