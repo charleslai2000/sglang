@@ -61,6 +61,25 @@ def main():
             (row for row in rows if row["full_hit_tokens"] < row["oracle_tokens"]),
             None,
         )
+        miss_event = next(
+            (
+                event
+                for event in result["native_reclaims"]
+                if first_joint_miss is not None
+                and event["send_position"] == first_joint_miss["send_position"]
+            ),
+            None,
+        )
+        direct_victim_id = (
+            None
+            if first_joint_miss is None or first_joint_miss.get("miss_cause") is None
+            else first_joint_miss["miss_cause"].get("victim_node_id")
+        )
+        causal_victims = [
+            event
+            for event in result["native_leaf_victims"]
+            if direct_victim_id is not None and event.get("node_id") == direct_victim_id
+        ]
         initial = result["native_allocator_stats_start"]
         final = result["native_allocator_stats_end"]
         compaction = {}
@@ -119,6 +138,8 @@ def main():
             "first_full_miss": first_full_miss,
             "first_joint_miss": first_joint_miss,
             "first_joint_miss_cause": None if first_joint_miss is None else first_joint_miss.get("miss_cause"),
+            "reclaim_during_first_joint_miss": miss_event,
+            "victim_events_for_direct_path_cause": causal_victims,
             "rounds": result["rounds"],
             "peak_native_resident": result["peak_native_resident"],
             "allocator_compaction_counters": compaction,
