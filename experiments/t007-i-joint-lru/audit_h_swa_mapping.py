@@ -33,6 +33,14 @@ def digest(values):
     return hashlib.sha256(",".join(map(str, values)).encode()).hexdigest()[:16]
 
 
+def sha256_file(path: Path):
+    result = hashlib.sha256()
+    with path.open("rb") as stream:
+        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+            result.update(chunk)
+    return result.hexdigest()
+
+
 def snapshot_refs(core, full_ct, swa_ct):
     refs_by_row: dict[int, list[dict]] = defaultdict(list)
     nodes = []
@@ -57,6 +65,24 @@ def snapshot_refs(core, full_ct, swa_ct):
                 "owner_virtual_id": full[offset] if len(full) == len(swa) else None,
             })
     return refs_by_row, nodes
+
+
+def snapshot_ref_owner_counts(core, full_ct, swa_ct):
+    """Compact TreeCore SWA row -> Full owner-id occurrence counts at a pack boundary."""
+    pairs: dict[int, dict[int, int]] = defaultdict(lambda: defaultdict(int))
+    unpairable_rows: dict[int, int] = defaultdict(int)
+    for node_id in core.get_all_node_ids():
+        if int(node_id) == int(core.root_node_handle()):
+            continue
+        full = node_values(core, node_id, full_ct)
+        swa = node_values(core, node_id, swa_ct)
+        if len(full) != len(swa):
+            for row in swa:
+                unpairable_rows[row] += 1
+            continue
+        for owner_id, row in zip(full, swa):
+            pairs[row][owner_id] += 1
+    return pairs, unpairable_rows
 
 
 def main():
@@ -103,6 +129,8 @@ def main():
     pack_events = []
     match_consumer_checks = []
     active_send = {"position": None}
+    pack_log_path = args.out.parent / "device-pack-transitions.jsonl"
+    pack_log = pack_log_path.open("w")
 
     original_prefix_indices = cache.prefix_device_indices
 
@@ -159,49 +187,77 @@ def main():
     cache.prefix_device_indices = checked_prefix_indices
 
     def track_swa_pack():
-        refs_by_row, _ = snapshot_refs(core, full_ct, swa_ct)
+        ref_owner_counts, unpairable_rows = snapshot_ref_owner_counts(
+            core, full_ct, swa_ct
+        )
         p2v = swa_band.ids.physical_to_virtual.to(torch.int64)
         v2p = swa_band.ids.virtual_to_physical.to(torch.int64)
-        before_refs = []
-        for source, occurrences in refs_by_row.items():
-            owner = int(p2v[source].item()) if 0 <= source < p2v.numel() else 0
-            if owner <= 0:
-                continue
-            target = int(v2p[owner].item()) if owner < v2p.numel() else 0
-            before_refs.append({
-                "old_tree_physical_row": source,
-                "expected_new_physical_row_before_pack": target,
-                "owner_virtual_id_from_pre_pack_p2v": owner,
-                "owner_virtual_ids_agree_with_full_values": all(
-                    item["owner_virtual_id"] in (None, owner) for item in occurrences
-                ),
-                "node_refs": occurrences,
-                "old_row_owner_before": owner,
+        transition_rows = []
+        pair_count = 0
+        for tree_row, owners in ref_owner_counts.items():
+            row_owner = int(p2v[tree_row].item()) if 0 <= tree_row < p2v.numel() else 0
+            for owner_id, occurrences in owners.items():
+                pair_count += 1
+                current_row = int(v2p[owner_id].item()) if 0 <= owner_id < v2p.numel() else 0
+                transition_rows.append({
+                    "tree_row": tree_row,
+                    "owner_virtual_id": owner_id,
+                    "occurrences": occurrences,
+                    "pre_pack_tree_row_p2v_owner": row_owner,
+                    "pre_pack_owner_v2p_row": current_row,
+                    "pre_pack_mapping_matches": row_owner == owner_id and current_row == tree_row,
+                })
+        for tree_row, occurrences in unpairable_rows.items():
+            row_owner = int(p2v[tree_row].item()) if 0 <= tree_row < p2v.numel() else 0
+            transition_rows.append({
+                "tree_row": tree_row,
+                "owner_virtual_id": None,
+                "occurrences": occurrences,
+                "pre_pack_tree_row_p2v_owner": row_owner,
+                "pre_pack_owner_v2p_row": int(v2p[row_owner].item()) if 0 < row_owner < v2p.numel() else 0,
+                "pre_pack_mapping_matches": None,
             })
         result = original_pack()
         p2v_after = swa_band.ids.physical_to_virtual.to(torch.int64)
         v2p_after = swa_band.ids.virtual_to_physical.to(torch.int64)
-        read_map = allocator.id_spaces()[swa_band.sub_pool_name].read_v2p
-        for row in before_refs:
-            owner = row["owner_virtual_id_from_pre_pack_p2v"]
-            old = row["old_tree_physical_row"]
-            row["old_row_owner_after"] = int(p2v_after[old].item())
-            row["owner_current_v2p_after"] = int(v2p_after[owner].item()) if 0 <= owner < v2p_after.numel() else 0
-            row["owner_runtime_read_v2p_after"] = int(read_map[owner].item()) if read_map is not None and 0 <= owner < read_map.numel() else None
-            row["owner_mapping_changed"] = row["owner_current_v2p_after"] != row["expected_new_physical_row_before_pack"]
-            row["tree_row_still_stored_after_pack"] = any(
-                item["node_id"] in core.get_all_node_ids()
-                and old in node_values(core, item["node_id"], swa_ct)
-                for item in row["node_refs"]
+        mapping_changes = moved_occurrences = 0
+        changed_rows = []
+        for row in transition_rows:
+            tree_row = row["tree_row"]
+            owner_id = row["owner_virtual_id"]
+            post_row = (
+                int(v2p_after[owner_id].item())
+                if owner_id is not None and 0 <= owner_id < v2p_after.numel()
+                else None
             )
-        pack_events.append({
+            post_tree_owner = int(p2v_after[tree_row].item()) if tree_row < p2v_after.numel() else 0
+            row["post_pack_owner_v2p_row"] = post_row
+            row["post_pack_tree_row_p2v_owner"] = post_tree_owner
+            row["tree_row_retained_by_pack"] = True
+            if owner_id is not None and post_row != row["pre_pack_owner_v2p_row"]:
+                mapping_changes += 1
+            if owner_id is not None and (post_row != tree_row or post_tree_owner != owner_id):
+                moved_occurrences += row["occurrences"]
+            if (
+                row["pre_pack_mapping_matches"] is not True
+                or (owner_id is not None and (post_row != tree_row or post_tree_owner != owner_id))
+                or (owner_id is None and post_tree_owner != row["pre_pack_tree_row_p2v_owner"])
+            ):
+                changed_rows.append(row)
+        event = {
             "send_position": active_send["position"],
             "band": swa_band.sub_pool_name,
             "grow_up": bool(swa_band.grow_direction == "up"),
-            "tree_ref_mapping_change_count": sum(row["owner_mapping_changed"] for row in before_refs),
+            "tree_ref_mapping_change_count": mapping_changes,
+            "tree_ref_moved_occurrences": moved_occurrences,
+            "tree_row_count": len(ref_owner_counts) + len(unpairable_rows),
+            "tree_owner_pairs_seen": pair_count,
             "device_pack_count_after": getattr(swa_band, "_stats_n_device_packs", 0),
-            "tree_refs_on_moved_source_rows": before_refs,
-        })
+            "transition_rows": changed_rows,
+        }
+        pack_log.write(json.dumps(event, separators=(",", ":")) + "\n")
+        pack_log.flush()
+        pack_events.append({key: value for key, value in event.items() if key != "transition_rows"})
         return result
 
     swa_band.pack_on_device = track_swa_pack
@@ -279,21 +335,34 @@ def main():
                             "runtime_read_table_row": int(read_map[owner_id].item()) if read_map is not None and 0 <= owner_id < read_map.numel() else None,
                             "current_read_mapping_matches_storage_window_ids": current_row == int(allocator.storage.window_ids(swa_band.sub_pool_name, torch.tensor([owner_id], dtype=torch.int64))[0].item()),
                         })
-                by_node_row = {(x["node_id"], x["offset"], x["tree_swa_physical_row"]): x for x in current_stale_refs}
-                for event in pack_events:
-                    for moved in event["tree_refs_on_moved_source_rows"]:
-                        for ref in moved["node_refs"]:
-                            key = (ref["node_id"], ref["offset"], moved["old_tree_physical_row"])
-                            if key in by_node_row:
-                                by_node_row[key]["causal_device_pack"] = {
-                                    "send_position": event["send_position"],
-                                    "old_row": moved["old_tree_physical_row"],
-                                    "new_row": moved["owner_current_v2p_after"],
-                                    "pre_pack_owner": moved["owner_virtual_id_from_pre_pack_p2v"],
-                                    "post_pack_v2p": moved.get("owner_current_v2p_after"),
-                                    "old_row_post_pack_p2v": moved.get("old_row_owner_after"),
-                                    "tree_row_still_stored": moved.get("tree_row_still_stored_after_pack"),
-                                }
+                stale_by_pair = defaultdict(list)
+                for ref in current_stale_refs:
+                    stale_by_pair[(ref["tree_swa_physical_row"], ref["owner_virtual_id"])].append(ref)
+                pack_links = defaultdict(list)
+                with pack_log_path.open() as transitions:
+                    for line in transitions:
+                        event = json.loads(line)
+                        for moved in event["transition_rows"]:
+                            key = (moved["tree_row"], moved["owner_virtual_id"])
+                            if key not in stale_by_pair:
+                                continue
+                            pack_links[key].append({
+                                "send_position": event["send_position"],
+                                "old_tree_row": moved["tree_row"],
+                                "owner_virtual_id": moved["owner_virtual_id"],
+                                "pre_pack_tree_row_p2v_owner": moved["pre_pack_tree_row_p2v_owner"],
+                                "pre_pack_owner_v2p_row": moved["pre_pack_owner_v2p_row"],
+                                "post_pack_tree_row_p2v_owner": moved["post_pack_tree_row_p2v_owner"],
+                                "post_pack_owner_v2p_row": moved["post_pack_owner_v2p_row"],
+                                "tree_row_retained_by_pack": moved["tree_row_retained_by_pack"],
+                                "occurrences_at_pack": moved["occurrences"],
+                            })
+                for ref in current_stale_refs:
+                    links = pack_links.get(
+                        (ref["tree_swa_physical_row"], ref["owner_virtual_id"]), []
+                    )
+                    if links:
+                        ref["causal_device_pack"] = links
                 focused = {
                     "send_position": item["send_position"],
                     "hit": {k: row[k] for k in ("oracle_tokens", "full_hit_tokens", "prefix_len_after_req_init", "prefix_len_after_insert", "prompt_len") if k in row},
@@ -332,6 +401,7 @@ def main():
     finally:
         swa_band.pack_on_device = original_pack
         cache.prefix_device_indices = original_prefix_indices
+        pack_log.close()
 
     frozen_send = next(
         row
@@ -374,8 +444,11 @@ def main():
         "focused_scene": focused,
         "swa_device_pack_calls": len(pack_events),
         "swa_device_pack_tree_ref_mapping_changes": sum(e["tree_ref_mapping_change_count"] for e in pack_events),
-        "swa_device_pack_events_with_tree_refs_on_sources": sum(bool(e["tree_refs_on_moved_source_rows"]) for e in pack_events),
-        "swa_device_pack_tree_source_refs": sum(len(m["node_refs"]) for e in pack_events for m in e["tree_refs_on_moved_source_rows"]),
+        "swa_device_pack_events_with_tree_refs_on_sources": sum(e["tree_ref_moved_occurrences"] > 0 for e in pack_events),
+        "swa_device_pack_tree_source_refs": sum(e["tree_ref_moved_occurrences"] for e in pack_events),
+        "device_pack_transition_log": str(pack_log_path),
+        "device_pack_transition_log_sha256": sha256_file(pack_log_path),
+        "device_pack_transition_log_bytes": pack_log_path.stat().st_size,
         "actual_match_read_map_checks": match_consumer_checks,
         "swa_device_pack_events": pack_events,
         "request_rows": rows,
