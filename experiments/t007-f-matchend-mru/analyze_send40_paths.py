@@ -117,14 +117,27 @@ def main() -> None:
                 "resident_slots_shared_by_multiple_endpoints"
             ],
         }
-    result["stages"]["before_match"]["unused_r0_finished_slots_vs_r1_window_union"] = len(
-        slot_sets["before_match"]["r0-finished"]
-        - (slot_sets["before_match"]["r1-prompt"] | slot_sets["before_match"]["r1-finished"])
-    )
-    result["stages"]["after_checkpoint_release"]["unused_r0_finished_slots_vs_r1_window_union"] = len(
-        slot_sets["after_checkpoint_release"]["r0-finished"]
-        - (slot_sets["after_checkpoint_release"]["r1-prompt"] | slot_sets["after_checkpoint_release"]["r1-finished"])
-    )
+    for stage, sets in slot_sets.items():
+        r0_union = sets["r0-prompt"] | sets["r0-finished"]
+        r1_union = sets["r1-prompt"] | sets["r1-finished"]
+        result["stages"][stage]["r0_r1_window_comparison"] = {
+            "r0_prompt_window_slots": len(sets["r0-prompt"]),
+            "r0_finished_window_slots": len(sets["r0-finished"]),
+            "r0_prompt_finished_shared_slots": len(
+                sets["r0-prompt"] & sets["r0-finished"]
+            ),
+            "r0_window_union_slots": len(r0_union),
+            "r1_prompt_window_slots": len(sets["r1-prompt"]),
+            "r1_finished_window_slots": len(sets["r1-finished"]),
+            "r1_prompt_finished_shared_slots": len(
+                sets["r1-prompt"] & sets["r1-finished"]
+            ),
+            "r1_window_union_slots": len(r1_union),
+            "r0_slots_outside_r1_windows": len(r0_union - r1_union),
+            "r0_slots_still_needed_by_r1": len(r0_union & r1_union),
+            "r0_window_slot_intervals": intervals(r0_union),
+            "r1_window_slot_intervals": intervals(r1_union),
+        }
     args.out.write_text(json.dumps(result, indent=2) + "\n")
     print(args.out)
 
