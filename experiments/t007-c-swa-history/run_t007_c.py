@@ -299,7 +299,7 @@ def retained_prompt_generated_occupancy(cache, prior_items: list[dict]) -> dict:
     """Classify resident Inspector values by the prior prompt/output sequences."""
     core = cache.tree_core
     prior = [
-        (item["prompt"], item["prompt"] + item["output"][:-1])
+        (len(item["prompt"]), item["prompt"] + item["output"][:-1])
         for item in prior_items
     ]
     counts = {
@@ -311,35 +311,42 @@ def retained_prompt_generated_occupancy(cache, prior_items: list[dict]) -> dict:
         "swa_unattributed": 0,
     }
 
-    def classify(path_tokens, position):
-        matches = [
-            prompt
-            for prompt, sequence in prior
-            if position < len(sequence)
-            and sequence[: position + 1] == path_tokens[: position + 1]
-        ]
-        if not matches:
-            return "unattributed"
-        return "prompt" if any(position < len(prompt) for prompt in matches) else "generated"
-
-    def walk(parent, prefix):
+    def walk(parent, prefix, candidates):
         for node in core.get_child_node_ids(parent):
             edge = core.get_node_token_ids(node)
             path_tokens = prefix + edge
+            resident_starts = {}
             for component, label in (
                 (ComponentType.FULL, "full"),
                 (ComponentType.SWA, "swa"),
             ):
                 values = core.get_component_device_value(node, component)
-                if values is not None:
-                    start = max(0, len(edge) - len(values))
-                    for index in range(len(values)):
-                        position = len(prefix) + start + index
-                        kind = classify(path_tokens, position)
-                        counts[f"{label}_{kind}"] += 1
-            walk(node, path_tokens)
+                resident_starts[label] = (
+                    max(0, len(edge) - len(values)) if values is not None else None
+                )
+            matching = candidates
+            for offset, token in enumerate(edge):
+                position = len(prefix) + offset
+                matching = [
+                    (prompt_len, sequence)
+                    for prompt_len, sequence in matching
+                    if position < len(sequence) and sequence[position] == token
+                ]
+                classification = (
+                    "unattributed"
+                    if not matching
+                    else (
+                        "prompt"
+                        if any(position < prompt_len for prompt_len, _ in matching)
+                        else "generated"
+                    )
+                )
+                for label, start in resident_starts.items():
+                    if start is not None and offset >= start:
+                        counts[f"{label}_{classification}"] += 1
+            walk(node, path_tokens, matching)
 
-    walk(cache.root_node_handle(), [])
+    walk(cache.root_node_handle(), [], prior)
     counts["full_total_inspector_values"] = sum(
         counts[f"full_{kind}"] for kind in ("prompt", "generated", "unattributed")
     )
@@ -659,12 +666,18 @@ def run_request(
     )
     prompt_state_after_release = node_snapshot(cache, prompt_node_id)
     if not checkpoint_on_finish:
+        if decode_owned_tokens_after_release != 0:
+            raise AssertionError("checkpoint=False retained request-owned decode KV")
         if not prompt_state_after_release.get("present"):
             raise AssertionError("checkpoint=False removed the published prompt node")
         if prompt_state_after_release.get("full") is None:
             raise AssertionError("checkpoint=False removed the published Full prompt KV")
         if prompt_state_after_release.get("swa") is None:
             raise AssertionError("checkpoint=False removed the published SWA prompt KV")
+        if prompt_state_after_release.get("full") != prompt_state_before_release.get("full"):
+            raise AssertionError("checkpoint=False changed published Full prompt values")
+        if prompt_state_after_release.get("swa") != prompt_state_before_release.get("swa"):
+            raise AssertionError("checkpoint=False changed published SWA prompt values")
         if pool_after_release["full_available"] < pool_after_prompt_checkpoint["full_available"]:
             raise AssertionError("checkpoint=False leaked Full decode KV after release")
         if pool_after_release["swa_available"] < pool_after_prompt_checkpoint["swa_available"]:
@@ -974,6 +987,12 @@ def run_condition(
             ),
             None,
         ),
+        "first_full_capacity_shortfall": next(
+            (e for e in evictions if e["full_shortfall"] > 0), None
+        ),
+        "first_swa_capacity_shortfall": next(
+            (e for e in evictions if e["swa_shortfall"] > 0), None
+        ),
         "first_swa_capacity_reclaim": first_swa_reclaim,
         "eviction_events": evictions,
         "requests": compact_requests,
@@ -992,7 +1011,10 @@ def run_condition(
 
 def summarize_reused_r1_d(fixture: list[dict], source: Path) -> dict:
     """Reconcile fixed-history/native-checkpoint A from immutable R1 D artifacts."""
-    r1 = json.loads(source.read_text())
+    with source.open() as stream:
+        r1 = json.load(stream)
+    if r1.get("condition") != "D-full-1123829-swa-40960":
+        raise AssertionError(f"unexpected R1 reuse condition: {r1.get('condition')}")
     old_rows = r1["requests"]
     if len(old_rows) != CLIENTS * ROUNDS:
         raise AssertionError(f"R1 D has {len(old_rows)} requests, expected 800")
@@ -1003,6 +1025,11 @@ def summarize_reused_r1_d(fixture: list[dict], source: Path) -> dict:
     compact = []
     for old in old_rows:
         item = oracle_by_send[old["send_position"]]
+        if old["prompt_sha"] != item["prompt_sha"]:
+            raise AssertionError(
+                f"R1 prompt hash differs at send {old['send_position']}: "
+                f"{old['prompt_sha']} != {item['prompt_sha']}"
+            )
         compact.append(
             {
                 "send_position": old["send_position"],
@@ -1047,10 +1074,14 @@ def summarize_reused_r1_d(fixture: list[dict], source: Path) -> dict:
                 ),
             }
         )
+    digest = hashlib.sha256()
+    with source.open("rb") as stream:
+        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+            digest.update(chunk)
     return {
         "condition": "A-fixed-history-native-finished-reused-R1-D",
         "source": str(source),
-        "source_sha256": hashlib.sha256(source.read_bytes()).hexdigest(),
+        "source_sha256": digest.hexdigest(),
         "rerun": False,
         "checkpoint_on_finish": True,
         "full_capacity": FULL_PROD,
@@ -1161,6 +1192,36 @@ class T007BOracle(TestCase):
             cache.tree_core.sanity_check([], [])
         self.assertEqual(outcomes["A"]["full_actual"], 1279)
         self.assertEqual(outcomes["B"]["full_actual"], 1024)
+
+    def test_continuous_history_oracle_is_previous_prompt_plus_255(self):
+        prompt0 = list(range(10_000, 11_024))
+        output0 = list(range(20_000, 20_256))
+        question = list(range(30_000, 31_024))
+        prompt1 = prompt0 + output0 + question
+        fixed = [
+            {
+                "client": 0,
+                "round": 0,
+                "send_position": 0,
+                "prompt": prompt0,
+                "output": list(range(40_000, 40_256)),
+                "fixed_history_output": output0,
+            },
+            {
+                "client": 0,
+                "round": 1,
+                "send_position": 1,
+                "prompt": prompt1,
+                "output": list(range(50_000, 50_256)),
+                "fixed_history_output": list(range(60_000, 60_256)),
+            },
+        ]
+        prepared = prepare_history_fixture(
+            fixed, continuous_history=True, checkpoint_on_finish=True
+        )
+        self.assertEqual(prepared[1]["oracle_same_client_tokens"], len(prompt0) + 255)
+        self.assertEqual(prepared[1]["oracle_tokens"], len(prompt0) + 255)
+        self.assertEqual(prepared[1]["output"], output0)
 
     def test_checkpoint_false_keeps_prompt_and_releases_decode_suffix(self):
         prompt = list(range(10_000, 11_024))
