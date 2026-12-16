@@ -218,19 +218,45 @@ def path_snapshot(cache, node_id) -> list[dict]:
     return path
 
 
-def continuous_swa_value_len(cache, node_id) -> int:
-    """Count present SWA values backward from this accepted match, capped at W."""
+def continuous_swa_value_len(cache, node_id, limit=WINDOW) -> int:
+    """Count contiguous SWA values backward from a node, capped at ``limit``."""
     core = cache.tree_core
     root = cache.root_node_handle()
     length = 0
     node = node_id
-    while node != root and length < WINDOW:
+    while node != root and length < limit:
         value = core.get_component_device_value(node, ComponentType.SWA)
         if value is None:
             break
         length += len(value)
         node = core.get_parent_node_id(node)
-    return min(length, WINDOW)
+    return min(length, limit)
+
+
+def full_hit_endpoint(cache, tokens: list[int], full_hit_len: int):
+    """Read the Full-hit endpoint via Inspector without another cache match."""
+    core = cache.tree_core
+    root = cache.root_node_handle()
+    node = root
+    offset = 0
+    while offset < full_hit_len:
+        next_node = None
+        for child in core.get_child_node_ids(node):
+            edge = core.get_node_token_ids(child)
+            take = min(len(edge), full_hit_len - offset)
+            if edge[:take] != tokens[offset : offset + take]:
+                continue
+            if core.get_component_device_value(child, ComponentType.FULL) is None:
+                continue
+            next_node = child
+            offset += take
+            break
+        if next_node is None:
+            raise AssertionError(
+                f"Inspector could not trace {full_hit_len} Full-hit tokens; stopped at {offset}"
+            )
+        node = next_node
+    return node
 
 
 def pool_snapshot(cache, allocator) -> dict:
@@ -322,6 +348,7 @@ def run_request(
         req.init_next_round_input(cache, cow_mamba=False)
     finally:
         cache.match_prefix = original_match
+    prefix_len_after_req_init = req.prefix_len
     if len(observed) != 1:
         raise AssertionError(f"expected one production match, saw {len(observed)}")
     match = observed[0]
@@ -330,7 +357,15 @@ def run_request(
     swa_branch = match.swa_branching_seqlen
     matched_node = req.last_node
     state_at_match = node_snapshot(cache, matched_node)
-    swa_contiguous = continuous_swa_value_len(cache, match.best_match_node)
+    accepted_match_swa_contiguous = continuous_swa_value_len(cache, req.last_node)
+    full_endpoint = full_hit_endpoint(cache, tokens, full_hit)
+    full_endpoint_swa_valid = continuous_swa_value_len(
+        cache, full_endpoint, limit=full_hit
+    )
+
+    # Production takes this admission lock after matching and before any suffix
+    # allocation. init_next_round_input only adopts the match; it does not lock.
+    req.lock = cache.lock(req.last_node)
 
     prefix_indices = cache.prefix_device_indices(req)
     if len(prefix_indices) != req.prefix_len:
@@ -342,9 +377,48 @@ def run_request(
         )
     req.kv.set_row_len(req.prefix_len)
     cursor = req.prefix_len
+    first_suffix_protection = None
     while cursor < len(tokens):
         end = min(cursor + CHUNK, len(tokens))
+        if first_suffix_protection is None and prefix_len_after_req_init > 0:
+            protected_before = node_snapshot(cache, req.last_node)
+            if not protected_before["present"]:
+                raise AssertionError("accepted matched-prefix endpoint is missing")
+            if protected_before["full_device_lock"] <= 0:
+                raise AssertionError("matched Full prefix was not admission-locked")
+            if protected_before["swa_device_lock"] <= 0:
+                raise AssertionError("matched SWA prefix was not admission-locked")
+            pool_before = pool_snapshot(cache, allocator)
+            eviction_count_before = len(evictions)
         slots = alloc_token_slots(cache, end - cursor)
+        if first_suffix_protection is None and prefix_len_after_req_init > 0:
+            protected_after = node_snapshot(cache, req.last_node)
+            if not protected_after["present"]:
+                raise AssertionError("matched prefix disappeared during suffix allocation")
+            if protected_after["full_device_lock"] <= 0 or protected_after["swa_device_lock"] <= 0:
+                raise AssertionError("matched prefix lock was lost during suffix allocation")
+            if protected_after["full"] != protected_before["full"]:
+                raise AssertionError("Full matched-prefix slots changed during suffix allocation")
+            if protected_after["swa"] != protected_before["swa"]:
+                raise AssertionError("SWA matched-prefix slots changed during suffix allocation")
+            first_suffix_protection = {
+                "node_id": req.last_node,
+                "prefix_len_after_req_init": prefix_len_after_req_init,
+                "full_lock_before_after": [
+                    protected_before["full_device_lock"],
+                    protected_after["full_device_lock"],
+                ],
+                "swa_lock_before_after": [
+                    protected_before["swa_device_lock"],
+                    protected_after["swa_device_lock"],
+                ],
+                "full_slots_unchanged": True,
+                "swa_slots_unchanged": True,
+                "pool_before": pool_before,
+                "pool_after_allocator_call": pool_snapshot(cache, allocator),
+                "eviction_events_during_allocator_call": len(evictions)
+                - eviction_count_before,
+            }
         cache.req_to_token_pool.write(
             (req.kv.req_pool_idx, slice(cursor, end)), slots.to(torch.int32)
         )
@@ -388,13 +462,18 @@ def run_request(
         "oracle_tokens": item["oracle_tokens"],
         "full_hit_tokens": full_hit,
         "swa_branching_seqlen": swa_branch,
-        "swa_contiguous_valid_tokens": swa_contiguous,
+        "swa_contiguous_valid_tokens": accepted_match_swa_contiguous,
+        "accepted_match_swa_contiguous_valid_tokens": accepted_match_swa_contiguous,
+        "full_hit_endpoint_node": full_endpoint,
+        "full_hit_endpoint_swa_valid_tokens": full_endpoint_swa_valid,
         "joint_prefix_tokens": joint,
-        "prefix_len_after_req_init": req.prefix_len,
+        "prefix_len_after_req_init": prefix_len_after_req_init,
         "first_invalid": item["oracle_tokens"] > joint,
         "match_node": state_at_match,
         "finish_node_id": finish_node_id,
         "finish_node": finish_node_state,
+        "first_suffix_protection": first_suffix_protection,
+        "lock_returned_after_release": req.lock is None,
         "prompt_node_id": prompt_node_id,
         "prompt_path_after_release": path_snapshot(cache, prompt_node_id),
         "prior_node_before_match": prior_node_before_match,
@@ -571,46 +650,44 @@ class T007BOracle(TestCase):
             }
             run_request(cache, allocator, first, no_evictions)
             second_prompt = P + second_output + Q
-            observed = []
-            old_match = cache.match_prefix
-
-            def capture(params):
-                result = old_match(params)
-                observed.append(result)
-                return result
-
-            cache.match_prefix = capture
-            req = Req(
-                rid=f"oracle-{branch}",
-                origin_input_text="",
-                origin_input_ids=array("q", second_prompt),
-                sampling_params=SamplingParams(temperature=0, max_new_tokens=1),
-            )
-            cache.req_to_token_pool.alloc([req])
-            req.init_next_round_input(cache, cow_mamba=False)
-            match = observed[0]
-            cache.match_prefix = old_match
             expected_full = (
                 expected_committed if branch == "A" else len(P)
             )
             expected_joint = expected_full
-            self.assertEqual(match.full_kv_hit_length, expected_full)
-            self.assertEqual(match.device_prefix_len, expected_joint)
+            second = {
+                "client": 0,
+                "round": 1,
+                "send_position": 1,
+                "prompt": second_prompt,
+                "output": [70_000],
+                "prompt_sha": _token_hash(second_prompt),
+                "oracle_tokens": expected_joint,
+            }
+            row = run_request(cache, allocator, second, no_evictions)
+            self.assertEqual(row["full_hit_tokens"], expected_full)
+            self.assertEqual(row["joint_prefix_tokens"], expected_joint)
+            self.assertEqual(row["prefix_len_after_req_init"], expected_joint)
+            protected = row["first_suffix_protection"]
+            self.assertIsNotNone(protected)
+            self.assertEqual(protected["prefix_len_after_req_init"], expected_joint)
+            self.assertGreater(protected["full_lock_before_after"][0], 0)
+            self.assertGreater(protected["swa_lock_before_after"][0], 0)
+            self.assertTrue(protected["full_slots_unchanged"])
+            self.assertTrue(protected["swa_slots_unchanged"])
+            self.assertTrue(row["lock_returned_after_release"])
             outcomes[branch] = {
                 "full_expected": expected_full,
-                "full_actual": match.full_kv_hit_length,
+                "full_actual": row["full_hit_tokens"],
                 "joint_expected": expected_joint,
-                "joint_actual": match.device_prefix_len,
-                "swa_branching_seqlen": match.swa_branching_seqlen,
+                "joint_actual": row["joint_prefix_tokens"],
+                "prefix_len_after_req_init": row["prefix_len_after_req_init"],
+                "first_suffix_protection": protected,
                 "reason": "Full and SWA values are both resident for the matched "
                 "contiguous prefix; B diverges at Y[0], while A matches through "
                 "the final forwarded output token. The last generated token has "
                 "no KV because it was never forwarded.",
             }
-            # The match lock acquired by init_next_round_input is released normally.
-            cache.unlock(req.lock)
-            req.lock = None
-            cache.req_to_token_pool.free(req)
+            # run_request completes the native release/unlock path for both turns.
             cache.tree_core.sanity_check([], [])
         self.assertEqual(outcomes["A"]["full_actual"], 1279)
         self.assertEqual(outcomes["B"]["full_actual"], 1024)
