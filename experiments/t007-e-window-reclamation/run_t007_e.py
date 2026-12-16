@@ -282,6 +282,11 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--condition", choices=("E", "F"), required=True)
     parser.add_argument("--out", type=Path, required=True)
+    parser.add_argument(
+        "--scheduler-window-cadence",
+        action="store_true",
+        help="model production pre-decode retirement with the configured interval",
+    )
     args = parser.parse_args()
     args.out.mkdir(parents=True, exist_ok=True)
     os.environ["CUDA_VISIBLE_DEVICES"] = "1"
@@ -318,6 +323,8 @@ def main():
     real_checkpoint = d.checkpoint_kv_cache
     real_retire = d.retire_window
     real_release = d.release_kv_cache
+    real_alloc_token_slots = d.alloc_token_slots
+    scheduler_interval = 128
 
     def capture(stage, req=None):
         item = state["item"]
@@ -365,12 +372,34 @@ def main():
                 capture("after_prefill", req)
 
     def retire(req, frontier, tree_cache, **kwargs):
-        real_retire(req, frontier, tree_cache, **kwargs)
+        if not args.scheduler_window_cadence:
+            real_retire(req, frontier, tree_cache, **kwargs)
         item = state["item"]
         if item is not None and item["send_position"] in (41, 42):
             state["decode_retire_count"] += 1
             if state["decode_retire_count"] == d.OUTPUT_LEN - 1:
                 capture("after_decode_retirement", req)
+
+    def allocate_slots(tree_cache, num_tokens):
+        req = state["req"]
+        item = state["item"]
+        if (
+            args.scheduler_window_cadence
+            and req is not None
+            and item is not None
+            and num_tokens == 1
+        ):
+            # In production `maybe_evict_swa` runs before each decode allocation
+            # and evaluates `req.seqlen - 1`; the D helper invokes retirement
+            # after allocation. Move the equivalent frontier here and retain
+            # the production default eviction interval (128).
+            real_retire(
+                req,
+                len(item["prompt"]) + len(req.output_ids),
+                tree_cache,
+                eviction_interval=scheduler_interval,
+            )
+        return real_alloc_token_slots(tree_cache, num_tokens)
 
     def release(req, tree_cache, *, checkpoint=True):
         result = real_release(req, tree_cache, checkpoint=checkpoint)
@@ -382,6 +411,7 @@ def main():
     d.checkpoint_kv_cache = checkpoint
     d.retire_window = retire
     d.release_kv_cache = release
+    d.alloc_token_slots = allocate_slots
 
     d.Req.init_next_round_input = init_next_round
 
@@ -522,6 +552,7 @@ def main():
         d.checkpoint_kv_cache = real_checkpoint
         d.retire_window = real_retire
         d.release_kv_cache = real_release
+        d.alloc_token_slots = real_alloc_token_slots
         d.Req.init_next_round_input = real_init_next_round
         core.evict_device_next_node = real_evict_step
 
@@ -530,6 +561,12 @@ def main():
         "source_baseline": "4782dae8da50d2efb22f827e1d6ad0290338b223",
         "capacity": {"full": full, "swa": swa},
         "runtime_config": runtime_config,
+        "decode_retirement_mode": (
+            "production-predecode-cadence"
+            if args.scheduler_window_cadence
+            else "T007-D-postdecode-every-token"
+        ),
+        "decode_retirement_interval": scheduler_interval if args.scheduler_window_cadence else 1,
         "window": d.WINDOW,
         "page_size": d.PAGE,
         "chunk": d.CHUNK,
@@ -567,7 +604,10 @@ def main():
     source_validation = []
     for actual, expected in zip(rows, source_rows):
         fields = ("send_position", "client", "round", "prompt_len", "prompt_sha", "oracle_tokens", "full_hit_tokens", "joint_prefix_tokens")
-        differences = {key: [actual.get(key), expected.get(key)] for key in fields if actual.get(key) != expected.get(key)}
+        compare_fields = fields if not args.scheduler_window_cadence else (
+            "send_position", "client", "round", "prompt_len", "prompt_sha"
+        )
+        differences = {key: [actual.get(key), expected.get(key)] for key in compare_fields if actual.get(key) != expected.get(key)}
         source_validation.append({"send_position": actual["send_position"], "matches_frozen_T007D": not differences, "differences": differences})
     if not all(row["matches_frozen_T007D"] for row in source_validation):
         raise AssertionError("bounded replay diverges from frozen T007-D E/F rows")
