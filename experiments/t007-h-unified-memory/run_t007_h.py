@@ -251,6 +251,7 @@ def run_two_round_oracle(condition: str, budget_bytes: int) -> dict:
             "full_hit": row["full_hit_tokens"],
             "joint_hit": row["joint_prefix_tokens"],
             "swa_contiguous": row["swa_contiguous_valid_tokens"],
+            "match_observation": row["match_observation"],
             "released": row["lock_returned_after_release"] and row["decode_owned_tokens_after_release"] == 0,
         })
         previous = row
@@ -444,6 +445,8 @@ def run_request_interval128(cache, allocator, item, evictions, **kwargs):
     real_checkpoint = d.checkpoint_kv_cache
     real_retire = d.retire_window
     real_allocate = d.alloc_token_slots
+    real_match = cache.match_prefix
+    observed_matches = []
 
     def init_next_round(req, *args, **call_kwargs):
         state["req"] = req
@@ -477,12 +480,37 @@ def run_request_interval128(cache, allocator, item, evictions, **kwargs):
             )
         return result
 
+    def match(params):
+        result = real_match(params)
+        query_tokens = len(params.key)
+        hit = int(result.device_prefix_len)
+        full_hit = int(result.full_kv_hit_length)
+        window = cache.components[d.ComponentType.SWA].slot.window
+        eligible = hit > 0 and hit == full_hit and query_tokens - hit >= window + PAGE
+        suppressed = bool(getattr(result, "swa_match_end_mru_suppressed", False))
+        if eligible and not suppressed:
+            raise AssertionError("T007-F MatchEnd MRU suppression was eligible but not active")
+        observed_matches.append({
+            "query_key_atoms": query_tokens,
+            "joint_hit_tokens": hit,
+            "full_hit_tokens": full_hit,
+            "window": window,
+            "page_size": PAGE,
+            "suppression_eligible": eligible,
+            "mru_refresh_suppressed": suppressed,
+        })
+        return result
+
     d.Req.init_next_round_input = init_next_round
     d.checkpoint_kv_cache = checkpoint
     d.retire_window = retire_after_decode
     d.alloc_token_slots = allocate
+    cache.match_prefix = match
     try:
         row = d.run_request(cache, allocator, item, evictions, **kwargs)
+        if len(observed_matches) != 1:
+            raise AssertionError(f"expected one production match call, got {len(observed_matches)}")
+        row["match_observation"] = observed_matches[0]
         row["request_peak_band_bytes"] = dict(state["peak_band_bytes"])
         return row
     finally:
@@ -490,6 +518,7 @@ def run_request_interval128(cache, allocator, item, evictions, **kwargs):
         d.checkpoint_kv_cache = real_checkpoint
         d.retire_window = real_retire
         d.alloc_token_slots = real_allocate
+        cache.match_prefix = real_match
 
 
 def assert_release_guard(ledger_errors, released, request_rows_available):
@@ -602,6 +631,9 @@ def main():
     state = {"item": None}
     original_reclaim = cache.reclaim_jointly
     original_leaf_evict = cache._evict_device_leaf
+    core = cache.tree_core
+    original_evict_step = core.evict_device_next_node
+    swa_cursor = {"node": None}
 
     def tracked_leaf_evict(node_id, tracker):
         before = _node_digest(cache.tree_core, node_id)
@@ -629,6 +661,53 @@ def main():
         return backup
 
     cache._evict_device_leaf = tracked_leaf_evict
+
+    def tracked_evict_step(component, tracker):
+        lru = [int(node) for node in core.get_component_device_lru_node_ids(component)]
+        ranks = {node: rank for rank, node in enumerate(lru)}
+        name = "full" if component == ComponentType.FULL else "swa"
+        selected_index = len(lru) - 1
+        if name == "swa":
+            cursor = swa_cursor["node"]
+            selected_index = ranks.get(cursor, len(lru)) - 1
+        while selected_index >= 0:
+            node = lru[selected_index]
+            if core.get_component_device_lock_ref(node, component) == 0:
+                break
+            selected_index -= 1
+        selected = lru[selected_index] if selected_index >= 0 else None
+        before = _node_digest(core, selected) if selected is not None else None
+        tracker_before = {str(k): int(v) for k, v in tracker.items()}
+        result = original_evict_step(component, tracker)
+        after = _node_digest(core, selected) if selected is not None else None
+        if name == "swa":
+            swa_cursor["node"] = lru[selected_index - 1] if selected_index > 0 else None
+        changed = []
+        if before is not None and after is not None:
+            for comp in ("full", "swa"):
+                if before.get(f"{comp}_value_sha256") != after.get(f"{comp}_value_sha256"):
+                    changed.append(comp)
+        delta = {
+            str(k): int(v) - tracker_before.get(str(k), 0)
+            for k, v in tracker.items()
+        }
+        if changed or (result.node_id is None and result.made_progress):
+            victim_events.append({
+                "send_position": None if state["item"] is None else state["item"]["send_position"],
+                "client": None if state["item"] is None else state["item"]["client"],
+                "event_kind": "internal-tombstone-or-tree-step",
+                "component": name,
+                "node_id": None if selected is None else int(selected),
+                "step_returned_node_id": None if result.node_id is None else int(result.node_id),
+                "made_progress": bool(result.made_progress),
+                "changed_components": changed,
+                "tracker_delta": delta,
+                "before": before,
+                "after": after,
+            })
+        return result
+
+    core.evict_device_next_node = tracked_evict_step
 
     def reclaim(demand):
         before = {
@@ -740,6 +819,7 @@ def main():
         rows[-1]["request_peak_kv_bytes"] = sum(row["request_peak_band_bytes"].values())
         rows[-1]["joint_next_token_available_estimate"] = residency["joint_next_token_available_estimate"]
         rows[-1]["miss_cause"] = miss_cause
+        rows[-1]["match_observation"] = row["match_observation"]
         request_reclaims = events[reclaim_event_start:]
         rows[-1]["native_full_reclaimed_units"] = sum(
             event["full_reclaimed_units"] for event in request_reclaims
@@ -751,6 +831,9 @@ def main():
         if item["send_position"] == 0 or row["first_invalid"]:
             rows[-1]["mapping_reconciliation"] = _mapping_reconcile(cache, allocator)
     cache.tree_core.sanity_check([], [])
+    core.evict_device_next_node = original_evict_step
+    cache._evict_device_leaf = original_leaf_evict
+    cache.reclaim_jointly = original_reclaim
     if len(rows) != 800:
         raise AssertionError(f"incomplete requests: {len(rows)}/800")
     result = {
