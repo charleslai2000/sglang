@@ -14,4 +14,10 @@ Build an experiment-only adapter over `build_test_unified_pools` / `build_unifie
 
 ## Result
 
-Pending.
+- The upstream budget configurator and CPU `KVArena`/`ChainAllocator`/Rust Inspector build from Gemma4 FP8 geometry at the exact supplied byte budget; fixed request-table bytes are charged inside that bound.
+- At a small real pool, native joint admission accepts Full and SWA demands independently above their initial sizing targets, but rejects both together when their joint bytes exceed the arena. Two-round fixed and continuous histories exactly match Oracle (1024 and 1279 joint tokens); the interval=128 run passes request release and virtual/physical/ledger reconciliation.
+- Missing/changed request identities, a corrupt release ledger, leaked request ownership, and pressure-only causal attribution are rejected by preflight guard checks.
+
+## Remaining
+
+Run the upstream native joint allocation/reclaim tests, then complete E/F 800-request CPU cells, analyze any first miss, and freeze review evidence/tag.

@@ -181,6 +181,12 @@ def build_native_cache(budget_bytes: int = BYTE_BUDGET):
         "full_target_tokens": sized.full_tokens,
         "swa_target_tokens": sized.window_tokens,
         "full_cap_tokens": sized.full_cap_tokens,
+        "window_ratio_target": get_schedule().swa_full_tokens_ratio,
+        "max_running_requests": sized.max_running_requests,
+        "sink_bytes": plan.sink_bytes(),
+        "alignment_bytes": 4096,
+        "decode_retirement_interval": 128,
+        "decode_retirement_semantics": "production pre-decode interval; last sampled output token has no KV",
         "allocator_class": type(allocator).__name__,
         "arena_class": type(allocator.arena).__name__,
         "cache_class": type(cache).__name__,
@@ -190,7 +196,7 @@ def build_native_cache(budget_bytes: int = BYTE_BUDGET):
             {
                 "name": band.sub_pool_name,
                 "entry_bytes": band.entry_bytes,
-                "physical_pages": band.num_pages,
+                "virtual_page_capacity": band.num_pages,
                 "allocated": band.allocated_count(),
             }
             for band in allocator.members
@@ -211,7 +217,7 @@ def run_two_round_oracle(condition: str, budget_bytes: int) -> dict:
     rows = []
     previous = None
     for item in pair:
-        row = d.run_request(
+        row = run_request_interval128(
             cache,
             allocator,
             item,
@@ -231,8 +237,11 @@ def run_two_round_oracle(condition: str, budget_bytes: int) -> dict:
                 f"{row['joint_prefix_tokens']} != {row['oracle_tokens']}"
             )
         errors = allocator.verify_byte_accounting()
-        if errors:
-            raise AssertionError(f"two-round allocator accounting failed: {errors}")
+        assert_release_guard(
+            errors,
+            row["lock_returned_after_release"] and row["decode_owned_tokens_after_release"] == 0,
+            cache.req_to_token_pool.available_size(),
+        )
         rows.append({
             "send_position": item["send_position"],
             "client": item["client"],
@@ -245,7 +254,45 @@ def run_two_round_oracle(condition: str, budget_bytes: int) -> dict:
             "released": row["lock_returned_after_release"] and row["decode_owned_tokens_after_release"] == 0,
         })
         previous = row
-    return {"condition": condition, "runtime": runtime, "requests": rows}
+    return {
+        "condition": condition,
+        "runtime": runtime,
+        "requests": rows,
+        "mapping_reconciliation_after_release": _mapping_reconcile(cache, allocator),
+    }
+
+
+def native_shared_capacity_preflight(allocator) -> dict:
+    """Ask the real joint allocator about mutually exclusive use of its arena."""
+    window = allocator.window_pool_names()[0]
+    full_target = allocator.storage.sized.full_tokens
+    swa_target = allocator.storage.sized.window_tokens
+    full_demand = KVDemand(full_target + 1, {window: 0})
+    swa_demand = KVDemand(0, {window: swa_target + 1})
+    combined = KVDemand(full_target + 1, {window: swa_target + 1})
+    decisions = {
+        "full_above_initial_target_admitted_empty_pool": allocator.admits(
+            full_demand, empty_pool=True
+        ),
+        "swa_above_initial_target_admitted_empty_pool": allocator.admits(
+            swa_demand, empty_pool=True
+        ),
+        "both_above_initial_targets_admitted_empty_pool": allocator.admits(
+            combined, empty_pool=True
+        ),
+        "full_target_tokens": full_target,
+        "swa_target_tokens": swa_target,
+        "full_probe_tokens": full_target + 1,
+        "swa_probe_tokens": swa_target + 1,
+        "empty_pool_byte_budget": allocator.arena.total_bytes,
+    }
+    if not decisions["full_above_initial_target_admitted_empty_pool"]:
+        raise AssertionError(f"native pool failed to lend unused SWA bytes to Full: {decisions}")
+    if not decisions["swa_above_initial_target_admitted_empty_pool"]:
+        raise AssertionError(f"native pool failed to lend unused Full bytes to SWA: {decisions}")
+    if decisions["both_above_initial_targets_admitted_empty_pool"]:
+        raise AssertionError(f"native joint capacity check accepted an over-budget demand: {decisions}")
+    return decisions
 
 
 def _expect_identity_rejection(actual, expected):
@@ -347,7 +394,9 @@ def _mapping_reconcile(cache, allocator):
                 if int(node) != cache.root_node_handle()
             ),
             "tree_unique_virtual_ids": len(slots[name]),
-            "tree_unique_physical_ids": len(unique_physical),
+            "tree_unique_physical_ids_including_sink": len(unique_physical),
+            "tree_unmapped_or_sink_value_refs": int((physical_values == 0).sum().item()),
+            "tree_unique_mapped_physical_ids": len(unique_physical - {0}),
             "band_allocated_count": band.allocated_count(),
             "band_forward_map_count": int(valid_v.numel()),
             "band_reverse_map_count": int(pidx.numel()),
@@ -383,6 +432,76 @@ def _direct_path_cause(prior_path, intervening_victims, row):
     return {"classification": "UNKNOWN", "reason": "no direct demanded-path victim evidence"}
 
 
+def run_request_interval128(cache, allocator, item, evictions, **kwargs):
+    """Match Scheduler's pre-decode retirement cadence with D's Req lifecycle."""
+    state = {
+        "req": None,
+        "prefill_complete": False,
+        "peak_band_bytes": {band.sub_pool_name: band.allocated_count() * band.entry_bytes
+                             for band in allocator.members},
+    }
+    real_init = d.Req.init_next_round_input
+    real_checkpoint = d.checkpoint_kv_cache
+    real_retire = d.retire_window
+    real_allocate = d.alloc_token_slots
+
+    def init_next_round(req, *args, **call_kwargs):
+        state["req"] = req
+        return real_init(req, *args, **call_kwargs)
+
+    def checkpoint(req, tree_cache):
+        result = real_checkpoint(req, tree_cache)
+        if req.extend_end >= len(item["prompt"]):
+            state["prefill_complete"] = True
+        return result
+
+    def retire_after_decode(req, frontier, tree_cache, **call_kwargs):
+        # Production retires before the next decode allocation. Suppress D's
+        # post-allocation hook while preserving the same interval=128 call.
+        return None
+
+    def allocate(tree_cache, num_tokens):
+        req = state["req"]
+        if state["prefill_complete"] and req is not None and num_tokens == 1:
+            real_retire(
+                req,
+                len(item["prompt"]) + len(req.output_ids),
+                tree_cache,
+                eviction_interval=128,
+            )
+        result = real_allocate(tree_cache, num_tokens)
+        for band in allocator.members:
+            state["peak_band_bytes"][band.sub_pool_name] = max(
+                state["peak_band_bytes"][band.sub_pool_name],
+                band.allocated_count() * band.entry_bytes,
+            )
+        return result
+
+    d.Req.init_next_round_input = init_next_round
+    d.checkpoint_kv_cache = checkpoint
+    d.retire_window = retire_after_decode
+    d.alloc_token_slots = allocate
+    try:
+        row = d.run_request(cache, allocator, item, evictions, **kwargs)
+        row["request_peak_band_bytes"] = dict(state["peak_band_bytes"])
+        return row
+    finally:
+        d.Req.init_next_round_input = real_init
+        d.checkpoint_kv_cache = real_checkpoint
+        d.retire_window = real_retire
+        d.alloc_token_slots = real_allocate
+
+
+def assert_release_guard(ledger_errors, released, request_rows_available):
+    if ledger_errors:
+        raise AssertionError(f"allocator byte accounting failed: {ledger_errors}")
+    if not released or request_rows_available != CLIENTS:
+        raise AssertionError(
+            f"request resource release failed: released={released}, "
+            f"available_rows={request_rows_available}, expected={CLIENTS}"
+        )
+
+
 def preflight_guard_self_checks():
     expected = [(0, 0, 0, "a"), (1, 0, 1, "b")]
     for bad in (expected[:1], [(0, 0, 0, "a"), (1, 1, 1, "b")]):
@@ -391,6 +510,18 @@ def preflight_guard_self_checks():
         except AssertionError:
             continue
         raise AssertionError("identity guard accepted missing or changed records")
+    try:
+        assert_release_guard(["synthetic accounting mismatch"], True, CLIENTS)
+    except AssertionError:
+        pass
+    else:
+        raise AssertionError("release guard accepted a corrupted allocator ledger")
+    try:
+        assert_release_guard([], False, CLIENTS - 1)
+    except AssertionError:
+        pass
+    else:
+        raise AssertionError("release guard accepted request ownership leakage")
     # Prior pressure without a victim/path intersection must stay UNKNOWN.
     pressure_only = _direct_path_cause(
         [{"node_id": 17, "present": True}], [],
@@ -412,6 +543,7 @@ def main():
     if args.preflight_budget is not None:
         guards = preflight_guard_self_checks()
         cache, allocator, runtime = build_native_cache(args.preflight_budget)
+        sharing = native_shared_capacity_preflight(allocator)
         two_round = {
             condition: run_two_round_oracle(condition, args.preflight_budget)
             for condition in ("E", "F")
@@ -421,6 +553,7 @@ def main():
             "joint_available_tokens_observer": allocator.available_size(),
             "accounting_errors": allocator.verify_byte_accounting(),
             "guard_self_checks": guards,
+            "native_shared_capacity_decisions": sharing,
             "two_round_oracle": two_round,
         }, indent=2))
         return
@@ -472,6 +605,7 @@ def main():
 
     def tracked_leaf_evict(node_id, tracker):
         before = _node_digest(cache.tree_core, node_id)
+        tracker_before = {str(k): int(v) for k, v in tracker.items()}
         backup = original_leaf_evict(node_id, tracker)
         after = _node_digest(cache.tree_core, node_id)
         changed = []
@@ -485,6 +619,10 @@ def main():
             "before": before,
             "after": after,
             "changed_components": changed,
+            "tracker_delta": {
+                key: int(value) - tracker_before.get(key, 0)
+                for key, value in {str(k): int(v) for k, v in tracker.items()}.items()
+            },
             "backup_kv_returned": backup is not None,
             "tracker_after": {str(k): int(v) for k, v in tracker.items()},
         })
@@ -500,12 +638,26 @@ def main():
             "admitted_if_empty": allocator.admits(demand, empty_pool=True),
             "arena_bytes": allocator.arena.total_bytes,
             "allocated_before": {b.sub_pool_name: b.allocated_count() for b in allocator.members},
+            "full_available_estimate_before": allocator.full_available_size(),
+            "swa_available_estimate_before": allocator.swa_available_size(),
         }
         result = original_reclaim(demand)
         before.update({
             "fits_after": allocator.ensure_capacity(demand),
             "reclaim_result": repr(result),
             "allocated_after": {b.sub_pool_name: b.allocated_count() for b in allocator.members},
+            "full_available_estimate_after": allocator.full_available_size(),
+            "swa_available_estimate_after": allocator.swa_available_size(),
+            "full_reclaimed_units": max(
+                0,
+                before["allocated_before"][allocator.full_attn_allocator.sub_pool_name]
+                - allocator.full_attn_allocator.allocated_count(),
+            ),
+            "swa_reclaimed_units": max(
+                0,
+                before["allocated_before"][allocator.swa_attn_allocator.sub_pool_name]
+                - allocator.swa_attn_allocator.allocated_count(),
+            ),
             "accounting_errors": allocator.verify_byte_accounting(),
         })
         events.append(before)
@@ -514,10 +666,12 @@ def main():
     cache.reclaim_jointly = reclaim
     rows = []
     previous = {}
+    initial_residency = _native_residency(cache, allocator)
     for item in fixture:
         state["item"] = item
         prior = previous.get(item["client"])
         victim_event_start = len(victim_events)
+        reclaim_event_start = len(events)
         prior_path_at_release = (
             prior["finish_path_after_release"]
             if prior else []
@@ -531,7 +685,7 @@ def main():
             victim_events[prior["victim_event_count"]:victim_event_start]
             if prior else []
         )
-        row = d.run_request(
+        row = run_request_interval128(
             cache,
             allocator,
             item,
@@ -544,16 +698,12 @@ def main():
             raise AssertionError(f"Req/Rust joint prefix mismatch send={item['send_position']}")
         if row["full_hit_tokens"] > row["oracle_tokens"] or row["joint_prefix_tokens"] > row["oracle_tokens"]:
             raise AssertionError(f"cache hit exceeds Oracle send={item['send_position']}")
-        ledger_errors = allocator.verify_byte_accounting()
-        if ledger_errors:
-            raise AssertionError(f"post-release native byte ledger send={item['send_position']}: {ledger_errors}")
-        if row["lock_returned_after_release"] is not True or row["decode_owned_tokens_after_release"] != 0:
-            raise AssertionError(f"request resource ownership leaked send={item['send_position']}")
-        if cache.req_to_token_pool.available_size() != CLIENTS:
-            raise AssertionError(
-                f"request row leak send={item['send_position']}: "
-                f"available={cache.req_to_token_pool.available_size()} expected={CLIENTS}"
-            )
+        assert_release_guard(
+            allocator.verify_byte_accounting(),
+            row["lock_returned_after_release"] is True
+            and row["decode_owned_tokens_after_release"] == 0,
+            cache.req_to_token_pool.available_size(),
+        )
         row["oracle_fraction"] = row["joint_prefix_tokens"] / max(1, row["oracle_tokens"])
         row["joint_input_fraction"] = row["joint_prefix_tokens"] / max(1, row["prompt_len"])
         miss_cause = _direct_path_cause(
@@ -586,8 +736,18 @@ def main():
         rows[-1]["resident_full_bytes"] = residency["bands"]["full"]["live_bytes"]
         rows[-1]["resident_swa_bytes"] = residency["bands"][allocator.swa_attn_allocator.sub_pool_name]["live_bytes"]
         rows[-1]["resident_kv_bytes"] = residency["resident_kv_bytes"]
+        rows[-1]["request_peak_band_bytes"] = row["request_peak_band_bytes"]
+        rows[-1]["request_peak_kv_bytes"] = sum(row["request_peak_band_bytes"].values())
         rows[-1]["joint_next_token_available_estimate"] = residency["joint_next_token_available_estimate"]
         rows[-1]["miss_cause"] = miss_cause
+        request_reclaims = events[reclaim_event_start:]
+        rows[-1]["native_full_reclaimed_units"] = sum(
+            event["full_reclaimed_units"] for event in request_reclaims
+        )
+        rows[-1]["native_swa_reclaimed_units"] = sum(
+            event["swa_reclaimed_units"] for event in request_reclaims
+        )
+        rows[-1]["victim_event_count"] = len(victim_events) - victim_event_start
         if item["send_position"] == 0 or row["first_invalid"]:
             rows[-1]["mapping_reconciliation"] = _mapping_reconcile(cache, allocator)
     cache.tree_core.sanity_check([], [])
@@ -609,6 +769,7 @@ def main():
                 "full_resident_peak_bytes": max((row["resident_full_bytes"] for row in rows if row["round"] == round_id), default=0),
                 "swa_resident_peak_bytes": max((row["resident_swa_bytes"] for row in rows if row["round"] == round_id), default=0),
                 "joint_resident_peak_bytes": max((row["resident_kv_bytes"] for row in rows if row["round"] == round_id), default=0),
+                "joint_request_peak_bytes": max((row["request_peak_kv_bytes"] for row in rows if row["round"] == round_id), default=0),
             }
             for round_id in range(20)
         ],
@@ -628,7 +789,10 @@ def main():
             "full_bytes": max((row["resident_full_bytes"] for row in rows), default=0),
             "swa_bytes": max((row["resident_swa_bytes"] for row in rows), default=0),
             "joint_bytes": max((row["resident_kv_bytes"] for row in rows), default=0),
+            "request_peak_kv_bytes": max((row["request_peak_kv_bytes"] for row in rows), default=0),
         },
+        "native_allocator_stats_start": initial_residency["bands"],
+        "native_allocator_stats_end": _native_residency(cache, allocator)["bands"],
         "allocator_accounting_errors_final": allocator.verify_byte_accounting(),
     }
     result_path = out / f"{args.condition}-unified-memory.json"

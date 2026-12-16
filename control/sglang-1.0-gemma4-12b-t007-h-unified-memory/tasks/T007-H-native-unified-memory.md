@@ -17,7 +17,7 @@ Follow `goal.md`. Preserve unrelated work. Prove the allocator path and byte bud
 
 ## Result
 
-Pending.
+WIP `56b5e2ee5c` is pushed. The CPU native-pool builder and interval=128 two-round preflight pass at a small byte budget; exact 15.9 GB E/F replays and native eviction test remain.
 
 ## Remaining
 
