@@ -83,6 +83,9 @@ def main():
     parser.add_argument("--out", type=Path, required=True)
     args = parser.parse_args()
     fixture, _ = d.build_fixture()
+    geometry = d.model_kv_geometry()
+    if geometry["full_bytes_per_token"] != FULL_BYTES_PER_TOKEN or geometry["swa_bytes_per_token"] != SWA_BYTES_PER_TOKEN:
+        raise AssertionError(f"frozen byte geometry differs from production config: {geometry}")
     conditions = {
         name: d.prepare_history_fixture(
             fixture, continuous_history=(name == "F"), checkpoint_on_finish=True
@@ -90,6 +93,8 @@ def main():
     }
     output = {
         "source_fixture": str(d.M06_HASHES),
+        "production_model_kv_geometry": geometry,
+        "capacity_alignment": {"page_size": d.PAGE, "token_alignment": 1},
         "geometry_bytes_per_token": {"full": FULL_BYTES_PER_TOKEN, "swa": SWA_BYTES_PER_TOKEN},
         "budgets": {
             "T007_F_capacity_pair_bytes": FULL_BASE * FULL_BYTES_PER_TOKEN + SWA_BASE * SWA_BYTES_PER_TOKEN,

@@ -401,6 +401,7 @@ def main():
         "actual_window": cache.components[ComponentType.SWA].slot.window,
         "retained_window": dict(cache.window_lengths()),
         "page_size": cache.page_size,
+        "cpu_tensor_physical_head_dim": 1,
         "mru_experiment_env": os.environ.get(switch, "<unset>"),
         "logical_full_capacity": full,
         "logical_swa_capacity": swa,
