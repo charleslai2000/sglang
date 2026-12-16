@@ -429,7 +429,7 @@ def main():
     core.evict_device_next_node = tracked_evict_step
 
     original_evict_for_alloc = cache.evict_for_alloc
-    first_pressure_sends = set()
+    pressure_counts = defaultdict(int)
 
     def tracked_evict_for_alloc(demand):
         item = state["item"]
@@ -440,20 +440,19 @@ def main():
             tokens > allocator.swa_available_size()
             for tokens in demand.window_tokens.values()
         )
-        should_capture = (
-            (full_short or swa_short)
-            and item["send_position"] not in first_pressure_sends
-        )
+        should_capture = full_short or swa_short
+        pressure_index = pressure_counts[item["send_position"]] if should_capture else None
         if should_capture:
-            first_pressure_sends.add(item["send_position"])
+            pressure_counts[item["send_position"]] += 1
+        stage_suffix = "" if pressure_index == 0 else f"_{pressure_index + 1}"
         before = (
-            enrich_snapshot(snapshot(cache, allocator, req=state["req"], item=item, stage="before_evict_for_alloc"))
+            enrich_snapshot(snapshot(cache, allocator, req=state["req"], item=item, stage=f"before_evict_for_alloc{stage_suffix}"))
             if should_capture
             else None
         )
         result = original_evict_for_alloc(demand)
         after = (
-            enrich_snapshot(snapshot(cache, allocator, req=state["req"], item=item, stage="after_evict_for_alloc"))
+            enrich_snapshot(snapshot(cache, allocator, req=state["req"], item=item, stage=f"after_evict_for_alloc{stage_suffix}"))
             if should_capture
             else None
         )
@@ -470,6 +469,7 @@ def main():
                 changed.append({"node_id": node_id, "before": b, "after": a})
         victim_diffs.append({
             "send_position": item["send_position"],
+            "pressure_index": pressure_index,
             "client": item["client"],
             "round": item["round"],
             "demand": {"full_tokens": demand.full_tokens, "window_tokens": dict(demand.window_tokens)},
@@ -576,8 +576,9 @@ def main():
     result["frozen_T007D_source_validation"] = source_validation
     for victim in victim_diffs:
         send = victim["send_position"]
-        before = next(s for s in stages if s["send_position"] == send and s["stage"] == "before_evict_for_alloc")
-        after = next(s for s in stages if s["send_position"] == send and s["stage"] == "after_evict_for_alloc")
+        suffix = "" if victim["pressure_index"] == 0 else f"_{victim['pressure_index'] + 1}"
+        before = next(s for s in stages if s["send_position"] == send and s["stage"] == f"before_evict_for_alloc{suffix}")
+        after = next(s for s in stages if s["send_position"] == send and s["stage"] == f"after_evict_for_alloc{suffix}")
         changed_ids = {change["node_id"] for change in victim["changed_nodes"]}
         damaged = {}
         for owner, before_stats in before["window_analysis"]["per_endpoint"].items():
