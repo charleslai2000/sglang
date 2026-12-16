@@ -144,8 +144,21 @@ def main() -> None:
     a_backup = backup_dir / a_path.name
     if not a_backup.exists():
         shutil.copy2(a_path, a_backup)
-    reused_a = summarize_reused_r1_d(fixture, r1_path)
-    a_path.write_text(json.dumps(reused_a, indent=2) + "\n")
+    existing_a = json.loads(a_path.read_text())
+    fixed_oracle = prepare_history_fixture(
+        fixture, continuous_history=False, checkpoint_on_finish=True
+    )
+    a_by_send = {row["send_position"]: row for row in existing_a["requests"]}
+    a_matches = len(a_by_send) == len(fixed_oracle) and all(
+        a_by_send[row["send_position"]]["prompt_sha"] == row["prompt_sha"]
+        and a_by_send[row["send_position"]]["oracle_tokens"] == row["oracle_tokens"]
+        for row in fixed_oracle
+    )
+    if a_matches:
+        reused_a = existing_a
+    else:
+        reused_a = summarize_reused_r1_d(fixture, r1_path)
+        a_path.write_text(json.dumps(reused_a, indent=2) + "\n")
     results.insert(
         0,
         {
@@ -181,7 +194,8 @@ def main() -> None:
                 "requests",
                 "oracle_fraction",
             ):
-                row[key] = data[key]
+                if key in data:
+                    row[key] = data[key]
     summary_path.write_text(json.dumps(summary, indent=2) + "\n")
     (args.out / "oracle-reconciliation.json").write_text(
         json.dumps(results, indent=2) + "\n"

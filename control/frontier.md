@@ -1,10 +1,5 @@
 # Frontier
 
-## sglang-1.0-gemma4-12b-t007-c-continuous-history
-- T007-C continuous history and prompt-only retention — ACTIVE: reuse frozen R1 D; validate production release-without-checkpoint semantics, then run the three remaining CPU cells.
-  - task: `control/sglang-1.0-gemma4-12b-t007-c-continuous-history/tasks/T001-continuous-history-swa.md`
-  - run: `/data/tmp/T007/T007-C-20261216/`
-
 ## sglang-1.0-gemma4-12b-l3-async-prefetch-overlap
 - T001 L3 asynchronous prefetch and GPU-compute overlap — COMPLETE WITH LIMITATIONS (2026-12-14; baseline `7c7f706755065262922cf0f34d2c1aec943ce03b`).
   - result: the six fixed-ID pairs remain descriptive source/latency evidence; one bounded trace shows Runtime-correlation-linked GPU activity during the software-observed L3 read. Hidden wait/dependent-kernel critical path, causal benefit and trace perturbation remain NOT VERIFIED; incomplete graph-node mapping and unmatched Runtime launches are documented. No physical-media inference.

@@ -1,6 +1,6 @@
 # T007-C — Continuous history and prompt-only retention
 
-Status: ACTIVE
+Status: COMPLETE
 
 ## Objective
 Compare fixed-history divergence with deterministic continuous-generation history under the frozen T007-B-R1 CPU cache lifecycle, and quantify whether finished-output checkpointing retains useful generated branches under SWA pressure.
