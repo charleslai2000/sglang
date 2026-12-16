@@ -1,6 +1,6 @@
 # T007-D — Equal-budget Full/SWA capacity reallocation
 
-Status: ACTIVE
+Status: COMPLETE
 
 ## Objective
 Measure whether reallocating the fixed production Full/SWA FP8 KV byte budget toward SWA restores C-8 multi-round prefix reuse with native finished checkpoints.
@@ -13,4 +13,4 @@ Measure whether reallocating the fixed production Full/SWA FP8 KV byte budget to
 - Experiment code only. No production/default/scheduler changes, GPU, L2/L3, M06 rerun, cache redesign, or extra parameter search.
 
 ## Completion
-The geometry and budget are independently verified; four added CPU cells complete 800/800 hash-matched requests and report measured lifecycle/capacity evidence; prior A/B are reused; tests pass; report, WIP/final commits, remote sync, and a new annotated tag are verified.
+The geometry and budget are independently verified; four added CPU cells complete 800/800 hash-matched requests and report measured lifecycle/capacity evidence; prior A/B are reused; 8 focused tests pass; the single report contains the six-cell and per-round comparison, Inspector evidence, full T007-C-relative diff, and verified commit/tag/remote identity.
