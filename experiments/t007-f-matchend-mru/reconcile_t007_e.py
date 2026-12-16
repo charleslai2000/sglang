@@ -174,16 +174,23 @@ def inspect_condition(condition: str, original_path: str, cadence_path: str, fix
     prior_c00 = next(item for item in fixture if item["client"] == 0 and item["round"] == 0)
     r0_analysis = driver.analyze_windows(
         before,
-        [{
-            "client": 0,
-            "kind": "r0-finished",
-            "tokens": prior_c00["prompt"] + prior_c00["output"][:-1],
-        }],
+        [
+            {"client": 0, "kind": "r0-prompt", "tokens": prior_c00["prompt"]},
+            {
+                "client": 0,
+                "kind": "r0-finished",
+                "tokens": prior_c00["prompt"] + prior_c00["output"][:-1],
+            },
+        ],
         driver.d.WINDOW,
     )
-    r0_slots = set(
+    r0_prompt_slots = set(
+        r0_analysis["per_endpoint"]["c00:r0-prompt"]["resident_physical_slot_ids"]
+    )
+    r0_finished_slots = set(
         r0_analysis["per_endpoint"]["c00:r0-finished"]["resident_physical_slot_ids"]
     )
+    r0_slots = r0_prompt_slots | r0_finished_slots
     r1_slots = set(c00_r1["c00:prompt"]["resident_physical_slot_ids"]) | set(
         c00_r1["c00:finished"]["resident_physical_slot_ids"]
     )
@@ -193,7 +200,8 @@ def inspect_condition(condition: str, original_path: str, cadence_path: str, fix
     r0_old = r0_slots - r1_slots
     old_nodes = sorted({
         int(node_id)
-        for node_id in r0_analysis["per_endpoint"]["c00:r0-finished"]["matched_path_node_ids"]
+        for endpoint in ("c00:r0-prompt", "c00:r0-finished")
+        for node_id in r0_analysis["per_endpoint"][endpoint]["matched_path_node_ids"]
         if set(nodes[str(node_id)]["swa"] or []) & r0_old
     })
 
@@ -201,7 +209,10 @@ def inspect_condition(condition: str, original_path: str, cadence_path: str, fix
         "requests": hit_comparison,
         "send41": snapshots,
         "c00_r0": {
-            "r0_finished_window_slots": len(r0_slots),
+            "r0_prompt_window_slots": len(r0_prompt_slots),
+            "r0_finished_window_slots": len(r0_finished_slots),
+            "r0_prompt_finished_shared_slots": len(r0_prompt_slots & r0_finished_slots),
+            "r0_window_union_slots": len(r0_slots),
             "r0_slots_outside_r1_windows": len(r0_old),
             "r0_old_slots_needed_by_any_asof_send41_endpoint": len(r0_old & required_all),
             "old_path_node_ids": old_nodes,
