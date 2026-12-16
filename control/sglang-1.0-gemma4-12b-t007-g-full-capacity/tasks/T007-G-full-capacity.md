@@ -1,6 +1,6 @@
 # T007-G — Full pressure mechanism and reuse ceiling
 
-Status: ACTIVE
+Status: DONE
 Work area: `experiments/`
 
 ## Objective
@@ -19,8 +19,8 @@ Follow `goal.md`. Use direct victim/path evidence for causal claims; otherwise l
 
 ## Result
 
-In progress.
+Serial CPU evidence closes the first Full-pressure miss and shows that restoring Full to 1,123,829 while keeping SWA=52,480 preserves all Oracle joint prefixes for E/F across 800 requests (20 rounds). The counterfactual exceeds the original KV byte budget by 1,887,436,800 bytes and is not a deployment recommendation. The direct victim chain, pressure boundaries, and evidence limitations are recorded in `/cache/tmp/sglang-1.0/review-evidence-<final-commit>.txt`.
 
 ## Remaining
 
-Direct event attribution, high-Full E/F 800-request runs, working-set/byte calculations, compact evidence, final identity and remote verification.
+None. Final commit/tag and remote synchronization are the completion record.

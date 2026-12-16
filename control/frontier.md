@@ -1,10 +1,5 @@
 # Frontier
 
-## sglang-1.0-gemma4-12b-t007-g-full-capacity
-- T007-G Full capacity pressure and continuous joint misses — ACTIVE: reuse frozen T007-F ON interval=128 evidence; directly attribute send695–705 eviction and run the Full-only capacity counterfactual.
-  - task: `control/sglang-1.0-gemma4-12b-t007-g-full-capacity/tasks/T007-G-full-capacity.md`
-  - evidence: `/data/tmp/T007/T007-G-20261216/`
-
 ## sglang-1.0-gemma4-12b-t007-e-swa-window-reclamation
 - T007-E SWA effective-window retention and reclaimable capacity — COMPLETE WITH EVIDENCE LIMITS (2026-12-16): send41 SWA-LRU internal tombstones erase unlocked c02 endpoint windows; send42 retains Full but joint hit is zero. Serial CPU E/F and interval=128 sensitivity replays agree; concurrent Scheduler attribution remains outside evidence.
   - task: `control/sglang-1.0-gemma4-12b-t007-e-swa-window-reclamation/tasks/T001-swa-retention-mechanism.md`
