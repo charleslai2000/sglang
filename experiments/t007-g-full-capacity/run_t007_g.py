@@ -310,6 +310,27 @@ def physical_reconcile(cache, allocator, req=None):
     return result
 
 
+def structured_path_snapshot(cache, node_id) -> list[dict]:
+    """Inspector-only path detail with edge hashes and physical slot values."""
+    core = cache.tree_core
+    root = cache.root_node_handle()
+    path = []
+    node = node_id
+    while node is not None and node != root:
+        if not core.contains_node(node):
+            path.append({"node_id": int(node), "present": False})
+            break
+        edge = [int(x) for x in core.get_node_token_ids(node)]
+        row = d.node_snapshot(cache, node)
+        row["edge_len"] = len(edge)
+        row["edge_token_hash"] = hashlib.sha256(
+            ",".join(map(str, edge)).encode()
+        ).hexdigest()[:16]
+        path.append(row)
+        node = core.get_parent_node_id(node)
+    return path
+
+
 def _endpoints_for_state(fixture, through_send, current_send, stage):
     latest = {}
     for item in fixture[: through_send + 1]:
@@ -850,7 +871,7 @@ def main():
             before_events = len(evictions)
             prior = previous.get(item["client"])
             prior_finish_path_before_match = (
-                path_snapshot(cache, prior["match_node_id"])
+                structured_path_snapshot(cache, prior["match_node_id"])
                 if prior and core.contains_node(prior["match_node_id"]) else None
             )
             observed_match = []
@@ -918,7 +939,7 @@ def main():
             if len(observed_match) != 1:
                 raise AssertionError(f"expected one instrumented match, saw {len(observed_match)}")
             row["match_end_mru"] = observed_match[0]
-            finish_path_after_release = path_snapshot(cache, row["finish_node_id"])
+            finish_path_after_release = structured_path_snapshot(cache, row["finish_node_id"])
             if row["prefix_len_after_req_init"] != row["joint_prefix_tokens"]:
                 raise AssertionError(
                     f"Req prefix length differs from the Rust joint hit at send {item['send_position']}: "
