@@ -8,5 +8,6 @@ Status: ACTIVE
 - Correctness gates passed: exact two-round R1 Oracle; all 800 fixture hashes; continuous-history Oracle = prior prompt + 255 forwarded outputs; production `release_kv_cache(checkpoint=False)` retains published prompt values, frees all 255 request-owned decode slots, and returns lock/request row.
 - WIP commits pushed through `4d961d75f9` (plus frontier scope correction `f70f990b78`).
 - The first matrix attempt stopped at the new continuous-oracle preflight before constructing any cache cell. It exposed a fixture binding error; the driver now selects `fixed_history_outputs[client, round_id]`, and a test verifies all 760 adjacent prompt joins.
-- B/C/D bounded CPU matrix retry started 2026-12-16T07:56:18Z; managed session 42942. A is derived from immutable R1 D without rerunning.
+- A second matrix attempt passed fixture preparation and ran one B request, then exited before writing a cell summary because request rows lacked the split-oracle fields. This was corrected in `34ec519d0b`; no service or GPU remained active.
+- B/C/D bounded CPU retry started 2026-12-16T07:59:28Z; session `5905`, supervisor/PGID `510918`, Python PID `510919`, deadline 2h + 60s cleanup. A is derived from immutable R1 D without rerunning.
 - Next: inspect each condition artifact and process status as it completes; correct any failures, then reconcile four-cell result and finish report/tag.
