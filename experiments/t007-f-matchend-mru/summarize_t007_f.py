@@ -37,19 +37,13 @@ def summarize(path: Path) -> dict:
             return "oracle-preserved"
         if int(row["full_hit_tokens"]) >= int(row["oracle_tokens"]):
             return "SWA-window-loss"
-        position = int(row["send_position"])
-        relevant_events = [
-            event for event in data.get("capacity_events", [])
-            if int(event["send_position"]) <= position
-        ]
-        if any(event["full_short_before"] for event in relevant_events):
-            return "independent-Full-capacity-shortage"
-        if any(
-            event["swa_short_before"] and int(event.get("full_evicted_tokens", 0)) > 0
-            for event in relevant_events
-        ):
-            return "Full-loss-cascaded-from-SWA-pressure"
-        return "Full-path-loss-unattributed"
+        # A prior Full shortfall does not establish that it damaged this
+        # request's path. Require explicit victim/path evidence; frozen rows do
+        # not contain that linkage and therefore remain unclassified.
+        direct = row.get("direct_causal_evidence")
+        if direct and direct.get("victim_intersects_required_full_path"):
+            return direct.get("cause", "direct-victim-path-loss")
+        return "UNKNOWN"
     return {
         "path": str(path),
         "condition": data["condition"],
