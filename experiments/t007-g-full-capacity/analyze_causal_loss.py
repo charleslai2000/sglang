@@ -55,9 +55,13 @@ def main():
     for victim in data.get("direct_victim_events", []):
         info = victim["victim_before"]
         if prior_send < victim["send_position"] < args.send and info["node_id"] in changed_ids:
+            before_ledger = victim["ledger_before"]
+            after_ledger = victim["ledger_after"]
             direct.append({
                 "send_position": victim["send_position"], "client": victim["client"],
+                "eviction_walk_step_index": victim.get("eviction_walk_step_index"),
                 "walk_component": victim.get("walk_component"),
+                "existing_finished_endpoint_owners": victim.get("existing_finished_endpoint_owners", []),
                 "node_id": info["node_id"], "parent": info["parent"],
                 "children": info["children"],
                 "effective_priority": info.get("effective_priority"),
@@ -65,6 +69,10 @@ def main():
                 "full_lock": info["full_lock"], "swa_lock": info["swa_lock"],
                 "ledger_before": victim["ledger_before"],
                 "ledger_after": victim["ledger_after"],
+                "ledger_release": {
+                    key: before_ledger[key] - after_ledger[key]
+                    for key in before_ledger
+                },
                 "tracker_after": victim["tracker_after"],
                 "tracker_delta": victim.get("tracker_delta"),
             })
@@ -86,19 +94,30 @@ def main():
     cause = "UNKNOWN"
     full_loss_ids = {int(node) for node, row in changed.items() if "full" in row["lost"]}
     swa_loss_ids = {int(node) for node, row in changed.items() if "swa" in row["lost"]}
-    if any(row["node_id"] in full_loss_ids and row.get("walk_component") == "ComponentType.FULL" for row in direct):
-        cause = "independent-Full-walk-victim-on-prior-Full-path"
+    is_full_walk = lambda value: str(value).lower().endswith("full")
+    is_swa_walk = lambda value: str(value).lower().endswith("swa")
+    full_path_full_walk = any(
+        row["node_id"] in full_loss_ids and is_full_walk(row.get("walk_component"))
+        for row in direct
+    )
+    if full_path_full_walk:
+        cause = "Full-active-leaf-eviction-on-prior-Full-path; SWA-value-loss-is-leaf-cascade"
     elif any(
         row["node_id"] in full_loss_ids
-        and row.get("walk_component") == "ComponentType.SWA"
-        and row.get("tracker_delta")
+        and is_swa_walk(row.get("walk_component"))
+        and row.get("ledger_release", {}).get("ComponentType.FULL", 0) > 0
         for row in direct
     ):
         cause = "Full-path-loss-by-SWA-triggered-leaf-cascade"
-    elif any(row["node_id"] in swa_loss_ids for row in direct) or any(
+    elif any(
+        row["node_id"] in swa_loss_ids and is_full_walk(row.get("walk_component"))
+        for row in direct
+    ):
+        cause = "SWA-window-loss-by-Full-triggered-leaf-cascade"
+    elif any(row["node_id"] in swa_loss_ids and is_swa_walk(row.get("walk_component")) for row in direct) or any(
         row["node_id"] in swa_loss_ids for row in internal_swa
     ):
-        cause = "direct-SWA-eviction-on-prior-window-path"
+        cause = "direct-SWA-active-eviction-on-prior-window-path"
     report = {
         "source": str(args.input), "condition": data["condition"],
         "first_reaccess": {

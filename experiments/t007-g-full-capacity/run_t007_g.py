@@ -426,6 +426,7 @@ def main():
     state = {"item": None, "req": None, "decode_retire_count": 0,
              "pre_request_used": None, "peak_used": None, "max_alloc_request": {}}
     state["swa_cursor"] = None
+    state["walk_step"] = {}
     global_peak_used = {"full": 0, "swa": 0}
     victim_steps = []
     capacity_events = []
@@ -631,6 +632,9 @@ def main():
                 }
         result = real_evict_step(component_type, tracker)
         state["active_component"] = str(component_type)
+        step_index = state["walk_step"].get(str(component_type), 0)
+        state["walk_step"][str(component_type)] = step_index + 1
+        state["active_walk_step"] = step_index
         if component_type == ComponentType.SWA and selected_index is not None:
             if selected_index >= 0 and result.node_id is not None and int(result.node_id) != int(lru[selected_index]):
                 raise AssertionError(
@@ -674,6 +678,7 @@ def main():
                 and result.node_id is None
                 and result.made_progress
             ),
+            "eviction_walk_step_index": step_index,
         })
         return result
 
@@ -690,6 +695,9 @@ def main():
             "parent": int(core.get_parent_node_id(node_id)),
             "children": [int(x) for x in core.get_child_node_ids(node_id)],
             "edge_len": len(core.get_node_token_ids(node_id)),
+            "edge_token_hash": hashlib.sha256(
+                ",".join(map(str, core.get_node_token_ids(node_id))).encode()
+            ).hexdigest()[:16],
             "full": _slot_values(core, node_id, ComponentType.FULL),
             "swa": _slot_values(core, node_id, ComponentType.SWA),
             "full_lock": core.get_component_device_lock_ref(node_id, ComponentType.FULL),
@@ -726,7 +734,15 @@ def main():
         direct_victim_events.append({
             "send_position": item["send_position"], "client": item["client"],
             "round": item["round"], "walk_component": state.get("active_component"),
+            "eviction_walk_step_index": state.get("active_walk_step"),
             "victim_before": before,
+            "existing_finished_endpoint_owners": [
+                {"client": int(client), "send_position": prior.get("send_position"),
+                 "round": prior.get("round")}
+                for client, prior in previous.items()
+                if any(int(row["node_id"]) == int(node_id)
+                       for row in (prior.get("finish_path_after_release") or []))
+            ],
             "victim_node_exists_after": bool(core.contains_node(node_id)),
             "ledger_before": ledger_before, "ledger_after": ledger_after,
             "tracker_before": tracker_before, "tracker_after": tracker_after,
@@ -746,6 +762,7 @@ def main():
         if item is None:
             return original_evict_for_alloc(demand)
         state["swa_cursor"] = None
+        state["walk_step"] = {}
         full_available_before = allocator.full_available_size()
         swa_available_before = allocator.swa_available_size()
         full_short = demand.full_tokens > full_available_before
@@ -972,6 +989,8 @@ def main():
                     "oracle_tokens": row["oracle_tokens"],
                     "full_hit_tokens": row["full_hit_tokens"],
                     "joint_prefix_tokens": row["joint_prefix_tokens"],
+                    "finish_node_id": row.get("finish_node_id"),
+                    "finish_path_after_release": finish_path_after_release,
                     "prior_node_before_match": row.get("prior_node_before_match"),
                     "previous_finish_node_state_after_release": (
                         prior.get("finish_node_state_after_release") if prior else None
@@ -998,6 +1017,7 @@ def main():
                 "finish_node_state_after_release": row.get("finish_node"),
                 "prompt_path_after_release": row.get("prompt_path_after_release"),
                 "finish_path_after_release": finish_path_after_release,
+                "send_position": item["send_position"], "round": item["round"],
             }
             rows.append({
                 key: row.get(key)
