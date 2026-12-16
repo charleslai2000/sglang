@@ -6,7 +6,11 @@ import json
 import shutil
 from pathlib import Path
 
-from run_t007_c import build_fixture, prepare_history_fixture
+from run_t007_c import (
+    build_fixture,
+    prepare_history_fixture,
+    summarize_reused_r1_d,
+)
 
 
 def reconcile(path: Path, *, continuous: bool, backup_dir: Path) -> dict:
@@ -18,7 +22,9 @@ def reconcile(path: Path, *, continuous: bool, backup_dir: Path) -> dict:
     if len(raw["requests"]) != len(expected) or raw["request_count"] != len(expected):
         raise AssertionError(f"request count mismatch in {path}")
     backup_dir.mkdir(parents=True, exist_ok=True)
-    shutil.copy2(path, backup_dir / path.name)
+    backup_path = backup_dir / path.name
+    if not backup_path.exists():
+        shutil.copy2(path, backup_path)
 
     rows = {item["send_position"]: item for item in expected}
     for row in raw["requests"]:
@@ -128,14 +134,42 @@ def main() -> None:
             backup_dir=backup_dir,
         ),
     ]
+    fixture, _ = build_fixture()
+    r1_path = Path(
+        "/data/tmp/T007/T007-B-R1-20261216T0604Z/"
+        "D-full-1123829-swa-40960.json"
+    )
+    a_path = args.out / "A-reused-R1-D.json"
+    backup_dir.mkdir(parents=True, exist_ok=True)
+    a_backup = backup_dir / a_path.name
+    if not a_backup.exists():
+        shutil.copy2(a_path, a_backup)
+    reused_a = summarize_reused_r1_d(fixture, r1_path)
+    a_path.write_text(json.dumps(reused_a, indent=2) + "\n")
+    results.insert(
+        0,
+        {
+            "path": str(a_path),
+            "requests": reused_a["request_count"],
+            "oracle_same_client_tokens": reused_a["oracle_same_client_tokens"],
+            "oracle_cross_client_tokens_non_additive": reused_a[
+                "oracle_cross_client_tokens_non_additive"
+            ],
+            "oracle_tokens": reused_a["oracle_tokens"],
+            "r1_source_sha256": reused_a["source_sha256"],
+            "reused_without_rerun": True,
+            "superseded_copy": str(backup_dir / a_path.name),
+        },
+    )
     summary_path = args.out / "summary.json"
     summary = json.loads(summary_path.read_text())
-    replacements = {Path(row["path"]).name: row for row in results}
     for row in summary:
         name = row["condition"]
         target = "C-fixed-prompt-only.json" if name == "C-fixed-prompt-only" else None
         if name == "D-continuous-prompt-only":
             target = "D-continuous-prompt-only.json"
+        if name == "A-fixed-history-native-finished-reused-R1-D":
+            target = "A-reused-R1-D.json"
         if target:
             data = json.loads((args.out / target).read_text())
             for key in (

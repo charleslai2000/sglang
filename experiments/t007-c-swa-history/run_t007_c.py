@@ -1079,6 +1079,24 @@ def summarize_reused_r1_d(fixture: list[dict], source: Path) -> dict:
                 ),
             }
         )
+    first_failure = r1["first_failure"]
+    if first_failure is not None:
+        oracle_row = next(
+            row
+            for row in compact
+            if row["send_position"] == first_failure["send_position"]
+        )
+        for key in (
+            "oracle_same_client_tokens",
+            "oracle_cross_client_tokens",
+            "oracle_tokens",
+        ):
+            first_failure[key] = oracle_row[key]
+        first_failure["oracle_fraction"] = (
+            first_failure["joint_prefix_tokens"] / oracle_row["oracle_tokens"]
+            if oracle_row["oracle_tokens"]
+            else 1.0
+        )
     digest = hashlib.sha256()
     with source.open("rb") as stream:
         for chunk in iter(lambda: stream.read(1024 * 1024), b""):
@@ -1104,7 +1122,7 @@ def summarize_reused_r1_d(fixture: list[dict], source: Path) -> dict:
         "full_evicted_tokens": r1["full_evicted_tokens"],
         "swa_evicted_tokens": r1["swa_evicted_tokens"],
         "first_capacity_shortfall": r1["first_swa_capacity_reclaim"],
-        "first_failure": r1["first_failure"],
+        "first_failure": first_failure,
         "per_round": per_round,
         "requests": compact,
     }
