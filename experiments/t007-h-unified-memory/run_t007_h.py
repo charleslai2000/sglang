@@ -709,10 +709,11 @@ def main():
 
     core.evict_device_next_node = tracked_evict_step
 
-    def reclaim(demand):
+    def reclaim(demand, **kwargs):
         before = {
             "send_position": None if state["item"] is None else state["item"]["send_position"],
             "demand": {"full_tokens": demand.full_tokens, "window_tokens": dict(demand.window_tokens)},
+            "reclaim_kwargs": kwargs,
             "fits_before": allocator.ensure_capacity(demand),
             "admitted_if_empty": allocator.admits(demand, empty_pool=True),
             "arena_bytes": allocator.arena.total_bytes,
@@ -720,7 +721,7 @@ def main():
             "full_available_estimate_before": allocator.full_available_size(),
             "swa_available_estimate_before": allocator.swa_available_size(),
         }
-        result = original_reclaim(demand)
+        result = original_reclaim(demand, **kwargs)
         before.update({
             "fits_after": allocator.ensure_capacity(demand),
             "reclaim_result": repr(result),
