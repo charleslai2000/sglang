@@ -1,6 +1,6 @@
 # Plan — T007-H
 
-Status: ACTIVE
+Status: COMPLETE — ACCEPTANCE FAIL (valid negative experiment)
 
 ## Inputs
 
@@ -18,7 +18,7 @@ Build an experiment-only adapter over `build_test_unified_pools` / `build_unifie
 - At a small real pool, native joint admission accepts Full and SWA demands independently above their initial sizing targets, but rejects both together when their joint bytes exceed the arena. Two-round fixed and continuous histories exactly match Oracle (1024 and 1279 joint tokens); the interval=128 run passes request release and virtual/physical/ledger reconciliation.
 - MatchEnd suppression is ON in the actual Rust match result for eligible E/F matches; the frozen binary identity is recorded by the driver. The upstream native allocation/reclaim suite passes 16 tests and 33 subtests.
 - Missing/changed request identities, a corrupt release ledger, leaked request ownership, and pressure-only causal attribution are rejected by preflight guard checks.
-
-## Remaining
-
-Complete E/F 800-request CPU cells, analyze any first miss, and freeze review evidence/tag.
+- E and F each completed all 800 requests with exact frozen prompt identity and Oracle totals. E recorded Oracle/Full/joint 9,533,447 / 8,376,117 / 4,615,687; F recorded 9,727,247 / 7,172,844 / 617,352. Both failed exact per-request Full and joint equality.
+- First E joint miss: send559 (round13), after send558 evicted the required 255-token leaf and 1,023-token parent from Full and SWA. First F joint miss: send75 (round1), after send74 joint reclaim removed the required client path; Full and joint hit fell to 1 versus Oracle 1,279.
+- Peak simultaneous allocations were 15,911,755,776 bytes, 163,840 bytes below the arena. Final allocator/release checks reported no errors. Captured mapping, virtual/physical map, TreeCore ledger and allocator counts reconciled.
+- Review materials and final version identity are in the T007-H closeout and `/cache/tmp/sglang-1.0/`.

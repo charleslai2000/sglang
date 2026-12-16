@@ -1,6 +1,6 @@
 # T007-H — Native Unified Memory experiment
 
-Status: ACTIVE
+Status: COMPLETE — ACCEPTANCE FAIL (valid negative experiment)
 Work area: `experiments/`
 
 ## Objective
@@ -13,12 +13,11 @@ Frozen T007-G baseline/tag, T007-D/F fixture/lifecycle/Oracle/Inspector, officia
 
 ## Completion
 
-Follow `goal.md`. Preserve unrelated work. Prove the allocator path and byte budget from runtime objects; complete both 800-request conditions or preserve a concrete upstream CPU capability blocker; commit/tag/push and verify remote state.
+Followed `goal.md`; preserved unrelated work; proved the allocator path and byte budget from runtime objects; completed both 800-request conditions; froze and pushed the negative result.
 
 ## Result
 
-WIP `164c8ecde3` is pushed. Native CPU budget/shared-capacity preflight, E/F two-round Oracle, actual MatchEnd suppression, interval=128 lifecycle, and the upstream 16-test/33-subtest allocation/reclaim suite pass. Exact 15.9 GB E/F replays remain.
-
-## Remaining
-
-All implementation, preflight, full CPU runs, analysis and final review materials.
+- Native budget/shared-capacity preflight, E/F two-round Oracle, actual MatchEnd suppression, interval=128 lifecycle, negative preflight guard checks, and the upstream 16-test/33-subtest allocation/reclaim suite passed.
+- E/F 800-request runs finished with exact identities and Oracle totals, but failed the requested full-prefix outcome. First E joint miss: send559, round13; first F joint miss: send75, round1. See the evidence review for round tables and direct victim chain.
+- Runtime arena plus fixed allocation equals 15,917,293,568 bytes; highest concurrent Full+SWA allocation was 15,911,755,776 bytes. No release/accounting errors were recorded.
+- The complete task diff, source call chain, run identities, and raw-evidence hashes are in `/cache/tmp/sglang-1.0/review-code-<commit>.txt` and `review-evidence-<commit>.txt`.
