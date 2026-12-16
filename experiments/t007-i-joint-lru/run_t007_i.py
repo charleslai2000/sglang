@@ -220,7 +220,36 @@ def run_two_round_oracle(condition: str, budget_bytes: int) -> dict:
     pair = [next(x for x in history if x["client"] == 0 and x["round"] == r) for r in (0, 1)]
     cache, allocator, runtime = build_native_cache(budget_bytes)
     rows = []
+    mapping_checks = []
     previous = None
+    original_prefix_indices = cache.prefix_device_indices
+
+    def checked_prefix_indices(req):
+        owner_ids = original_prefix_indices(req).to(torch.int64)
+        count = min(len(owner_ids), WINDOW)
+        tail = owner_ids[-count:] if count else owner_ids
+        window = allocator.swa_attn_allocator.sub_pool_name
+        storage_rows = allocator.storage.window_ids(window, tail).to(torch.int64)
+        read_map = allocator.id_spaces()[window].read_v2p
+        runtime_rows = tail if read_map is None else read_map[tail]
+        p2v = allocator.swa_attn_allocator.ids.physical_to_virtual.to(torch.int64)
+        inverse_ok = bool(torch.equal(p2v[storage_rows], tail)) if count else True
+        check = {
+            "owner_tokens": len(owner_ids),
+            "window_tokens_checked": count,
+            "storage_rows_mapped": bool((storage_rows > 0).all().item()) if count else True,
+            "read_rows_mapped": bool((runtime_rows > 0).all().item()) if count else True,
+            "read_rows_match_storage": bool(torch.equal(runtime_rows, storage_rows)),
+            "p2v_matches_owner": inverse_ok,
+        }
+        if not all(check[key] for key in (
+            "storage_rows_mapped", "read_rows_mapped", "read_rows_match_storage", "p2v_matches_owner"
+        )):
+            raise AssertionError(f"preflight actual SWA read mapping invalid: {check}")
+        mapping_checks.append(check)
+        return owner_ids
+
+    cache.prefix_device_indices = checked_prefix_indices
     for item in pair:
         row = run_request_interval128(
             cache,
@@ -260,11 +289,15 @@ def run_two_round_oracle(condition: str, budget_bytes: int) -> dict:
             "released": row["lock_returned_after_release"] and row["decode_owned_tokens_after_release"] == 0,
         })
         previous = row
+    if len(mapping_checks) != 2:
+        raise AssertionError(f"expected two actual SWA reader checks, got {len(mapping_checks)}")
     return {
         "condition": condition,
         "runtime": runtime,
         "requests": rows,
+        "actual_swa_read_mapping_checks": mapping_checks,
         "mapping_reconciliation_after_release": _mapping_reconcile(cache, allocator),
+        "actual_swa_mapping_after_release": _actual_swa_mapping_audit(cache, allocator),
     }
 
 
@@ -507,12 +540,102 @@ def _mapping_reconcile(cache, allocator):
     return result
 
 
+def _actual_swa_mapping_audit(cache, allocator):
+    """Separate TreeCore SWA row markers from current owner-ID read mapping."""
+    core = cache.tree_core
+    window = allocator.swa_attn_allocator.sub_pool_name
+    swa_band = allocator.swa_attn_allocator
+    owner_band = allocator.full_attn_allocator
+    read_map = allocator.id_spaces()[window].read_mapping()
+    tree_refs = pairable_refs = unpairable_refs = 0
+    stale_markers = unmapped_markers = actual_read_failures = 0
+    stale_unique_rows = set()
+    examples = []
+    for node_id in core.get_all_node_ids():
+        if int(node_id) == cache.root_node_handle():
+            continue
+        full = _component_values(core, node_id, ComponentType.FULL)
+        swa = _component_values(core, node_id, d.ComponentType.SWA)
+        tree_refs += len(swa)
+        if not swa:
+            continue
+        if len(full) != len(swa):
+            unpairable_refs += len(swa)
+            continue
+        pairable_refs += len(swa)
+        owner_ids = torch.tensor(full, dtype=torch.int64)
+        tree_rows = torch.tensor(swa, dtype=torch.int64)
+        current_rows = allocator.storage.window_ids(window, owner_ids).to(torch.int64)
+        marker_is_current = tree_rows == current_rows
+        stale_markers += int((~marker_is_current).sum().item())
+        swa_p2v = swa_band.ids.physical_to_virtual.to(torch.int64)
+        owner_v2p = owner_band.ids.virtual_to_physical.to(torch.int64)
+        in_range = (tree_rows > 0) & (tree_rows < swa_p2v.numel() - 1)
+        row_owner = torch.zeros_like(tree_rows)
+        row_owner[in_range] = swa_p2v[tree_rows[in_range]]
+        unmapped = (~in_range) | (row_owner <= 0)
+        unmapped_markers += int(unmapped.sum().item())
+        owner_indices = owner_ids // owner_band.ids.unit_tokens
+        owner_in_range = (owner_indices >= 0) & (
+            owner_indices < owner_band.ids.virtual_to_physical.numel() - 1
+        )
+        owner_physical = owner_band.ids.virtual_to_physical[
+            owner_indices.clamp(min=0, max=owner_band.ids.virtual_to_physical.numel() - 2)
+        ]
+        current_in_range = (current_rows > 0) & (current_rows < swa_p2v.numel() - 1)
+        actual_read_owner = torch.zeros_like(current_rows)
+        actual_read_owner[current_in_range] = swa_p2v[current_rows[current_in_range]]
+        if read_map is None:
+            runtime_rows = owner_ids
+        else:
+            runtime_rows = read_map[owner_ids]
+        good_read = (
+            owner_in_range
+            & (owner_physical > 0)
+            & current_in_range
+            & (runtime_rows == current_rows)
+            & (actual_read_owner == owner_ids)
+        )
+        actual_read_failures += int((~good_read).sum().item())
+        stale_unique_rows.update(
+            int(tree_rows[index].item())
+            for index in torch.where(~marker_is_current)[0].tolist()
+        )
+        for index in torch.where(~marker_is_current)[0][:3].tolist():
+            if len(examples) < 12:
+                examples.append({
+                    "node_id": int(node_id),
+                    "offset": index,
+                    "owner_virtual_id": int(owner_ids[index].item()),
+                    "tree_swa_row_marker": int(tree_rows[index].item()),
+                    "tree_marker_current_p2v_owner": int(row_owner[index].item()),
+                    "current_swa_row_from_owner": int(current_rows[index].item()),
+                    "runtime_read_table_row": int(runtime_rows[index].item()),
+                    "current_p2v_owner": int(actual_read_owner[index].item()),
+                    "actual_owner_mapping_valid": bool(good_read[index].item()),
+                })
+    return {
+        "tree_swa_references": tree_refs,
+        "paired_full_owner_references": pairable_refs,
+        "unpairable_swa_references": unpairable_refs,
+        "stale_tree_row_markers_vs_current_mapping": stale_markers,
+        "unmapped_stored_row_markers": unmapped_markers,
+        "unique_stale_tree_rows": len(stale_unique_rows),
+        "actual_owner_based_read_mapping_failures": actual_read_failures,
+        "actual_read_mapping_valid": actual_read_failures == 0,
+        "unpairable_tree_metadata_requires_separate_owner_path_evidence": unpairable_refs > 0,
+        "examples": examples,
+    }
+
+
 def _direct_path_cause(prior_path, intervening_victims, row):
     """Only a path-specific component loss can be causal; pressure alone is UNKNOWN."""
     required_nodes = {int(x["node_id"]) for x in prior_path if x.get("present")}
     needed_component = "full" if row["full_hit_tokens"] < row["oracle_tokens"] else "swa"
     for victim in intervening_victims:
-        if victim["node_id"] in required_nodes and needed_component in victim["changed_components"]:
+        node_id = victim.get("node_id")
+        changed = victim.get("changed_components", [])
+        if node_id in required_nodes and needed_component in changed:
             return {
                 "classification": "direct-victim-path",
                 "component": needed_component,
@@ -668,23 +791,37 @@ def main():
     parser.add_argument("--limit", type=int, default=800)
     parser.add_argument("--out", type=Path)
     parser.add_argument("--preflight-budget", type=int)
+    parser.add_argument("--budget-bytes", type=int, default=BYTE_BUDGET)
+    parser.add_argument("--joint-smoke", action="store_true")
     args = parser.parse_args()
     if args.preflight_budget is not None:
+        import gc
+
         guards = preflight_guard_self_checks()
         cache, allocator, runtime = build_native_cache(args.preflight_budget)
         sharing = native_shared_capacity_preflight(allocator)
+        preflight_available = allocator.available_size()
+        preflight_accounting = allocator.verify_byte_accounting()
+        del cache, allocator
+        gc.collect()
         two_round = {
             condition: run_two_round_oracle(condition, args.preflight_budget)
             for condition in ("E", "F")
         }
-        print(json.dumps({
+        preflight_result = {
             "native_build_preflight": runtime,
-            "joint_available_tokens_observer": allocator.available_size(),
-            "accounting_errors": allocator.verify_byte_accounting(),
+            "joint_available_tokens_observer": preflight_available,
+            "accounting_errors": preflight_accounting,
             "guard_self_checks": guards,
             "native_shared_capacity_decisions": sharing,
             "two_round_oracle": two_round,
-        }, indent=2))
+        }
+        # Record the preflight independently from stdout so it survives a
+        # terminal/session interruption and can be hashed in review evidence.
+        if args.out is not None:
+            args.out.parent.mkdir(parents=True, exist_ok=True)
+            args.out.write_text(json.dumps(preflight_result, indent=2) + "\n")
+        print(json.dumps(preflight_result, indent=2))
         return
     out = args.out or (RUN_ROOT / args.condition)
     out.mkdir(parents=True, exist_ok=True)
@@ -698,7 +835,9 @@ def main():
         fixture = fixture[: args.limit]
     if len(fixture) != args.limit:
         raise AssertionError(f"fixture count {len(fixture)} != requested {args.limit}")
-    cache, allocator, runtime = build_native_cache()
+    if not args.joint_smoke and (args.limit != 800 or args.budget_bytes != BYTE_BUDGET):
+        raise ValueError("formal E/F runs require all 800 requests and the frozen H byte budget")
+    cache, allocator, runtime = build_native_cache(args.budget_bytes)
     binary = Path(cache.tree_core._bindings.__file__).resolve()
     runtime["rust_binary"] = str(binary)
     runtime["rust_binary_sha256"] = hashlib.sha256(binary.read_bytes()).hexdigest()
@@ -714,8 +853,8 @@ def main():
         else "continuous-52480/continuous-52480.json"
     )
     frozen = json.loads(frozen_path.read_text())["requests"]
-    if len(frozen) != 800 or len(fixture) != 800:
-        raise AssertionError(f"expected 800 frozen and candidate fixture rows: {len(frozen)}, {len(fixture)}")
+    if len(frozen) != 800 or len(fixture) != args.limit:
+        raise AssertionError(f"expected 800 frozen rows and {args.limit} candidate prefix rows: {len(frozen)}, {len(fixture)}")
     expected = [
         (row["send_position"], row["client"], row["round"], row["prompt_sha"])
         for row in frozen
@@ -724,16 +863,59 @@ def main():
         (row["send_position"], row["client"], row["round"], row["prompt_sha"])
         for row in fixture
     ]
-    _expect_identity_rejection(actual, expected)
+    _expect_identity_rejection(actual, expected[: args.limit])
 
     events = []
     victim_events = []
+    joint_walks = []
+    joint_victims = []
+    read_mapping_events = []
     state = {"item": None}
     original_reclaim = cache.reclaim_jointly
     original_leaf_evict = cache._evict_device_leaf
+    original_eviction_step = cache._evict_device_next_node
+    original_joint_walk = cache._evict_by_joint_lru
     core = cache.tree_core
     original_evict_step = core.evict_device_next_node
-    swa_cursor = {"node": None}
+    original_joint_victim = core.next_joint_eviction_victim
+    original_prefix_indices = cache.prefix_device_indices
+    active_walk = {"index": None}
+
+    def component_name(component):
+        return "full" if int(component) == int(ComponentType.FULL) else "swa"
+
+    def checked_prefix_indices(req):
+        owner_ids = original_prefix_indices(req).to(torch.int64)
+        count = min(len(owner_ids), WINDOW)
+        tail = owner_ids[-count:] if count else owner_ids
+        window = allocator.swa_attn_allocator.sub_pool_name
+        current_rows = allocator.storage.window_ids(window, tail).to(torch.int64)
+        read_map = allocator.id_spaces()[window].read_mapping()
+        runtime_rows = tail if read_map is None else read_map[tail]
+        p2v = allocator.swa_attn_allocator.ids.physical_to_virtual.to(torch.int64)
+        inverse_ok = bool(torch.equal(p2v[current_rows], tail)) if count else True
+        record = {
+            "send_position": None if state["item"] is None else state["item"]["send_position"],
+            "joint_owner_prefix_tokens": len(owner_ids),
+            "window_owner_ids_checked": count,
+            "storage_rows_all_mapped": bool((current_rows > 0).all().item()) if count else True,
+            "runtime_read_rows_all_mapped": bool((runtime_rows > 0).all().item()) if count else True,
+            "runtime_read_rows_equal_storage_mapping": bool(torch.equal(runtime_rows, current_rows)),
+            "current_swa_p2v_inverse_matches_owner": inverse_ok,
+            "owner_ids_sha256": hashlib.sha256(owner_ids.cpu().numpy().tobytes()).hexdigest(),
+            "read_rows_sha256": hashlib.sha256(current_rows.cpu().numpy().tobytes()).hexdigest(),
+        }
+        if not all(record[name] for name in (
+            "storage_rows_all_mapped",
+            "runtime_read_rows_all_mapped",
+            "runtime_read_rows_equal_storage_mapping",
+            "current_swa_p2v_inverse_matches_owner",
+        )):
+            raise AssertionError(f"joint hit has invalid owner-based SWA read mapping: {record}")
+        read_mapping_events.append(record)
+        return owner_ids
+
+    cache.prefix_device_indices = checked_prefix_indices
 
     def tracked_leaf_evict(node_id, tracker):
         before = _node_digest(cache.tree_core, node_id)
@@ -758,64 +940,159 @@ def main():
             "backup_kv_returned": backup is not None,
             "tracker_after": {str(k): int(v) for k, v in tracker.items()},
         })
+        active_index = active_walk["index"]
+        if active_index is not None:
+            selected = joint_victims[-1] if joint_victims else None
+            if selected is not None and selected["component"] == "full" and selected["node_id"] == int(node_id):
+                selected["execution"] = victim_events[-1]
+                selected["changed_components"] = changed
         return backup
 
     cache._evict_device_leaf = tracked_leaf_evict
 
+    def tracked_joint_victim():
+        victim = original_joint_victim()
+        if victim is None:
+            return None
+        component, node_id = victim
+        name = component_name(component)
+        record = {
+            "walk_index": active_walk["index"],
+            "send_position": None if state["item"] is None else state["item"]["send_position"],
+            "client": None if state["item"] is None else state["item"]["client"],
+            "component": name,
+            "component_id": int(component),
+            "node_id": int(node_id),
+            "selected_by_native_next_joint_eviction_victim": True,
+            "before": _node_digest(core, node_id),
+            "execution": None,
+        }
+        joint_victims.append(record)
+        return victim
+
+    core.next_joint_eviction_victim = tracked_joint_victim
+
     def tracked_evict_step(component, tracker):
-        lru = [int(node) for node in core.get_component_device_lru_node_ids(component)]
-        ranks = {node: rank for rank, node in enumerate(lru)}
-        name = "full" if component == ComponentType.FULL else "swa"
-        selected_index = len(lru) - 1
-        if name == "swa":
-            cursor = swa_cursor["node"]
-            selected_index = ranks.get(cursor, len(lru)) - 1
-        while selected_index >= 0:
-            node = lru[selected_index]
-            if core.get_component_device_lock_ref(node, component) == 0:
-                break
-            selected_index -= 1
-        selected = lru[selected_index] if selected_index >= 0 else None
-        before = _node_digest(core, selected) if selected is not None else None
         tracker_before = {str(k): int(v) for k, v in tracker.items()}
         result = original_evict_step(component, tracker)
-        after = _node_digest(core, selected) if selected is not None else None
-        if name == "swa":
-            swa_cursor["node"] = lru[selected_index - 1] if selected_index > 0 else None
-        changed = []
-        if before is not None and after is not None:
-            for comp in ("full", "swa"):
-                if before.get(f"{comp}_value_sha256") != after.get(f"{comp}_value_sha256"):
-                    changed.append(comp)
         delta = {
             str(k): int(v) - tracker_before.get(str(k), 0)
             for k, v in tracker.items()
         }
-        if changed or (result.node_id is None and result.made_progress):
+        victim_events.append({
+            "event_kind": "native-component-eviction-step",
+            "send_position": None if state["item"] is None else state["item"]["send_position"],
+            "component": component_name(component),
+            "component_id": int(component),
+            "joint_selected_node_id": joint_victims[-1]["node_id"] if active_walk["index"] is not None and joint_victims else None,
+            "step_returned_node_id": None if result.node_id is None else int(result.node_id),
+            "made_progress": bool(result.made_progress),
+            "tracker_delta": delta,
+        })
+        return result
+
+    core.evict_device_next_node = tracked_evict_step
+
+    def tracked_component_step(component, tracker):
+        name = component_name(component)
+        selected = joint_victims[-1] if active_walk["index"] is not None and joint_victims else None
+        matches_selected = selected is not None and selected["component"] == name
+        before = _node_digest(core, selected["node_id"]) if matches_selected else None
+        tracker_before = {str(k): int(v) for k, v in tracker.items()}
+        result = original_eviction_step(component, tracker)
+        after = _node_digest(core, selected["node_id"]) if matches_selected else None
+        if matches_selected:
+            execution = {
+                "before": before,
+                "after": after,
+                "changed_components": [
+                    comp for comp in ("full", "swa")
+                    if before.get(f"{comp}_value_sha256") != after.get(f"{comp}_value_sha256")
+                ],
+                "tracker_delta": {
+                    str(k): int(v) - tracker_before.get(str(k), 0)
+                    for k, v in tracker.items()
+                },
+                "returned_node_id": None if result[0] is None else int(result[0]),
+                "made_progress": bool(result[1]),
+            }
+            selected["execution"] = execution
+            selected["changed_components"] = execution["changed_components"]
             victim_events.append({
+                "event_kind": "native-joint-selected-victim-execution",
                 "send_position": None if state["item"] is None else state["item"]["send_position"],
-                "client": None if state["item"] is None else state["item"]["client"],
-                "event_kind": "internal-tombstone-or-tree-step",
                 "component": name,
-                "node_id": None if selected is None else int(selected),
-                "step_returned_node_id": None if result.node_id is None else int(result.node_id),
-                "made_progress": bool(result.made_progress),
-                "changed_components": changed,
-                "tracker_delta": delta,
+                "node_id": selected["node_id"],
+                "changed_components": execution["changed_components"],
+                "tracker_delta": execution["tracker_delta"],
                 "before": before,
                 "after": after,
             })
         return result
 
-    core.evict_device_next_node = tracked_evict_step
+    cache._evict_device_next_node = tracked_component_step
+
+    def tracked_joint_walk(params, tracker, **kwargs):
+        walk_index = len(joint_walks)
+        blocked = [
+            {
+                "band": band.sub_pool_name,
+                "fixed_pages": len(band.fixed_pages()),
+                "fixed_extent": band.fixed_extent(),
+                "records_transfers": bool(band.records_transfers),
+                "network_waiter": band.network_waiter is not None,
+            }
+            for band in allocator.members
+            if band.moves_blocked()
+        ]
+        record = {
+            "walk_index": walk_index,
+            "send_position": None if state["item"] is None else state["item"]["send_position"],
+            "client": None if state["item"] is None else state["item"]["client"],
+            "target_bytes": allocator.shared_bytes(
+                params.num_tokens, sum(params.window_num_tokens.values())
+            ),
+            "compaction_can_run": allocator.compaction_can_run(),
+            "blocked_bands": blocked,
+            "victim_start": len(joint_victims),
+            "victim_end": None,
+        }
+        joint_walks.append(record)
+        active_walk["index"] = walk_index
+        try:
+            return original_joint_walk(params, tracker, **kwargs)
+        finally:
+            record["victim_end"] = len(joint_victims)
+            active_walk["index"] = None
+
+    cache._evict_by_joint_lru = tracked_joint_walk
 
     def reclaim(demand, **kwargs):
+        fits_before = allocator.ensure_capacity(demand)
+        compaction_can_run = allocator.compaction_can_run()
+        blocked_bands = [
+            {
+                "band": band.sub_pool_name,
+                "fixed_pages": len(band.fixed_pages()),
+                "fixed_extent": band.fixed_extent(),
+                "records_transfers": bool(band.records_transfers),
+                "network_waiter": band.network_waiter is not None,
+            }
+            for band in allocator.members
+            if band.moves_blocked()
+        ]
+        walk_count_before = len(joint_walks)
         before = {
             "send_position": None if state["item"] is None else state["item"]["send_position"],
             "demand": {"full_tokens": demand.full_tokens, "window_tokens": dict(demand.window_tokens)},
             "reclaim_kwargs": kwargs,
-            "fits_before": allocator.ensure_capacity(demand),
+            "fits_before": fits_before,
             "admitted_if_empty": allocator.admits(demand, empty_pool=True),
+            "evicts_by_joint_lru": cache.evicts_by_joint_lru,
+            "supports_joint_eviction": cache.tree_core.supports_joint_eviction,
+            "compaction_can_run_before": compaction_can_run,
+            "compaction_blocked_bands": blocked_bands,
+            "joint_path_expected": cache.evicts_by_joint_lru and compaction_can_run,
             "arena_bytes": allocator.arena.total_bytes,
             "allocated_before": {b.sub_pool_name: b.allocated_count() for b in allocator.members},
             "full_available_estimate_before": allocator.full_available_size(),
@@ -839,6 +1116,12 @@ def main():
                 - allocator.swa_attn_allocator.allocated_count(),
             ),
             "accounting_errors": allocator.verify_byte_accounting(),
+            "joint_walk_indices": list(range(walk_count_before, len(joint_walks))),
+            "joint_walk_ran": len(joint_walks) > walk_count_before,
+            "ordinary_component_fallback": (
+                cache.evicts_by_joint_lru and not compaction_can_run and not fits_before
+            ),
+            "fallback_reason": blocked_bands if cache.evicts_by_joint_lru and not compaction_can_run and not fits_before else None,
         })
         events.append(before)
         return result
@@ -851,6 +1134,7 @@ def main():
         state["item"] = item
         prior = previous.get(item["client"])
         victim_event_start = len(victim_events)
+        joint_victim_start = len(joint_victims)
         reclaim_event_start = len(events)
         prior_path_at_release = (
             prior["finish_path_after_release"]
@@ -863,6 +1147,7 @@ def main():
         )
         intervening_victims = (
             victim_events[prior["victim_event_count"]:victim_event_start]
+            + joint_victims[prior["joint_victim_count"]:joint_victim_start]
             if prior else []
         )
         row = run_request_interval128(
@@ -912,7 +1197,7 @@ def main():
                 ],
             }
         residency = _native_residency(cache, allocator)
-        if residency["budget_bytes"] > BYTE_BUDGET:
+        if residency["budget_bytes"] > args.budget_bytes:
             raise AssertionError("runtime arena plus fixed allocations exceeded the frozen byte budget")
         previous[item["client"]] = {
             "send_position": item["send_position"],
@@ -922,6 +1207,7 @@ def main():
             "prompt_node_id": row["prompt_node_id"],
             "finish_path_after_release": d.path_snapshot(cache, row["finish_node_id"]),
             "victim_event_count": len(victim_events),
+            "joint_victim_count": len(joint_victims),
         }
         rows.append({
             key: row.get(key)
@@ -950,6 +1236,7 @@ def main():
         rows[-1]["joint_next_token_available_estimate"] = residency["joint_next_token_available_estimate"]
         rows[-1]["miss_cause"] = miss_cause
         rows[-1]["match_observation"] = row["match_observation"]
+        rows[-1]["actual_swa_read_mapping"] = read_mapping_events[-1]
         request_reclaims = events[reclaim_event_start:]
         rows[-1]["native_full_reclaimed_units"] = sum(
             event["full_reclaimed_units"] for event in request_reclaims
@@ -960,12 +1247,21 @@ def main():
         rows[-1]["victim_event_count"] = len(victim_events) - victim_event_start
         if item["send_position"] == 0 or row["first_invalid"]:
             rows[-1]["mapping_reconciliation"] = _mapping_reconcile(cache, allocator)
+            rows[-1]["actual_swa_mapping_audit"] = _actual_swa_mapping_audit(cache, allocator)
     cache.tree_core.sanity_check([], [])
     core.evict_device_next_node = original_evict_step
+    core.next_joint_eviction_victim = original_joint_victim
     cache._evict_device_leaf = original_leaf_evict
+    cache._evict_device_next_node = original_eviction_step
+    cache._evict_by_joint_lru = original_joint_walk
     cache.reclaim_jointly = original_reclaim
-    if len(rows) != 800:
-        raise AssertionError(f"incomplete requests: {len(rows)}/800")
+    cache.prefix_device_indices = original_prefix_indices
+    if len(rows) != args.limit:
+        raise AssertionError(f"incomplete requests: {len(rows)}/{args.limit}")
+    if args.joint_smoke and (not joint_walks or not joint_victims):
+        raise AssertionError(
+            f"small-pool joint smoke did not reach a real joint victim: walks={len(joint_walks)}, victims={len(joint_victims)}"
+        )
     result = {
         "condition": args.condition,
         "request_count": len(rows),
@@ -998,6 +1294,11 @@ def main():
         "requests": rows,
         "native_reclaims": events,
         "native_leaf_victims": victim_events,
+        "joint_lru_walks": joint_walks,
+        "joint_lru_victims": joint_victims,
+        "actual_swa_read_mapping_checks": read_mapping_events,
+        "joint_lru_fallback_count": sum(event["ordinary_component_fallback"] for event in events),
+        "joint_lru_fallback_reasons": [event["fallback_reason"] for event in events if event["ordinary_component_fallback"]],
         "peak_native_resident": {
             "full_bytes": max((row["resident_full_bytes"] for row in rows), default=0),
             "swa_bytes": max((row["resident_swa_bytes"] for row in rows), default=0),

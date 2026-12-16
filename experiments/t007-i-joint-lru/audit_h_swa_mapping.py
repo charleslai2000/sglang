@@ -87,45 +87,83 @@ def main():
     full_band = allocator.full_attn_allocator
     swa_ct = h.d.ComponentType.SWA
     full_ct = h.ComponentType.FULL
-    original_pack = swa_band._move_packed_pages
+    original_pack = swa_band.pack_on_device
     pack_events = []
+    match_consumer_checks = []
     active_send = {"position": None}
 
-    def track_swa_pack(src, dst, grow_up):
-        src_ids = [int(x) for x in src.to("cpu").tolist()]
-        dst_ids = [int(x) for x in dst.to("cpu").tolist()]
-        if len(src_ids) != len(dst_ids):
-            raise AssertionError("device pack src/dst arity mismatch")
+    original_prefix_indices = cache.prefix_device_indices
+
+    def checked_prefix_indices(req):
+        # This is the exact owner-id vector written to the request row after a
+        # production match. Attention read tables translate these virtual IDs;
+        # they do not consume TreeCore's SWA metadata tensor.
+        owner_ids = original_prefix_indices(req).to(torch.int64)
+        count = min(len(owner_ids), h.WINDOW)
+        tail = owner_ids[-count:] if count else owner_ids
+        storage_rows = allocator.storage.window_ids(
+            swa_band.sub_pool_name, tail
+        ).to(torch.int64)
+        read_map = allocator.id_spaces()[swa_band.sub_pool_name].read_v2p
+        runtime_rows = tail if read_map is None else read_map[tail]
+        p2v = swa_band.ids.physical_to_virtual.to(torch.int64)
+        inverse_ok = (
+            bool(torch.equal(p2v[storage_rows], tail)) if count else True
+        )
+        row = {
+            "send_position": active_send["position"],
+            "joint_owner_prefix_tokens": len(owner_ids),
+            "window_owner_ids_checked": count,
+            "storage_current_rows_all_mapped": bool((storage_rows > 0).all().item()) if count else True,
+            "runtime_read_rows_all_mapped": bool((runtime_rows > 0).all().item()) if count else True,
+            "runtime_read_rows_equal_storage_current_rows": bool(torch.equal(runtime_rows, storage_rows)),
+            "current_swa_p2v_inverse_matches_owner": inverse_ok,
+            "owner_virtual_ids_sha256": hashlib.sha256(owner_ids.cpu().numpy().tobytes()).hexdigest(),
+            "current_swa_read_rows_sha256": hashlib.sha256(storage_rows.cpu().numpy().tobytes()).hexdigest(),
+        }
+        if not all(row[k] for k in (
+            "storage_current_rows_all_mapped",
+            "runtime_read_rows_all_mapped",
+            "runtime_read_rows_equal_storage_current_rows",
+            "current_swa_p2v_inverse_matches_owner",
+        )):
+            raise AssertionError(f"actual matched-prefix SWA read map invalid: {row}")
+        match_consumer_checks.append(row)
+        return owner_ids
+
+    cache.prefix_device_indices = checked_prefix_indices
+
+    def track_swa_pack():
         refs_by_row, _ = snapshot_refs(core, full_ct, swa_ct)
         p2v = swa_band.ids.physical_to_virtual.to(torch.int64)
         v2p = swa_band.ids.virtual_to_physical.to(torch.int64)
         before_refs = []
-        for source, target in zip(src_ids, dst_ids):
-            owner = int(p2v[source].item()) if source < p2v.numel() else 0
-            occurrences = refs_by_row.get(source, [])
-            if occurrences:
-                before_refs.append({
-                    "old_tree_physical_row": source,
-                    "expected_new_physical_row": target,
-                    "owner_virtual_id_from_pre_pack_p2v": owner,
-                    "owner_virtual_ids_agree_with_full_values": all(
-                        item["owner_virtual_id"] in (None, owner) for item in occurrences
-                    ),
-                    "node_refs": occurrences,
-                    "old_row_owner_before": owner,
-                })
-        result = original_pack(src, dst, grow_up)
+        for source, occurrences in refs_by_row.items():
+            owner = int(p2v[source].item()) if 0 <= source < p2v.numel() else 0
+            if owner <= 0:
+                continue
+            target = int(v2p[owner].item()) if owner < v2p.numel() else 0
+            before_refs.append({
+                "old_tree_physical_row": source,
+                "expected_new_physical_row_before_pack": target,
+                "owner_virtual_id_from_pre_pack_p2v": owner,
+                "owner_virtual_ids_agree_with_full_values": all(
+                    item["owner_virtual_id"] in (None, owner) for item in occurrences
+                ),
+                "node_refs": occurrences,
+                "old_row_owner_before": owner,
+            })
+        result = original_pack()
         p2v_after = swa_band.ids.physical_to_virtual.to(torch.int64)
         v2p_after = swa_band.ids.virtual_to_physical.to(torch.int64)
         read_map = allocator.id_spaces()[swa_band.sub_pool_name].read_v2p
         for row in before_refs:
             owner = row["owner_virtual_id_from_pre_pack_p2v"]
             old = row["old_tree_physical_row"]
-            target = row["expected_new_physical_row"]
             row["old_row_owner_after"] = int(p2v_after[old].item())
             row["owner_current_v2p_after"] = int(v2p_after[owner].item()) if 0 <= owner < v2p_after.numel() else 0
             row["owner_runtime_read_v2p_after"] = int(read_map[owner].item()) if read_map is not None and 0 <= owner < read_map.numel() else None
-            row["owner_current_row_matches_pack_target"] = row["owner_current_v2p_after"] == target
+            row["owner_mapping_changed"] = row["owner_current_v2p_after"] != row["expected_new_physical_row_before_pack"]
             row["tree_row_still_stored_after_pack"] = any(
                 item["node_id"] in core.get_all_node_ids()
                 and old in node_values(core, item["node_id"], swa_ct)
@@ -134,13 +172,14 @@ def main():
         pack_events.append({
             "send_position": active_send["position"],
             "band": swa_band.sub_pool_name,
-            "grow_up": bool(grow_up),
-            "move_pair_count": len(src_ids),
+            "grow_up": bool(swa_band.grow_direction == "up"),
+            "tree_ref_mapping_change_count": sum(row["owner_mapping_changed"] for row in before_refs),
+            "device_pack_count_after": getattr(swa_band, "_stats_n_device_packs", 0),
             "tree_refs_on_moved_source_rows": before_refs,
         })
         return result
 
-    swa_band._move_packed_pages = track_swa_pack
+    swa_band.pack_on_device = track_swa_pack
     rows = []
     previous = {}
     focused = None
@@ -224,7 +263,7 @@ def main():
                                 by_node_row[key]["causal_device_pack"] = {
                                     "send_position": event["send_position"],
                                     "old_row": moved["old_tree_physical_row"],
-                                    "new_row": moved["expected_new_physical_row"],
+                                    "new_row": moved["owner_current_v2p_after"],
                                     "pre_pack_owner": moved["owner_virtual_id_from_pre_pack_p2v"],
                                     "post_pack_v2p": moved.get("owner_current_v2p_after"),
                                     "old_row_post_pack_p2v": moved.get("old_row_owner_after"),
@@ -261,7 +300,8 @@ def main():
             raise AssertionError(f"focused send {args.through_send} not reached")
         core.sanity_check([], [])
     finally:
-        swa_band._move_packed_pages = original_pack
+        swa_band.pack_on_device = original_pack
+        cache.prefix_device_indices = original_prefix_indices
 
     result = {
         "source_baseline": "db930079c46c154c83c5a13b2e777c41e34f2486",
@@ -272,9 +312,10 @@ def main():
         "runtime": runtime,
         "focused_scene": focused,
         "swa_device_pack_calls": len(pack_events),
-        "swa_device_pack_moved_pairs": sum(e["move_pair_count"] for e in pack_events),
+        "swa_device_pack_tree_ref_mapping_changes": sum(e["tree_ref_mapping_change_count"] for e in pack_events),
         "swa_device_pack_events_with_tree_refs_on_sources": sum(bool(e["tree_refs_on_moved_source_rows"]) for e in pack_events),
         "swa_device_pack_tree_source_refs": sum(len(m["node_refs"]) for e in pack_events for m in e["tree_refs_on_moved_source_rows"]),
+        "actual_match_read_map_checks": match_consumer_checks,
         "swa_device_pack_events": pack_events,
         "request_rows": rows,
         "allocator_accounting_errors": allocator.verify_byte_accounting(),

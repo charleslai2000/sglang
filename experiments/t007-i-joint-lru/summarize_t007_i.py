@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Strict offline acceptance and comparison summarizer for T007-H CPU cells."""
+"""Strict offline T007-I acceptance and T007-H comparison."""
 
 from __future__ import annotations
 
@@ -9,18 +9,27 @@ import json
 from pathlib import Path
 
 EXPECTED = {"E": 9_533_447, "F": 9_727_247}
-ROOT = Path("/data/tmp/T007/T007-H-20261216")
+H_TOTALS = {
+    "E": {"full": 8_376_117, "joint": 4_615_687, "oracle": 9_533_447},
+    "F": {"full": 7_172_844, "joint": 617_352, "oracle": 9_727_247},
+}
 FROZEN_D = Path("/data/tmp/T007/T007-D-20261216/cells")
-FROZEN_LOW = Path("/data/tmp/T007/T007-F-20261216/full")
-FROZEN_HIGH = Path("/data/tmp/T007/T007-G-20261216")
+ROOT = Path("/data/tmp/T007/T007-I-20261216")
 
 
 def read_json(path: Path):
     return json.loads(path.read_text())
 
 
-def pct(num: int, den: int) -> float:
-    return num / den if den else 1.0
+def sha256(path: Path):
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def exact_identities(rows):
+    return [
+        (row["send_position"], row["client"], row["round"], row["prompt_sha"])
+        for row in rows
+    ]
 
 
 def main():
@@ -29,69 +38,37 @@ def main():
     parser.add_argument("--f", type=Path, required=True)
     parser.add_argument("--out", type=Path, default=ROOT / "summary.json")
     args = parser.parse_args()
-
     cells = {}
     for condition, path in (("E", args.e), ("F", args.f)):
         result = read_json(path)
         rows = result["requests"]
-        expected_path = FROZEN_D / (
+        frozen_path = FROZEN_D / (
             "fixed-52480/fixed-52480.json"
             if condition == "E"
             else "continuous-52480/continuous-52480.json"
         )
-        frozen_rows = read_json(expected_path)["requests"]
-        identities = lambda rs: [
-            (x["send_position"], x["client"], x["round"], x["prompt_sha"])
-            for x in rs
-        ]
-        identity_ok = len(rows) == len(frozen_rows) == 800 and identities(rows) == identities(frozen_rows)
+        frozen = read_json(frozen_path)["requests"]
+        identities_ok = len(rows) == len(frozen) == 800 and exact_identities(rows) == exact_identities(frozen)
         oracle = sum(row["oracle_tokens"] for row in rows)
         full = sum(row["full_hit_tokens"] for row in rows)
         joint = sum(row["joint_prefix_tokens"] for row in rows)
-        input_tokens = sum(row["prompt_len"] for row in rows)
-        first_pressure = next(
-            (event for event in result["native_reclaims"] if not event["fits_before"]),
-            None,
-        )
-        first_joint_miss = next(
-            (row for row in rows if row["joint_prefix_tokens"] < row["oracle_tokens"]),
-            None,
-        )
-        first_full_miss = next(
-            (row for row in rows if row["full_hit_tokens"] < row["oracle_tokens"]),
-            None,
-        )
-        miss_event = next(
-            (
-                event
-                for event in result["native_reclaims"]
-                if first_joint_miss is not None
-                and event["send_position"] == first_joint_miss["send_position"]
-            ),
-            None,
-        )
-        direct_victim_id = (
-            None
-            if first_joint_miss is None or first_joint_miss.get("miss_cause") is None
-            else first_joint_miss["miss_cause"].get("victim_node_id")
-        )
-        causal_victims = [
-            event
-            for event in result["native_leaf_victims"]
-            if direct_victim_id is not None and event.get("node_id") == direct_victim_id
-        ]
-        initial = result["native_allocator_stats_start"]
-        final = result["native_allocator_stats_end"]
-        mapping_scenes = [
+        total_input = sum(row["prompt_len"] for row in rows)
+        runtime = result["runtime"]
+        mappings = [
             row["mapping_reconciliation"]
             for row in rows
             if "mapping_reconciliation" in row
         ]
-        mapping_integrity = bool(mapping_scenes) and all(
+        actual_mapping_audits = [
+            row["actual_swa_mapping_audit"]
+            for row in rows
+            if "actual_swa_mapping_audit" in row
+        ]
+        map_tables_ok = bool(mappings) and all(
             all(
-                component[name]
-                for component in scene.values()
-                for name in (
+                part[key]
+                for part in scene.values()
+                for key in (
                     "virtual_to_physical_inverse_ok",
                     "physical_to_virtual_inverse_ok",
                     "mapping_count_matches_allocator",
@@ -99,125 +76,106 @@ def main():
                     "ledger_equals_allocator_allocated_count",
                 )
             )
-            for scene in mapping_scenes
+            for scene in mappings
         )
-        compaction = {}
-        for name in initial:
-            compaction[name] = {}
-            for key in ("flush_calls", "flush_moves", "pages_absorbed", "device_packs"):
-                before = initial[name].get(key)
-                after = final[name].get(key)
-                compaction[name][key + "_delta"] = (
-                    None if before is None or after is None else after - before
-                )
-        low_summary = read_json(FROZEN_LOW / f"{condition}-paired-summary.json")
-        low_on = next(row for row in low_summary if row["mode"] == "on")
-        high_summary = read_json(FROZEN_HIGH / f"high-full-{condition}" / "summary.json")[0]
+        actual_reads = result["actual_swa_read_mapping_checks"]
+        actual_reads_ok = len(actual_reads) == 800 and all(
+            event["storage_rows_all_mapped"]
+            and event["runtime_read_rows_all_mapped"]
+            and event["runtime_read_rows_equal_storage_mapping"]
+            and event["current_swa_p2v_inverse_matches_owner"]
+            for event in actual_reads
+        )
+        metadata_audit_ok = bool(actual_mapping_audits) and all(
+            scene["actual_read_mapping_valid"]
+            for scene in actual_mapping_audits
+        )
+        budget_ok = (
+            runtime["budget_reconciles_exactly"]
+            and runtime["budget_bytes"] == 15_917_293_568
+            and runtime["arena_bytes"] == 15_911_919_616
+            and runtime["fixed_bytes"] == 5_373_952
+            and max(row["request_peak_kv_bytes"] for row in rows) <= runtime["arena_bytes"]
+        )
+        route_ok = (
+            runtime["eviction_policy"] == "joint_lru"
+            and runtime["evicts_by_joint_lru"] is True
+            and runtime["supports_joint_eviction"] is True
+            and runtime["mru_suppression"] is None
+            and any(row["match_observation"]["mru_refresh_suppressed"] is False for row in rows)
+            and len(result["joint_lru_walks"]) > 0
+            and len(result["joint_lru_victims"]) > 0
+        )
+        release_ok = (
+            len(rows) == 800
+            and all(row["lock_returned_after_release"] for row in rows)
+            and all(row["decode_owned_tokens_after_release"] == 0 for row in rows)
+            and not result["allocator_accounting_errors_final"]
+            and all(not event["accounting_errors"] for event in result["native_reclaims"])
+        )
+        rounds = result["rounds"]
         acceptance = {
-            "request_count_800": len(rows) == 800,
-            "identities_and_hashes_exact": identity_ok,
+            "requests_800": len(rows) == 800,
+            "frozen_identities_exact": identities_ok,
             "oracle_total_exact": oracle == EXPECTED[condition],
-            "full_hit_every_request_equals_oracle": all(
-                row["full_hit_tokens"] == row["oracle_tokens"] for row in rows
-            ),
-            "joint_hit_every_request_equals_oracle": all(
-                row["joint_prefix_tokens"] == row["oracle_tokens"] for row in rows
-            ),
-            "budget_exact_and_not_exceeded": (
-                result["runtime"]["budget_reconciles_exactly"]
-                and result["runtime"]["budget_bytes"] <= 15_917_293_568
-            ),
-            "rust_native_unified_path": (
-                result["runtime"]["allocator_class"] == "ChainAllocator"
-                and result["runtime"]["arena_class"] == "KVArena"
-                and result["runtime"]["tree_core_class"] == "RustUnifiedTreeCoreInspector"
-            ),
-            "request_release_and_allocator_accounting": (
-                len(rows) == 800
-                and all(row["lock_returned_after_release"] for row in rows)
-                and all(row["decode_owned_tokens_after_release"] == 0 for row in rows)
-                and not result["allocator_accounting_errors_final"]
-            ),
-            "simultaneous_joint_peak_within_arena": all(
-                row["request_peak_kv_bytes"] <= result["runtime"]["arena_bytes"]
-                for row in rows
-            ),
-            "native_mapping_and_ledger_integrity_at_captured_scenes": mapping_integrity,
+            "full_hit_equals_oracle_every_request": all(row["full_hit_tokens"] == row["oracle_tokens"] for row in rows),
+            "joint_hit_equals_oracle_every_request": all(row["joint_prefix_tokens"] == row["oracle_tokens"] for row in rows),
+            "native_joint_lru_walk_and_victim_observed": route_ok,
+            "original_byte_budget_and_peak_respected": budget_ok,
+            "request_release_and_allocator_conserved": release_ok,
+            "tree_mapping_tables_and_ledger_reconcile": map_tables_ok,
+            "actual_owner_based_swa_read_mapping_valid": actual_reads_ok and metadata_audit_ok,
         }
         cells[condition] = {
             "result_path": str(path),
-            "result_sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
+            "result_sha256": sha256(path),
             "acceptance": acceptance,
             "totals": {
                 "requests": len(rows),
                 "oracle_tokens": oracle,
                 "full_hit_tokens": full,
                 "joint_hit_tokens": joint,
-                "joint_over_oracle": pct(joint, oracle),
-                "joint_over_input": pct(joint, input_tokens),
+                "joint_over_oracle": joint / oracle if oracle else 1.0,
+                "joint_over_input": joint / total_input if total_input else 1.0,
                 "full_exact_requests": sum(row["full_hit_tokens"] == row["oracle_tokens"] for row in rows),
                 "joint_exact_requests": sum(row["joint_prefix_tokens"] == row["oracle_tokens"] for row in rows),
             },
-            "first_native_capacity_pressure": first_pressure,
-            "first_full_miss": first_full_miss,
-            "first_joint_miss": first_joint_miss,
-            "first_joint_miss_cause": None if first_joint_miss is None else first_joint_miss.get("miss_cause"),
-            "reclaim_during_first_joint_miss": miss_event,
-            "victim_events_for_direct_path_cause": causal_victims,
-            "rounds": result["rounds"],
-            "peak_native_resident": result["peak_native_resident"],
-            "allocator_compaction_counters": compaction,
-            "native_reclaim_calls": len(result["native_reclaims"]),
-            "native_reclaim_pressure_calls": sum(
-                not event["fits_before"] for event in result["native_reclaims"]
-            ),
-            "native_reclaimed_units": {
-                "full": sum(
-                    event["full_reclaimed_units"]
-                    for event in result["native_reclaims"]
-                ),
-                "swa": sum(
-                    event["swa_reclaimed_units"]
-                    for event in result["native_reclaims"]
-                ),
+            "t007_h_comparison": {
+                "h_joint_tokens": H_TOTALS[condition]["joint"],
+                "joint_token_delta": joint - H_TOTALS[condition]["joint"],
+                "h_joint_over_oracle": H_TOTALS[condition]["joint"] / H_TOTALS[condition]["oracle"],
+                "joint_over_oracle_delta": (joint - H_TOTALS[condition]["joint"]) / oracle,
             },
-            "independent_available_estimate_shortfalls": {
-                "full": sum(
-                    event["demand"]["full_tokens"]
-                    > event["full_available_estimate_before"]
-                    for event in result["native_reclaims"]
-                ),
-                "swa": sum(
-                    any(
-                        amount > event["swa_available_estimate_before"]
-                        for amount in event["demand"]["window_tokens"].values()
-                    )
-                    for event in result["native_reclaims"]
-                ),
+            "first_capacity_pressure": next((event for event in result["native_reclaims"] if not event["fits_before"]), None),
+            "first_joint_miss": next((row for row in rows if row["joint_prefix_tokens"] < row["oracle_tokens"]), None),
+            "first_full_miss": next((row for row in rows if row["full_hit_tokens"] < row["oracle_tokens"]), None),
+            "rounds": rounds,
+            "reclaim": {
+                "reclaim_observations": len(result["native_reclaims"]),
+                "pressure_observations": sum(not event["fits_before"] for event in result["native_reclaims"]),
+                "joint_walks": len(result["joint_lru_walks"]),
+                "actual_joint_victims": len(result["joint_lru_victims"]),
+                "full_reclaimed_units": sum(event["full_reclaimed_units"] for event in result["native_reclaims"]),
+                "swa_reclaimed_units": sum(event["swa_reclaimed_units"] for event in result["native_reclaims"]),
+                "component_fallbacks": result["joint_lru_fallback_count"],
+                "component_fallback_reasons": result["joint_lru_fallback_reasons"],
+                "pack_counters": result["native_allocator_stats_end"],
             },
-            "native_leaf_or_internal_victim_events": len(result["native_leaf_victims"]),
-            "mapping_scene_count": len(mapping_scenes),
-            "t007_f_g_low_full_frozen": {
-                "mode": low_on["mode"],
-                "totals": low_on["totals"],
-                "first_joint_loss": low_on["first_joint_loss"],
+            "mapping": {
+                "scene_count": len(mappings),
+                "actual_metadata_scenes": actual_mapping_audits,
+                "joint_hit_owner_read_checks": len(actual_reads),
+                "all_owner_read_checks_valid": actual_reads_ok,
             },
-            "t007_g_high_full_frozen": {
-                "totals": high_summary["totals"],
-                "first_joint_loss": high_summary["first_joint_loss"],
-                "full_shortfall_events": high_summary["full_shortfall_events"],
-                "swa_shortfall_events": high_summary["swa_shortfall_events"],
-            },
+            "direct_causal_context": None if not result["summary"]["first_joint_miss"] else result["summary"]["first_joint_miss"].get("direct_causal_context"),
         }
-    overall = all(
-        all(cell["acceptance"].values()) for cell in cells.values()
-    )
+
     summary = {
-        "goal": "T007-H native Unified Memory at the original KV byte budget",
-        "baseline": "f0a98623e73149aea79d0cb5d03e5472ac0bff0f",
+        "goal": "T007-I native Unified Memory joint_lru CPU verification",
+        "baseline": "db930079c46c154c83c5a13b2e777c41e34f2486",
         "upstream": "168f85b3a1d85935da845cef2dd7fdd777329db1",
-        "original_budget_bytes": 15_917_293_568,
-        "overall_acceptance": "PASS" if overall else "FAIL",
+        "budget_bytes": 15_917_293_568,
+        "overall_acceptance": "PASS" if all(all(c["acceptance"].values()) for c in cells.values()) else "FAIL",
         "cells": cells,
     }
     args.out.parent.mkdir(parents=True, exist_ok=True)
@@ -225,7 +183,7 @@ def main():
     print(json.dumps({
         "summary_path": str(args.out),
         "overall_acceptance": summary["overall_acceptance"],
-        "cells": {k: v["totals"] for k, v in cells.items()},
+        "cells": {name: {"acceptance": cell["acceptance"], "totals": cell["totals"]} for name, cell in cells.items()},
     }, indent=2))
 
 
