@@ -17,8 +17,8 @@ Follow `goal.md`. Keep all changes experiment-only. Capture actual joint victim 
 
 ## Result
 
-Not started.
+Runner, strict summarizer, exact fixture guard, allocator release checks, actual Rust joint-victim capture, and H focused mapping observer implemented. WIP commits pushed through `de5d45b4f1`. H send559 replay remains active; native preflight and formal E/F have not started.
 
 ## Remaining
 
-Implement runner and mapping trace; perform preflight, E/F, analysis and final evidence.
+Complete H mapping trace; perform preflight, E/F, analysis and final evidence.
