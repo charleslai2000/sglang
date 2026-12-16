@@ -138,6 +138,10 @@ def main():
                 and all(row["decode_owned_tokens_after_release"] == 0 for row in rows)
                 and not result["allocator_accounting_errors_final"]
             ),
+            "simultaneous_joint_peak_within_arena": all(
+                row["request_peak_kv_bytes"] <= result["runtime"]["arena_bytes"]
+                for row in rows
+            ),
             "native_mapping_and_ledger_integrity_at_captured_scenes": mapping_integrity,
         }
         cells[condition] = {

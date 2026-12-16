@@ -504,6 +504,8 @@ def run_request_interval128(cache, allocator, item, evictions, **kwargs):
         "peak_band_bytes": {band.sub_pool_name: band.allocated_count() * band.entry_bytes
                              for band in allocator.members},
     }
+    state["peak_joint_bytes"] = sum(state["peak_band_bytes"].values())
+    state["peak_joint_band_bytes"] = dict(state["peak_band_bytes"])
     real_init = d.Req.init_next_round_input
     real_checkpoint = d.checkpoint_kv_cache
     real_retire = d.retire_window
@@ -541,6 +543,14 @@ def run_request_interval128(cache, allocator, item, evictions, **kwargs):
                 state["peak_band_bytes"][band.sub_pool_name],
                 band.allocated_count() * band.entry_bytes,
             )
+        current_band_bytes = {
+            band.sub_pool_name: band.allocated_count() * band.entry_bytes
+            for band in allocator.members
+        }
+        current_joint_bytes = sum(current_band_bytes.values())
+        if current_joint_bytes > state["peak_joint_bytes"]:
+            state["peak_joint_bytes"] = current_joint_bytes
+            state["peak_joint_band_bytes"] = current_band_bytes
         return result
 
     def match(params):
@@ -575,6 +585,8 @@ def run_request_interval128(cache, allocator, item, evictions, **kwargs):
             raise AssertionError(f"expected one production match call, got {len(observed_matches)}")
         row["match_observation"] = observed_matches[0]
         row["request_peak_band_bytes"] = dict(state["peak_band_bytes"])
+        row["request_peak_kv_bytes"] = state["peak_joint_bytes"]
+        row["request_peak_joint_band_bytes"] = dict(state["peak_joint_band_bytes"])
         return row
     finally:
         d.Req.init_next_round_input = real_init
@@ -880,7 +892,13 @@ def main():
         rows[-1]["resident_swa_bytes"] = residency["bands"][allocator.swa_attn_allocator.sub_pool_name]["live_bytes"]
         rows[-1]["resident_kv_bytes"] = residency["resident_kv_bytes"]
         rows[-1]["request_peak_band_bytes"] = row["request_peak_band_bytes"]
-        rows[-1]["request_peak_kv_bytes"] = sum(row["request_peak_band_bytes"].values())
+        rows[-1]["request_peak_joint_band_bytes"] = row["request_peak_joint_band_bytes"]
+        rows[-1]["request_peak_kv_bytes"] = row["request_peak_kv_bytes"]
+        if row["request_peak_kv_bytes"] > allocator.arena.total_bytes:
+            raise AssertionError(
+                f"joint allocated KV bytes exceed KVArena at send {item['send_position']}: "
+                f"{row['request_peak_kv_bytes']} > {allocator.arena.total_bytes}"
+            )
         rows[-1]["joint_next_token_available_estimate"] = residency["joint_next_token_available_estimate"]
         rows[-1]["miss_cause"] = miss_cause
         rows[-1]["match_observation"] = row["match_observation"]
