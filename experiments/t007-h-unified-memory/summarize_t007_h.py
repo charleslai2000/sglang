@@ -168,6 +168,33 @@ def main():
             "peak_native_resident": result["peak_native_resident"],
             "allocator_compaction_counters": compaction,
             "native_reclaim_calls": len(result["native_reclaims"]),
+            "native_reclaim_pressure_calls": sum(
+                not event["fits_before"] for event in result["native_reclaims"]
+            ),
+            "native_reclaimed_units": {
+                "full": sum(
+                    event["full_reclaimed_units"]
+                    for event in result["native_reclaims"]
+                ),
+                "swa": sum(
+                    event["swa_reclaimed_units"]
+                    for event in result["native_reclaims"]
+                ),
+            },
+            "independent_available_estimate_shortfalls": {
+                "full": sum(
+                    event["demand"]["full_tokens"]
+                    > event["full_available_estimate_before"]
+                    for event in result["native_reclaims"]
+                ),
+                "swa": sum(
+                    any(
+                        amount > event["swa_available_estimate_before"]
+                        for amount in event["demand"]["window_tokens"].values()
+                    )
+                    for event in result["native_reclaims"]
+                ),
+            },
             "native_leaf_or_internal_victim_events": len(result["native_leaf_victims"]),
             "mapping_scene_count": len(mapping_scenes),
             "t007_f_g_low_full_frozen": {
