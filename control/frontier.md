@@ -31,3 +31,8 @@
   - evidence: control/sglang-1.0-gemma4-12b-l3-extent-migration/runs/RC2-CLOSEOUT-20261212.md; run artifacts in `/data/sglang-hicache/gemma4-12b/runs/rc2-extent-recovery-20261212T173000Z/`.
   - remaining: no per-page checksum; physical-media cold IO/fresh-prime matched pair remain unmeasured; E052 refs unresolved.
   - task: control/sglang-1.0-gemma4-12b-l3-extent-migration/tasks/T001-l3-extent-migration.md
+
+## sglang-1.0-gemma4-12b-t007-d-equal-budget
+- T001 equal-budget Full/SWA reallocation — ACTIVE: deriving FP8 KV budget and running four new native-finished CPU cells; T007-C A/B are reused as immutable baseline.
+  - task: `control/sglang-1.0-gemma4-12b-t007-d-equal-budget/tasks/T001-equal-budget-swa.md`
+  - evidence/report: `/data/tmp/T007/T007-D-20261216/`; `/data/tmp/T007/T007-D-FINAL.md`
