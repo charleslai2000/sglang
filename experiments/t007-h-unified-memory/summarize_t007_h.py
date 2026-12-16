@@ -82,6 +82,25 @@ def main():
         ]
         initial = result["native_allocator_stats_start"]
         final = result["native_allocator_stats_end"]
+        mapping_scenes = [
+            row["mapping_reconciliation"]
+            for row in rows
+            if "mapping_reconciliation" in row
+        ]
+        mapping_integrity = bool(mapping_scenes) and all(
+            all(
+                component[name]
+                for component in scene.values()
+                for name in (
+                    "virtual_to_physical_inverse_ok",
+                    "physical_to_virtual_inverse_ok",
+                    "mapping_count_matches_allocator",
+                    "ledger_equals_tree_value_refs",
+                    "ledger_equals_allocator_allocated_count",
+                )
+            )
+            for scene in mapping_scenes
+        )
         compaction = {}
         for name in initial:
             compaction[name] = {}
@@ -119,6 +138,7 @@ def main():
                 and all(row["decode_owned_tokens_after_release"] == 0 for row in rows)
                 and not result["allocator_accounting_errors_final"]
             ),
+            "native_mapping_and_ledger_integrity_at_captured_scenes": mapping_integrity,
         }
         cells[condition] = {
             "result_path": str(path),
@@ -145,6 +165,7 @@ def main():
             "allocator_compaction_counters": compaction,
             "native_reclaim_calls": len(result["native_reclaims"]),
             "native_leaf_or_internal_victim_events": len(result["native_leaf_victims"]),
+            "mapping_scene_count": len(mapping_scenes),
             "t007_f_g_low_full_frozen": {
                 "mode": low_on["mode"],
                 "totals": low_on["totals"],
