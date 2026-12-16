@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Compact paired summaries for T007-F CPU replay JSON."""
+"""Compact capacity, hit-rate, and conservation summaries for T007-G."""
 
 from __future__ import annotations
 
@@ -73,6 +73,8 @@ def summarize(path: Path) -> dict:
         if full_short is None
         else {k: full_short[k] for k in ("send_position", "client", "round", "oracle_tokens", "full_hit_tokens", "joint_prefix_tokens")},
         "first_independent_full_capacity_shortage": first_full_capacity,
+        "full_shortfall_events": sum(bool(e["full_short_before"]) for e in data.get("capacity_events", [])),
+        "swa_shortfall_events": sum(bool(e["swa_short_before"]) for e in data.get("capacity_events", [])),
         "reclaimed_full_during_full_shortage": sum(
             int(e.get("full_evicted_tokens", 0))
             for e in data.get("capacity_events", [])
@@ -113,6 +115,14 @@ def summarize(path: Path) -> dict:
         },
         "full_reclaimed_tokens": sum(int(r.get("full_evicted_since_prior", 0)) for r in rows),
         "swa_reclaimed_tokens": sum(int(r.get("swa_evicted_since_prior", 0)) for r in rows),
+        "allocator_peak_used": data.get("allocator_peak_used"),
+        "release_conservation": {
+            "requests_checked": len(data.get("request_release_conservation", [])),
+            "all_lock_released": all(x.get("lock_released") for x in data.get("request_release_conservation", [])),
+            "all_request_kv_released": all(x.get("request_kv_released") for x in data.get("request_release_conservation", [])),
+            "all_full_reconciled": all(x["full"]["accounted"] == x["full"]["capacity"] for x in data.get("request_release_conservation", [])),
+            "all_swa_reconciled": all(x["swa"]["accounted"] == x["swa"]["capacity"] for x in data.get("request_release_conservation", [])),
+        },
         "rounds": {
             str(round_id): {
                 "requests": len(group),

@@ -669,6 +669,11 @@ def main():
             },
             "tracker_delta": {str(k): v for k, v in result.tracker.items()},
             "swa_selected_before": selected_before,
+            "swa_inline_tombstone": (
+                component_type == ComponentType.SWA
+                and result.node_id is None
+                and result.made_progress
+            ),
         })
         return result
 
@@ -701,16 +706,19 @@ def main():
             "priority": "node_priority_not_exposed_by_frozen_inspector_api",
             "effective_priority": {"policy": "lru", "rank_mru0": None},
         }
-        before["effective_priority"]["rank_mru0"] = (
-            before["full_lru_rank_mru0"]
-            if before["full_lru_rank_mru0"] is not None
-            else before["swa_lru_rank_mru0"]
+        rank_key = (
+            "full_lru_rank_mru0"
+            if state.get("active_component") == str(ComponentType.FULL)
+            else "swa_lru_rank_mru0"
         )
+        before["effective_priority"]["rank_mru0"] = before[rank_key]
         ledger_before = {
             str(ct): core.component_evictable_size(ct)
             for ct in (ComponentType.FULL, ComponentType.SWA)
         }
+        tracker_before = {str(k): int(v) for k, v in tracker.items()}
         backup = real_evict_leaf(node_id, tracker)
+        tracker_after = {str(k): int(v) for k, v in tracker.items()}
         ledger_after = {
             str(ct): core.component_evictable_size(ct)
             for ct in (ComponentType.FULL, ComponentType.SWA)
@@ -721,7 +729,9 @@ def main():
             "victim_before": before,
             "victim_node_exists_after": bool(core.contains_node(node_id)),
             "ledger_before": ledger_before, "ledger_after": ledger_after,
-            "tracker_after": {str(k): int(v) for k, v in tracker.items()},
+            "tracker_before": tracker_before, "tracker_after": tracker_after,
+            "tracker_delta": {k: tracker_after.get(k, 0) - tracker_before.get(k, 0)
+                              for k in tracker_after},
             "deferred_backup": backup is not None,
         })
         return backup
