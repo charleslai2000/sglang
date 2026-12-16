@@ -389,30 +389,63 @@ def _mapping_reconcile(cache, allocator):
         valid_v = torch.where(v2p > 0)[0]
         vphysical = v2p[valid_v]
         forward_ok = bool(torch.equal(p2v[vphysical], valid_v)) if vphysical.numel() else True
-        physical_values = band.ids.translate(
-            torch.tensor(sorted(slots[name]), dtype=torch.int64)
-        ) if slots[name] else torch.empty((0,), dtype=torch.int64)
+        # Full tree values are owner virtual token ids. SWA tree values are
+        # already physical window rows: UnifiedKVStorage.window_ids() performs
+        # that translation before publishing them to TreeCore.
+        if name == "full":
+            physical_values = band.ids.translate(
+                torch.tensor(sorted(slots[name]), dtype=torch.int64)
+            ) if slots[name] else torch.empty((0,), dtype=torch.int64)
+            value_id_space = "owner_virtual_token"
+        else:
+            physical_values = torch.tensor(
+                sorted(slots[name]), dtype=torch.int64
+            ) if slots[name] else torch.empty((0,), dtype=torch.int64)
+            value_id_space = "window_physical_row"
         mapped_refs = 0
         if value_refs[name]:
             refs = torch.tensor(value_refs[name], dtype=torch.int64)
-            virtual_units = refs // band.ids.unit_tokens
-            in_range = (virtual_units >= 0) & (
-                virtual_units < band.ids.virtual_to_physical.numel() - 1
-            )
-            mapped_refs = int(
-                (in_range & (band.ids.virtual_to_physical[virtual_units.clamp(
-                    min=0, max=band.ids.virtual_to_physical.numel() - 2
-                )] > 0)).sum().item()
-            )
+            if name == "full":
+                virtual_units = refs // band.ids.unit_tokens
+                in_range = (virtual_units >= 0) & (
+                    virtual_units < band.ids.virtual_to_physical.numel() - 1
+                )
+                mapped_refs = int(
+                    (in_range & (band.ids.virtual_to_physical[virtual_units.clamp(
+                        min=0, max=band.ids.virtual_to_physical.numel() - 2
+                    )] > 0)).sum().item()
+                )
+            else:
+                physical_units = refs // band.page_size
+                in_range = (physical_units > 0) & (
+                    physical_units < band.ids.physical_to_virtual.numel() - 1
+                )
+                mapped_refs = int(
+                    (in_range & (band.ids.physical_to_virtual[physical_units.clamp(
+                        min=0, max=band.ids.physical_to_virtual.numel() - 2
+                    )] > 0)).sum().item()
+                )
         unique_physical = set(int(x) for x in physical_values.tolist())
+        if name == "full":
+            mapped_unique_physical = unique_physical - {0}
+        else:
+            mapped_unique_physical = {
+                physical
+                for physical in unique_physical
+                if 0 < physical < p2v.numel() - 1 and int(p2v[physical]) > 0
+            }
         ledger = core.component_evictable_size(component) + core.component_protected_size(component)
         physical_mapping_count = int((p2v > 0).sum().item())
         result[name] = {
             "tree_value_refs": len(value_refs[name]),
-            "tree_unique_virtual_ids": len(slots[name]),
+            "tree_unique_component_ids": len(slots[name]),
+            "tree_value_id_space": value_id_space,
             "tree_unique_physical_ids_including_sink": len(unique_physical),
             "tree_unmapped_or_sink_value_refs": int((physical_values == 0).sum().item()),
-            "tree_unique_mapped_physical_ids": len(unique_physical - {0}),
+            "tree_unique_mapped_physical_ids": len(mapped_unique_physical),
+            "tree_unique_unmapped_component_ids": len(
+                unique_physical - mapped_unique_physical - {0}
+            ),
             "tree_mapped_value_refs": mapped_refs,
             "tree_unmapped_value_refs": len(value_refs[name]) - mapped_refs,
             "tree_value_min": min(value_refs[name]) if value_refs[name] else None,
