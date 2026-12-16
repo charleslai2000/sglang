@@ -688,6 +688,10 @@ def run_request(
         "round": item["round"],
         "prompt_len": len(tokens),
         "prompt_sha": item["prompt_sha"],
+        "oracle_same_client_tokens": item.get(
+            "oracle_same_client_tokens", item["oracle_tokens"]
+        ),
+        "oracle_cross_client_tokens": item.get("oracle_cross_client_tokens", 0),
         "oracle_tokens": item["oracle_tokens"],
         "full_hit_tokens": full_hit,
         "swa_branching_seqlen": swa_branch,
