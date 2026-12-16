@@ -102,21 +102,25 @@ def main():
     for name, rows in conditions.items():
         latest = {}
         round_rows = []
+        event_rows = []
         for item in rows:
             latest[item["client"]] = item
-            if item["client"] != 39:
+            is_round_boundary = item["client"] == 39
+            is_focus_send = 695 <= item["send_position"] <= 705
+            if not is_round_boundary and not is_focus_send:
                 continue
-            # M06 fixture order is client 0..39 within each round.
-            current_round = item["round"]
-            if len(latest) != 40 or any(v["round"] != current_round for v in latest.values()):
+            if len(latest) != 40:
                 continue
             finished = [v["prompt"] + v["output"][:-1] for v in latest.values()]
             endpoints = [v["prompt"] for v in latest.values()] + finished
             full_slots = full_trie_slots(finished)
             swa_slots = dual_window_union(endpoints, d.WINDOW)
             input_peak = max(len(v["prompt"]) for v in latest.values())
-            round_rows.append({
-                "round": current_round,
+            point = {
+                "send_position": item["send_position"], "client": item["client"],
+                "current_round": item["round"],
+                "latest_client_round_min": min(v["round"] for v in latest.values()),
+                "latest_client_round_max": max(v["round"] for v in latest.values()),
                 "full_finished_trie_unique_tokens": full_slots,
                 "dual_prompt_finished_swa_window_unique_tokens": swa_slots,
                 "max_single_prompt_extend_tokens": input_peak,
@@ -129,8 +133,12 @@ def main():
                     (full_slots + input_peak + d.OUTPUT_LEN) * FULL_BYTES_PER_TOKEN
                     + (swa_slots + min(d.WINDOW, input_peak + d.OUTPUT_LEN) + d.PAGE) * SWA_BYTES_PER_TOKEN
                 ),
-            })
-        output["conditions"][name] = round_rows
+            }
+            if is_round_boundary and point["latest_client_round_min"] == point["latest_client_round_max"]:
+                round_rows.append(point)
+            if is_focus_send:
+                event_rows.append(point)
+        output["conditions"][name] = {"rounds": round_rows, "send695_705": event_rows}
     args.out.parent.mkdir(parents=True, exist_ok=True)
     args.out.write_text(json.dumps(output, indent=2) + "\n")
     print(args.out)

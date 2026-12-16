@@ -350,6 +350,7 @@ def main():
     victim_diffs = []
     state = {"item": None, "req": None, "decode_retire_count": 0,
              "pre_request_used": None, "peak_used": None, "max_alloc_request": {}}
+    state["swa_cursor"] = None
     global_peak_used = {"full": 0, "swa": 0}
     victim_steps = []
     capacity_events = []
@@ -514,19 +515,46 @@ def main():
         lru = core.get_component_device_lru_node_ids(component_type)
         ranks = {node: rank for rank, node in enumerate(lru)}
         ledger_before = core.component_evictable_size(component_type)
-        tail_before = None
+        selected_before = None
+        selected_index = None
         if component_type == ComponentType.SWA and lru:
-            tail = lru[-1]
-            tail_before = {
-                "node_id": int(tail), "rank_mru0": len(lru) - 1,
-                "parent": int(core.get_parent_node_id(tail)),
-                "edge_len": len(core.get_node_token_ids(tail)),
-                "full": _slot_values(core, tail, ComponentType.FULL),
-                "swa": _slot_values(core, tail, ComponentType.SWA),
-                "full_lock": core.get_component_device_lock_ref(tail, ComponentType.FULL),
-                "swa_lock": core.get_component_device_lock_ref(tail, ComponentType.SWA),
-            }
+            cursor = state["swa_cursor"]
+            if cursor not in ranks:
+                cursor = None
+            if cursor is not None:
+                selected_index = ranks[cursor]
+                # The Rust SWA walker skips nodes locked on its own component.
+                while selected_index >= 0 and core.get_component_device_lock_ref(
+                    lru[selected_index], ComponentType.SWA
+                ) > 0:
+                    selected_index -= 1
+            else:
+                selected_index = len(lru) - 1
+                while selected_index >= 0 and core.get_component_device_lock_ref(
+                    lru[selected_index], ComponentType.SWA
+                ) > 0:
+                    selected_index -= 1
+            if selected_index >= 0:
+                selected = lru[selected_index]
+                selected_before = {
+                    "node_id": int(selected), "rank_mru0": selected_index,
+                    "parent": int(core.get_parent_node_id(selected)),
+                    "children": [int(x) for x in core.get_child_node_ids(selected)],
+                    "edge_len": len(core.get_node_token_ids(selected)),
+                    "full": _slot_values(core, selected, ComponentType.FULL),
+                    "swa": _slot_values(core, selected, ComponentType.SWA),
+                    "full_lock": core.get_component_device_lock_ref(selected, ComponentType.FULL),
+                    "swa_lock": core.get_component_device_lock_ref(selected, ComponentType.SWA),
+                    "effective_priority": {"policy": "lru", "rank_mru0": selected_index},
+                }
         result = real_evict_step(component_type, tracker)
+        if component_type == ComponentType.SWA and selected_index is not None:
+            if result.node_id is not None and int(result.node_id) != int(lru[selected_index]):
+                raise AssertionError(
+                    f"SWA cursor reconstruction disagrees with returned leaf: "
+                    f"{lru[selected_index]} != {result.node_id}"
+                )
+            state["swa_cursor"] = lru[selected_index - 1] if selected_index > 0 else None
         node_id = result.node_id
         candidate = None
         if node_id is not None and core.contains_node(node_id):
@@ -551,7 +579,7 @@ def main():
             "component_evictable_before": ledger_before,
             "component_evictable_after": core.component_evictable_size(component_type),
             "tracker_delta": {str(k): v for k, v in result.tracker.items()},
-            "swa_lru_tail_before": tail_before,
+            "swa_selected_before": selected_before,
         })
         return result
 
@@ -582,7 +610,13 @@ def main():
             ),
             # The frozen Inspector API does not expose Node::priority.
             "priority": "unavailable-in-frozen-inspector-api",
+            "effective_priority": {"policy": "lru", "rank_mru0": None},
         }
+        before["effective_priority"]["rank_mru0"] = (
+            before["full_lru_rank_mru0"]
+            if before["full_lru_rank_mru0"] is not None
+            else before["swa_lru_rank_mru0"]
+        )
         ledger_before = {
             str(ct): core.component_evictable_size(ct)
             for ct in (ComponentType.FULL, ComponentType.SWA)
@@ -612,6 +646,7 @@ def main():
         item = state["item"]
         if item is None:
             return original_evict_for_alloc(demand)
+        state["swa_cursor"] = None
         full_available_before = allocator.full_available_size()
         swa_available_before = allocator.swa_available_size()
         full_short = demand.full_tokens > full_available_before
