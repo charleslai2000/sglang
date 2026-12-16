@@ -169,7 +169,7 @@ def build_fixture() -> tuple[list[dict], list[dict]]:
                 "round": round_id,
                 "prompt": prompt,
                 "output": generated,
-                "fixed_history_output": fixed_history_output,
+                "fixed_history_output": fixed_history_outputs[client, round_id],
                 "prompt_sha": expected["sha"],
                 "oracle_tokens": 0
                 if round_id == 0
@@ -1121,6 +1121,17 @@ class T007BOracle(TestCase):
     def test_m06_generated_fixture_hashes_match_all_800_records(self):
         fixture, _ = build_fixture()
         self.assertEqual(len(fixture), CLIENTS * ROUNDS)
+        by_client_round = {(x["client"], x["round"]): x for x in fixture}
+        for client in range(CLIENTS):
+            for round_id in range(ROUNDS - 1):
+                current = by_client_round[client, round_id]
+                following = by_client_round[client, round_id + 1]
+                self.assertEqual(
+                    current["fixed_history_output"],
+                    following["prompt"][
+                        len(current["prompt"]):len(current["prompt"]) + OUTPUT_LEN
+                    ],
+                )
         self.assertEqual(
             sum(row["cache_output_differs_from_fixed_history"] for row in fixture),
             CLIENTS * ROUNDS,
