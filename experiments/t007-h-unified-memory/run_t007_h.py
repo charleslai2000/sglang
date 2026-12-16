@@ -1,0 +1,359 @@
+#!/usr/bin/env python3
+"""CPU replay using the upstream native unified arena and ChainAllocator."""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import importlib.util
+import json
+import os
+import sys
+from array import array
+from pathlib import Path
+from types import SimpleNamespace
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "python"))
+sys.path.insert(0, str(ROOT / "test/registered/unit/mem_cache"))
+os.environ["CUDA_VISIBLE_DEVICES"] = ""
+os.environ["SGLANG_EXPERIMENTAL_SWA_MATCH_END_MRU_SUPPRESSION"] = "1"
+
+import torch
+
+_d_spec = importlib.util.spec_from_file_location(
+    "t007_d_driver", ROOT / "experiments/t007-d-equal-budget/run_t007_d.py"
+)
+d = importlib.util.module_from_spec(_d_spec)
+sys.modules[_d_spec.name] = d
+_d_spec.loader.exec_module(d)
+
+from sglang.srt.mem_cache.cache_init_params import CacheInitParams
+from sglang.srt.mem_cache.kv.alloc.demand import KVDemand
+from sglang.srt.mem_cache.kv.build import build_kv_storage
+from sglang.srt.mem_cache.kv.decl import MHAGeometry, kv_layer_decls
+from sglang.srt.mem_cache.kv.plan import plan_kv_storage
+from sglang.srt.mem_cache.kv_cache_configurator import KVCacheConfigurator
+from sglang.srt.mem_cache.unified_cache.component_type import ComponentType
+from sglang.srt.mem_cache.unified_radix_cache import UnifiedRadixCache
+from sglang.srt.runtime_context import get_schedule
+from sglang.test.unified_allocator_fixtures import (
+    setup_allocator_context,
+    storage_parts,
+    storage_tree_slots,
+)
+
+BYTE_BUDGET = 15_917_293_568
+FULL_BPT = 8_192
+SWA_BPT = 163_840
+PAGE = 1
+WINDOW = 1_023
+CHUNK = 2_048
+CLIENTS = 40
+CONTEXT = 32_768
+M06_HASHES = d.M06_HASHES
+RUN_ROOT = Path("/data/tmp/T007/T007-H-20261216")
+
+
+def _production_plan():
+    config = json.loads(d.MODEL_CONFIG.read_text())
+    full_ids = [i for i, kind in enumerate(config["layer_types"]) if kind == "full_attention"]
+    swa_ids = [i for i, kind in enumerate(config["layer_types"]) if kind == "sliding_attention"]
+    dtype = torch.float8_e5m2
+    full_geometry = MHAGeometry(
+        head_num=config["num_key_value_heads"],
+        head_dim=config["head_dim"],
+        v_head_dim=config["v_head_dim"],
+        kv_cache_dtype=dtype,
+    )
+    swa_geometry = MHAGeometry(
+        head_num=config["swa_num_key_value_heads"],
+        head_dim=config["swa_head_dim"],
+        v_head_dim=config["swa_v_head_dim"],
+        kv_cache_dtype=dtype,
+    )
+    decls = kv_layer_decls(
+        full_layer_ids=full_ids,
+        full_geometry=full_geometry,
+        window_layer_ids=swa_ids,
+        window_geometry=swa_geometry,
+        window=WINDOW,
+    )
+    plan = plan_kv_storage(decls, page_size=PAGE)
+    if plan.owner().spec.entry_bytes() != FULL_BPT:
+        raise AssertionError(f"Full geometry is {plan.owner().spec.entry_bytes()} B/token")
+    window = plan.primary_window()
+    if window is None or window.spec.entry_bytes() != SWA_BPT:
+        raise AssertionError(
+            f"SWA geometry is {None if window is None else window.spec.entry_bytes()} B/token"
+        )
+    return config, plan
+
+
+def build_native_cache(budget_bytes: int = BYTE_BUDGET):
+    if torch.cuda.is_available():
+        raise RuntimeError("T007-H must run with CUDA hidden")
+    setup_allocator_context()
+    config, plan = _production_plan()
+
+    # Use the exact upstream production budget adapter over the production plan.
+    # The 40-row override is the experiment's concurrent request-table contract.
+    cfg = SimpleNamespace(
+        _unified_plan=plan,
+        _unified_sized=None,
+        _unified_window_and_state=lambda: (True, False),
+        _unified_request_rows=lambda **kwargs: (0, 0),
+        _apply_token_constraints=lambda tokens: tokens,
+        model_config=SimpleNamespace(context_len=CONTEXT, sliding_window_size=WINDOW),
+        attn_dp_size=1,
+        is_draft_worker=False,
+    )
+    with get_schedule().override(max_running_requests=CLIENTS):
+        pool_config = KVCacheConfigurator._unified_config_from_budget(cfg, budget_bytes)
+    sized = cfg._unified_sized
+    if sized.total_bytes + sized.fixed_bytes != budget_bytes:
+        raise AssertionError(
+            f"sized arena+fixed={sized.total_bytes + sized.fixed_bytes}, budget={budget_bytes}"
+        )
+    # Use the production storage constructor with the production sized plan.
+    from sglang.srt.mem_cache.kv.build import UnifiedBuildContext
+
+    ctx = UnifiedBuildContext(
+        device="cpu",
+        start_layer=0,
+        end_layer=len(config["layer_types"]),
+        enable_memory_saver=False,
+        need_sort=False,
+        lazy_compaction=True,
+        head_num=config["num_key_value_heads"],
+        head_dim=config["head_dim"],
+        max_num_reqs=CLIENTS,
+        model_context_len=CONTEXT,
+        req_to_token_headroom=0,
+        disable_overlap_schedule=True,
+    )
+    storage = build_kv_storage(plan, sized, ctx)
+    bundle = storage_parts(storage)
+    allocator = bundle.token_to_kv_pool_allocator
+    # Keep the production storage sub-pool name (window_1023) so the cache maps
+    # the tree slot to the native window Band and its shared page mappings.
+    slots = storage_tree_slots(storage, window=WINDOW)
+    d._register_inspector()
+    cache = UnifiedRadixCache(
+        CacheInitParams(
+            disable=False,
+            enable_session_radix_cache=False,
+            req_to_token_pool=bundle.req_to_token_pool,
+            token_to_kv_pool_allocator=allocator,
+            page_size=PAGE,
+            sliding_window_size=WINDOW,
+            tree_slots=slots,
+            eviction_policy="lru",
+            tree_core_backend="t007_d_rust_inspector",
+        )
+    )
+    if type(allocator).__name__ != "ChainAllocator":
+        raise AssertionError(f"native allocator missing: {type(allocator).__name__}")
+    if type(allocator.arena).__name__ != "KVArena":
+        raise AssertionError(f"native arena missing: {type(allocator.arena).__name__}")
+    window_component = next(c for c in cache.components if c != ComponentType.FULL)
+    # D/F lifecycle helpers are written against the static SWA component name;
+    # route that observation-only name to the production plan's sole SWA slot.
+    d.ComponentType = SimpleNamespace(FULL=ComponentType.FULL, SWA=window_component)
+    if cache.page_size != PAGE or cache.components[window_component].slot.window != WINDOW:
+        raise AssertionError("native cache page/window configuration mismatch")
+    retained_windows = dict(cache.window_lengths())
+    if WINDOW not in retained_windows.values():
+        raise AssertionError(f"native retained window mismatch: {cache.window_lengths()}")
+    if allocator.verify_byte_accounting():
+        raise AssertionError(allocator.verify_byte_accounting())
+    return cache, allocator, {
+        "upstream_commit": "168f85b3a1d85935da845cef2dd7fdd777329db1",
+        "pool_configurator": "KVCacheConfigurator._unified_config_from_budget",
+        "sizing": str(sized),
+        "pool_config": str(pool_config),
+        "arena_bytes": allocator.arena.total_bytes,
+        "fixed_bytes": sized.fixed_bytes,
+        "budget_bytes": budget_bytes,
+        "budget_reconciles_exactly": allocator.arena.total_bytes + sized.fixed_bytes == budget_bytes,
+        "full_entry_bytes": allocator.full_attn_allocator.entry_bytes,
+        "swa_entry_bytes": allocator.swa_attn_allocator.entry_bytes,
+        "full_target_tokens": sized.full_tokens,
+        "swa_target_tokens": sized.window_tokens,
+        "full_cap_tokens": sized.full_cap_tokens,
+        "allocator_class": type(allocator).__name__,
+        "arena_class": type(allocator.arena).__name__,
+        "cache_class": type(cache).__name__,
+        "tree_core_class": type(cache.tree_core).__name__,
+        "retained_windows": retained_windows,
+        "members": [
+            {
+                "name": band.sub_pool_name,
+                "entry_bytes": band.entry_bytes,
+                "physical_pages": band.num_pages,
+                "allocated": band.allocated_count(),
+            }
+            for band in allocator.members
+        ],
+        "mru_suppression": os.environ.get(
+            "SGLANG_EXPERIMENTAL_SWA_MATCH_END_MRU_SUPPRESSION"
+        ),
+    }
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--condition", choices=("E", "F"), required=True)
+    parser.add_argument("--limit", type=int, default=800)
+    parser.add_argument("--out", type=Path)
+    parser.add_argument("--preflight-budget", type=int)
+    args = parser.parse_args()
+    if args.preflight_budget is not None:
+        cache, allocator, runtime = build_native_cache(args.preflight_budget)
+        print(json.dumps({
+            "native_build_preflight": runtime,
+            "joint_available_tokens_observer": allocator.available_size(),
+            "accounting_errors": allocator.verify_byte_accounting(),
+        }, indent=2))
+        return
+    out = args.out or (RUN_ROOT / args.condition)
+    out.mkdir(parents=True, exist_ok=True)
+    raw_fixture, order = d.build_fixture()
+    fixture = d.prepare_history_fixture(
+        raw_fixture,
+        continuous_history=args.condition == "F",
+        checkpoint_on_finish=True,
+    )
+    if args.limit != 800:
+        fixture = fixture[: args.limit]
+    if len(fixture) != args.limit:
+        raise AssertionError(f"fixture count {len(fixture)} != requested {args.limit}")
+    cache, allocator, runtime = build_native_cache()
+    binary = Path(cache.tree_core._bindings.__file__).resolve()
+    runtime["rust_binary"] = str(binary)
+    runtime["rust_binary_sha256"] = hashlib.sha256(binary.read_bytes()).hexdigest()
+    runtime["fixture_order_records"] = len(order)
+    runtime["fixture_records"] = len(fixture)
+    runtime["fixture_condition"] = args.condition
+
+    # Compare request identity to the frozen D cell with exact cardinality and
+    # indexed keys; no zip truncation can hide omissions or reordered records.
+    frozen_path = Path("/data/tmp/T007/T007-D-20261216/cells") / (
+        "fixed-52480/fixed-52480.json"
+        if args.condition == "E"
+        else "continuous-52480/continuous-52480.json"
+    )
+    frozen = json.loads(frozen_path.read_text())["requests"]
+    if len(frozen) != 800 or len(fixture) != 800:
+        raise AssertionError(f"expected 800 frozen and candidate fixture rows: {len(frozen)}, {len(fixture)}")
+    expected = [
+        (row["send_position"], row["client"], row["round"], row["prompt_sha"])
+        for row in frozen
+    ]
+    actual = [
+        (row["send_position"], row["client"], row["round"], row["prompt_sha"])
+        for row in fixture
+    ]
+    if actual != expected:
+        raise AssertionError("candidate 800 request identities/hashes differ from frozen T007-D")
+
+    events = []
+    state = {"item": None}
+    original_reclaim = cache.reclaim_jointly
+
+    def reclaim(demand):
+        before = {
+            "send_position": None if state["item"] is None else state["item"]["send_position"],
+            "demand": {"full_tokens": demand.full_tokens, "window_tokens": dict(demand.window_tokens)},
+            "fits_before": allocator.ensure_capacity(demand),
+            "arena_bytes": allocator.arena.total_bytes,
+            "allocated_before": {b.sub_pool_name: b.allocated_count() for b in allocator.members},
+        }
+        result = original_reclaim(demand)
+        before.update({
+            "fits_after": allocator.ensure_capacity(demand),
+            "reclaim_result": repr(result),
+            "allocated_after": {b.sub_pool_name: b.allocated_count() for b in allocator.members},
+            "accounting_errors": allocator.verify_byte_accounting(),
+        })
+        events.append(before)
+        return result
+
+    cache.reclaim_jointly = reclaim
+    rows = []
+    previous = {}
+    for item in fixture:
+        state["item"] = item
+        prior = previous.get(item["client"])
+        row = d.run_request(
+            cache,
+            allocator,
+            item,
+            [],
+            prior_node_id=prior["match_node_id"] if prior else None,
+            prior_prompt_node_id=prior["prompt_node_id"] if prior else None,
+            checkpoint_on_finish=True,
+        )
+        if row["prefix_len_after_req_init"] != row["joint_prefix_tokens"]:
+            raise AssertionError(f"Req/Rust joint prefix mismatch send={item['send_position']}")
+        if row["full_hit_tokens"] > row["oracle_tokens"] or row["joint_prefix_tokens"] > row["oracle_tokens"]:
+            raise AssertionError(f"cache hit exceeds Oracle send={item['send_position']}")
+        ledger_errors = allocator.verify_byte_accounting()
+        if ledger_errors:
+            raise AssertionError(f"post-release native byte ledger send={item['send_position']}: {ledger_errors}")
+        if row["lock_returned_after_release"] is not True or row["decode_owned_tokens_after_release"] != 0:
+            raise AssertionError(f"request resource ownership leaked send={item['send_position']}")
+        row["oracle_fraction"] = row["joint_prefix_tokens"] / max(1, row["oracle_tokens"])
+        row["joint_input_fraction"] = row["joint_prefix_tokens"] / max(1, row["prompt_len"])
+        previous[item["client"]] = {
+            "match_node_id": row["finish_node_id"],
+            "prompt_node_id": row["prompt_node_id"],
+        }
+        rows.append({
+            key: row.get(key)
+            for key in (
+                "send_position", "client", "round", "prompt_len", "prompt_sha",
+                "oracle_tokens", "oracle_same_client_tokens", "oracle_cross_client_tokens",
+                "full_hit_tokens", "joint_prefix_tokens", "oracle_fraction", "joint_input_fraction",
+                "full_evicted_since_prior", "swa_evicted_since_prior",
+                "decode_owned_tokens_after_release", "lock_returned_after_release",
+            )
+        })
+    cache.tree_core.sanity_check([], [])
+    if len(rows) != 800:
+        raise AssertionError(f"incomplete requests: {len(rows)}/800")
+    result = {
+        "condition": args.condition,
+        "request_count": len(rows),
+        "runtime": runtime,
+        "rounds": [
+            {
+                "round": round_id,
+                "requests": sum(row["round"] == round_id for row in rows),
+                "oracle": sum(row["oracle_tokens"] for row in rows if row["round"] == round_id),
+                "full_hit": sum(row["full_hit_tokens"] for row in rows if row["round"] == round_id),
+                "joint_hit": sum(row["joint_prefix_tokens"] for row in rows if row["round"] == round_id),
+            }
+            for round_id in range(20)
+        ],
+        "summary": {
+            "oracle_tokens": sum(row["oracle_tokens"] for row in rows),
+            "full_hit_tokens": sum(row["full_hit_tokens"] for row in rows),
+            "joint_hit_tokens": sum(row["joint_prefix_tokens"] for row in rows),
+            "joint_oracle": sum(row["joint_prefix_tokens"] for row in rows) / max(1, sum(row["oracle_tokens"] for row in rows)),
+            "joint_input": sum(row["joint_prefix_tokens"] for row in rows) / max(1, sum(row["prompt_len"] for row in rows)),
+            "first_joint_miss": next((row for row in rows if row["joint_prefix_tokens"] < row["oracle_tokens"]), None),
+            "first_full_miss": next((row for row in rows if row["full_hit_tokens"] < row["oracle_tokens"]), None),
+        },
+        "requests": rows,
+        "native_reclaims": events,
+        "allocator_accounting_errors_final": allocator.verify_byte_accounting(),
+    }
+    result_path = out / f"{args.condition}-unified-memory.json"
+    result_path.write_text(json.dumps(result, indent=2) + "\n")
+    (out / "runtime.json").write_text(json.dumps(runtime, indent=2) + "\n")
+    print(json.dumps({"result": str(result_path), "summary": result["summary"], "runtime": runtime}, indent=2))
+
+
+if __name__ == "__main__":
+    main()
