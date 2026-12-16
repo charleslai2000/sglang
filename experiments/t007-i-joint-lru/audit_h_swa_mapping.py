@@ -119,13 +119,22 @@ def main():
         read_map = allocator.id_spaces()[swa_band.sub_pool_name].read_v2p
         runtime_rows = tail if read_map is None else read_map[tail]
         p2v = swa_band.ids.physical_to_virtual.to(torch.int64)
+        full_rows = full_band.ids.translate(owner_ids)
+        full_p2v = full_band.ids.physical_to_virtual.to(torch.int64)
         inverse_ok = (
             bool(torch.equal(p2v[storage_rows], tail)) if count else True
+        )
+        full_inverse_ok = (
+            bool(torch.equal(full_p2v[full_rows], owner_ids))
+            if len(owner_ids)
+            else True
         )
         row = {
             "send_position": active_send["position"],
             "joint_owner_prefix_tokens": len(owner_ids),
             "window_owner_ids_checked": count,
+            "full_owner_rows_all_mapped": bool((full_rows > 0).all().item()) if len(owner_ids) else True,
+            "full_p2v_inverse_matches_owner": full_inverse_ok,
             "storage_current_rows_all_mapped": bool((storage_rows > 0).all().item()) if count else True,
             "runtime_read_rows_all_mapped": bool((runtime_rows > 0).all().item()) if count else True,
             "runtime_read_rows_equal_storage_current_rows": bool(torch.equal(runtime_rows, storage_rows)),
@@ -134,6 +143,8 @@ def main():
             "current_swa_read_rows_sha256": hashlib.sha256(storage_rows.cpu().numpy().tobytes()).hexdigest(),
         }
         if not all(row[k] for k in (
+            "full_owner_rows_all_mapped",
+            "full_p2v_inverse_matches_owner",
             "storage_current_rows_all_mapped",
             "runtime_read_rows_all_mapped",
             "runtime_read_rows_equal_storage_current_rows",

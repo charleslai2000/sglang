@@ -80,7 +80,9 @@ def main():
         )
         actual_reads = result["actual_swa_read_mapping_checks"]
         actual_reads_ok = len(actual_reads) == 800 and all(
-            event["storage_rows_all_mapped"]
+            event["full_owner_rows_all_mapped"]
+            and event["full_p2v_inverse_matches_owner"]
+            and event["storage_rows_all_mapped"]
             and event["runtime_read_rows_all_mapped"]
             and event["runtime_read_rows_equal_storage_mapping"]
             and event["current_swa_p2v_inverse_matches_owner"]

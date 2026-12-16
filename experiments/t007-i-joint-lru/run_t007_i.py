@@ -249,17 +249,27 @@ def run_two_round_oracle(condition: str, budget_bytes: int) -> dict:
         read_map = allocator.id_spaces()[window].read_v2p
         runtime_rows = tail if read_map is None else read_map[tail]
         p2v = allocator.swa_attn_allocator.ids.physical_to_virtual.to(torch.int64)
+        full_physical = allocator.full_attn_allocator.ids.translate(owner_ids)
+        full_p2v = allocator.full_attn_allocator.ids.physical_to_virtual.to(torch.int64)
         inverse_ok = bool(torch.equal(p2v[storage_rows], tail)) if count else True
+        full_inverse_ok = (
+            bool(torch.equal(full_p2v[full_physical], owner_ids))
+            if len(owner_ids)
+            else True
+        )
         check = {
             "owner_tokens": len(owner_ids),
             "window_tokens_checked": count,
+            "full_owner_rows_mapped": bool((full_physical > 0).all().item()) if len(owner_ids) else True,
+            "full_p2v_matches_owner": full_inverse_ok,
             "storage_rows_mapped": bool((storage_rows > 0).all().item()) if count else True,
             "read_rows_mapped": bool((runtime_rows > 0).all().item()) if count else True,
             "read_rows_match_storage": bool(torch.equal(runtime_rows, storage_rows)),
             "p2v_matches_owner": inverse_ok,
         }
         if not all(check[key] for key in (
-            "storage_rows_mapped", "read_rows_mapped", "read_rows_match_storage", "p2v_matches_owner"
+            "full_owner_rows_mapped", "full_p2v_matches_owner", "storage_rows_mapped",
+            "read_rows_mapped", "read_rows_match_storage", "p2v_matches_owner"
         )):
             raise AssertionError(f"preflight actual SWA read mapping invalid: {check}")
         mapping_checks.append(check)
@@ -906,11 +916,20 @@ def main():
         read_map = allocator.id_spaces()[window].read_mapping()
         runtime_rows = tail if read_map is None else read_map[tail]
         p2v = allocator.swa_attn_allocator.ids.physical_to_virtual.to(torch.int64)
+        full_physical = allocator.full_attn_allocator.ids.translate(owner_ids)
+        full_p2v = allocator.full_attn_allocator.ids.physical_to_virtual.to(torch.int64)
         inverse_ok = bool(torch.equal(p2v[current_rows], tail)) if count else True
+        full_inverse_ok = (
+            bool(torch.equal(full_p2v[full_physical], owner_ids))
+            if len(owner_ids)
+            else True
+        )
         record = {
             "send_position": None if state["item"] is None else state["item"]["send_position"],
             "joint_owner_prefix_tokens": len(owner_ids),
             "window_owner_ids_checked": count,
+            "full_owner_rows_all_mapped": bool((full_physical > 0).all().item()) if len(owner_ids) else True,
+            "full_p2v_inverse_matches_owner": full_inverse_ok,
             "storage_rows_all_mapped": bool((current_rows > 0).all().item()) if count else True,
             "runtime_read_rows_all_mapped": bool((runtime_rows > 0).all().item()) if count else True,
             "runtime_read_rows_equal_storage_mapping": bool(torch.equal(runtime_rows, current_rows)),
@@ -919,6 +938,8 @@ def main():
             "read_rows_sha256": hashlib.sha256(current_rows.cpu().numpy().tobytes()).hexdigest(),
         }
         if not all(record[name] for name in (
+            "full_owner_rows_all_mapped",
+            "full_p2v_inverse_matches_owner",
             "storage_rows_all_mapped",
             "runtime_read_rows_all_mapped",
             "runtime_read_rows_equal_storage_mapping",
