@@ -637,8 +637,8 @@ def _actual_swa_mapping_audit(cache, allocator):
         "stale_tree_row_markers_vs_current_mapping": stale_markers,
         "unmapped_stored_row_markers": unmapped_markers,
         "unique_stale_tree_rows": len(stale_unique_rows),
-        "actual_owner_based_read_mapping_failures": actual_read_failures,
-        "actual_read_mapping_valid": actual_read_failures == 0,
+        "all_live_tree_ref_owner_mapping_failures": actual_read_failures,
+        "all_pairable_live_tree_refs_have_current_owner_mapping": actual_read_failures == 0,
         "unpairable_tree_metadata_requires_separate_owner_path_evidence": unpairable_refs > 0,
         "examples": examples,
     }

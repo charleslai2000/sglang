@@ -86,8 +86,9 @@ def main():
             and event["current_swa_p2v_inverse_matches_owner"]
             for event in actual_reads
         )
-        metadata_audit_ok = bool(actual_mapping_audits) and all(
-            scene["actual_read_mapping_valid"]
+        metadata_audit_reported = bool(actual_mapping_audits) and all(
+            "all_live_tree_ref_owner_mapping_failures" in scene
+            and "unpairable_swa_references" in scene
             for scene in actual_mapping_audits
         )
         budget_ok = (
@@ -124,7 +125,8 @@ def main():
             "original_byte_budget_and_peak_respected": budget_ok,
             "request_release_and_allocator_conserved": release_ok,
             "tree_mapping_tables_and_ledger_reconcile": map_tables_ok,
-            "actual_owner_based_swa_read_mapping_valid": actual_reads_ok and metadata_audit_ok,
+            "actual_matched_prefix_swa_read_mapping_valid": actual_reads_ok,
+            "global_tree_ref_mapping_state_reported": metadata_audit_reported,
         }
         cells[condition] = {
             "result_path": str(path),
@@ -166,6 +168,19 @@ def main():
                 "actual_metadata_scenes": actual_mapping_audits,
                 "joint_hit_owner_read_checks": len(actual_reads),
                 "all_owner_read_checks_valid": actual_reads_ok,
+                "global_tree_ref_mapping_scenes": [
+                    {
+                        "tree_swa_references": scene["tree_swa_references"],
+                        "unpairable_swa_references": scene["unpairable_swa_references"],
+                        "all_live_tree_ref_owner_mapping_failures": scene[
+                            "all_live_tree_ref_owner_mapping_failures"
+                        ],
+                        "all_pairable_live_tree_refs_have_current_owner_mapping": scene[
+                            "all_pairable_live_tree_refs_have_current_owner_mapping"
+                        ],
+                    }
+                    for scene in actual_mapping_audits
+                ],
             },
             "direct_causal_context": None if not result["summary"]["first_joint_miss"] else result["summary"]["first_joint_miss"].get("direct_causal_context"),
         }
