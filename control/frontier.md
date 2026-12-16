@@ -1,9 +1,9 @@
 # Frontier
 
-## sglang-1.0-gemma4-12b-t007-f-matchend-mru
-- T007-F SWA MatchEnd MRU refresh and multi-round prefix reuse — ACTIVE: first WIP evidence correction confirms E/F interval=128 hit fields equal original (43/43); corrected send41 as-of-window leaf candidates are 510 E / 255 F pre-lock, not 9,945 / 9,690. Default-off Rust candidate and paired CPU validation remain.
-  - task: `control/sglang-1.0-gemma4-12b-t007-f-matchend-mru/tasks/T007-F-matchend-mru.md`
-  - evidence: `/data/tmp/T007/T007-F-20261216/`
+## sglang-1.0-gemma4-12b-t007-g-full-capacity
+- T007-G Full capacity pressure and continuous joint misses — ACTIVE: reuse frozen T007-F ON interval=128 evidence; directly attribute send695–705 eviction and run the Full-only capacity counterfactual.
+  - task: `control/sglang-1.0-gemma4-12b-t007-g-full-capacity/tasks/T007-G-full-capacity.md`
+  - evidence: `/data/tmp/T007/T007-G-20261216/`
 
 ## sglang-1.0-gemma4-12b-t007-e-swa-window-reclamation
 - T007-E SWA effective-window retention and reclaimable capacity — COMPLETE WITH EVIDENCE LIMITS (2026-12-16): send41 SWA-LRU internal tombstones erase unlocked c02 endpoint windows; send42 retains Full but joint hit is zero. Serial CPU E/F and interval=128 sensitivity replays agree; concurrent Scheduler attribution remains outside evidence.
