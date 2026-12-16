@@ -19,7 +19,7 @@ Determine how continuous generated history and prompt-only finished release chan
 - [ ] One Markdown under `/data/tmp/T007/` contains results, R1-relative full diff, commit/tag, and remote status.
 
 ## Result
-The CPU driver correctness suite passed 5 tests. The release semantic gate directly observed the prompt values retained, 255 decode-owned tokens released, no Full-trie prefix beyond the prompt, and lock/request-row return. Two early attempts caught the stale fixed-history field and missing per-request oracle split; both are fixed and the suite passes. The bounded B/C/D retry is running at `34ec519d0b`; A will reuse the frozen R1 D output without rerun.
+The CPU driver correctness suite passed 5 tests. The release semantic gate directly observed the prompt values retained, 255 decode-owned tokens released, no Full-trie prefix beyond the prompt, and lock/request-row return. Two early attempts caught the stale fixed-history field and missing per-request oracle split; both are fixed and the suite passes. B completed 800 requests: Oracle union 9,727,247, Full/joint hits 9,533,447/16, Full/SWA evictions 202,980/5,948,628, first SWA shortfall send32. C is still running; D and A reconciliation remain.
 
 ## Remaining
 - Finish and audit B/C/D matrix artifacts, first mismatch and capacity/occupancy classification.
