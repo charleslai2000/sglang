@@ -292,6 +292,11 @@ def main():
                         "stale_swa_refs_against_current_mapping": len(current_stale_refs),
                         "unique_stale_tree_rows": len({x["tree_swa_physical_row"] for x in current_stale_refs}),
                         "stale_tree_rows_unmapped_now": sum(not x["tree_row_is_mapped"] for x in current_stale_refs),
+                        "unique_stale_tree_rows_unmapped_now": len({
+                            x["tree_swa_physical_row"]
+                            for x in current_stale_refs
+                            if not x["tree_row_is_mapped"]
+                        }),
                         "stale_rows_with_direct_pack_evidence": sum("causal_device_pack" in x for x in current_stale_refs),
                         "current_owner_rows_match_runtime_read_table": all(
                             x["current_swa_v2p_row"] == x["runtime_read_table_row"] for x in current_stale_refs
@@ -315,6 +320,31 @@ def main():
         swa_band.pack_on_device = original_pack
         cache.prefix_device_indices = original_prefix_indices
 
+    frozen_send = next(
+        row
+        for row in frozen_h["requests"]
+        if row["send_position"] == args.through_send
+    )
+    frozen_swa = frozen_send["mapping_reconciliation"]["swa"]
+    frozen_swa_counts = {
+        "tree_value_refs": frozen_swa["tree_value_refs"],
+        "tree_unique_component_ids": frozen_swa["tree_unique_component_ids"],
+        "tree_unmapped_value_refs": frozen_swa["tree_unmapped_value_refs"],
+        "tree_unique_unmapped_component_ids": frozen_swa[
+            "tree_unique_unmapped_component_ids"
+        ],
+    }
+    replay_swa_counts = {
+        "tree_value_refs": focused["tree_reference_counts"]["swa_refs"],
+        "tree_unique_component_ids": focused["tree_reference_counts"]["swa_unique_rows"],
+        "tree_unmapped_value_refs": focused["tree_reference_counts"][
+            "stale_tree_rows_unmapped_now"
+        ],
+        "tree_unique_unmapped_component_ids": focused["tree_reference_counts"][
+            "unique_stale_tree_rows_unmapped_now"
+        ],
+    }
+
     result = {
         "source_baseline": "db930079c46c154c83c5a13b2e777c41e34f2486",
         "source_driver": str(H_PATH),
@@ -325,6 +355,9 @@ def main():
         "rust_binary": str(binary),
         "rust_binary_sha256": binary_sha256,
         "matches_frozen_h_inspector": binary_sha256 == expected_binary_sha256,
+        "frozen_h_send559_swa_counts": frozen_swa_counts,
+        "replay_send559_swa_counts": replay_swa_counts,
+        "replay_swa_counts_match_frozen_h": replay_swa_counts == frozen_swa_counts,
         "focused_scene": focused,
         "swa_device_pack_calls": len(pack_events),
         "swa_device_pack_tree_ref_mapping_changes": sum(e["tree_ref_mapping_change_count"] for e in pack_events),
