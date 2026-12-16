@@ -640,7 +640,10 @@ def run_request(
     req.finished_len = len(generated)
     req.finished_output = True
     decode_owned_tokens_before_release = max(
-        0, req.kv.owned_kv_len() - req.kv.cache_protected_len
+        0, req.owned_kv_len() - req.kv.cache_protected_len
+    )
+    allocated_decode_tokens_before_release = max(
+        0, req.kv.kv_allocated_len - req.kv.cache_protected_len
     )
     pool_after_decode_before_release = pool_snapshot(cache, allocator)
     prompt_state_before_release = node_snapshot(cache, prompt_node_id)
@@ -651,6 +654,9 @@ def run_request(
     if req.lock is not None or req.kv.holds_kv:
         raise AssertionError("request release did not return row and lock")
     pool_after_release = pool_snapshot(cache, allocator)
+    decode_owned_tokens_after_release = max(
+        0, req.kv.kv_allocated_len - req.kv.cache_protected_len
+    )
     prompt_state_after_release = node_snapshot(cache, prompt_node_id)
     if not checkpoint_on_finish:
         if not prompt_state_after_release.get("present"):
@@ -689,6 +695,8 @@ def run_request(
         "prompt_path_after_release": path_snapshot(cache, prompt_node_id),
         "checkpoint_on_finish": checkpoint_on_finish,
         "decode_owned_tokens_before_release": decode_owned_tokens_before_release,
+        "allocated_decode_tokens_before_release": allocated_decode_tokens_before_release,
+        "decode_owned_tokens_after_release": decode_owned_tokens_after_release,
         "pool_after_prompt_checkpoint": pool_after_prompt_checkpoint,
         "pool_after_decode_before_release": pool_after_decode_before_release,
         "pool_after_release": pool_after_release,
@@ -818,9 +826,9 @@ def run_condition(
         )
         actual_evicted = first_swa_reclaim["window_evicted"]["swa"]
         if first_swa_reclaim["swa_shortfall"] != expected_shortfall:
-            raise AssertionError("SWA send-32 shortfall arithmetic does not reconcile")
+            raise AssertionError("SWA first-shortfall arithmetic does not reconcile")
         if actual_evicted < expected_shortfall:
-            raise AssertionError("SWA send-32 eviction did not cover measured shortfall")
+            raise AssertionError("SWA eviction did not cover measured shortfall")
         if "retained_branch_occupancy_before_first_swa_shortfall" not in first_swa_reclaim:
             raise AssertionError("missing pre-reclaim Inspector branch occupancy snapshot")
     cache.tree_core.sanity_check([], [])
@@ -841,6 +849,21 @@ def run_condition(
                 "full_hit_tokens": sum(row["full_hit_tokens"] for row in rows),
                 "joint_reusable_tokens": joint,
                 "joint_vs_unique_oracle_rate": joint / max(1, oracle_union),
+                "accepted_match_swa_contiguous_valid_tokens": sum(
+                    row["accepted_match_swa_contiguous_valid_tokens"]
+                    for row in rows
+                ),
+                "full_hit_endpoint_swa_valid_tokens": sum(
+                    row["full_hit_endpoint_swa_valid_tokens"] for row in rows
+                ),
+                "same_client_oracle_to_full_endpoint_swa_gap": sum(
+                    max(
+                        0,
+                        min(row["oracle_same_client_tokens"], WINDOW)
+                        - min(row["full_hit_endpoint_swa_valid_tokens"], WINDOW),
+                    )
+                    for row in rows
+                ),
                 "full_evicted_tokens": sum(
                     row["full_evicted_since_prior"] for row in rows
                 ),
@@ -849,6 +872,23 @@ def run_condition(
                 ),
                 "decode_owned_tokens_before_release": sum(
                     row["decode_owned_tokens_before_release"]
+                    for row in rows
+                    if not checkpoint_on_finish
+                ),
+                "decode_owned_tokens_after_release": sum(
+                    row["decode_owned_tokens_after_release"]
+                    for row in rows
+                    if not checkpoint_on_finish
+                ),
+                "decode_pool_slots_returned_on_release_full": sum(
+                    row["pool_after_release"]["full_available"]
+                    - row["pool_after_decode_before_release"]["full_available"]
+                    for row in rows
+                    if not checkpoint_on_finish
+                ),
+                "decode_pool_slots_returned_on_release_swa": sum(
+                    row["pool_after_release"]["swa_available"]
+                    - row["pool_after_decode_before_release"]["swa_available"]
                     for row in rows
                     if not checkpoint_on_finish
                 ),
@@ -870,6 +910,11 @@ def run_condition(
         "full_evicted_since_prior",
         "swa_evicted_since_prior",
         "decode_owned_tokens_before_release",
+        "allocated_decode_tokens_before_release",
+        "decode_owned_tokens_after_release",
+        "accepted_match_swa_contiguous_valid_tokens",
+        "pool_after_decode_before_release",
+        "pool_after_release",
         "same_client_oracle_fraction",
         "oracle_fraction",
     )
@@ -917,6 +962,9 @@ def run_condition(
         "swa_evicted_tokens": sum(
             sum(e["window_evicted"].values()) for e in evictions
         ),
+        "retained_branch_occupancy_end": retained_prompt_generated_occupancy(
+            cache, fixture
+        ),
         "first_failure": first_failure,
         "first_capacity_shortfall": next(
             (
@@ -940,6 +988,90 @@ def run_condition(
         ),
     }
     return summary
+
+
+def summarize_reused_r1_d(fixture: list[dict], source: Path) -> dict:
+    """Reconcile fixed-history/native-checkpoint A from immutable R1 D artifacts."""
+    r1 = json.loads(source.read_text())
+    old_rows = r1["requests"]
+    if len(old_rows) != CLIENTS * ROUNDS:
+        raise AssertionError(f"R1 D has {len(old_rows)} requests, expected 800")
+    oracle_fixture = prepare_history_fixture(
+        fixture, continuous_history=False, checkpoint_on_finish=True
+    )
+    oracle_by_send = {item["send_position"]: item for item in oracle_fixture}
+    compact = []
+    for old in old_rows:
+        item = oracle_by_send[old["send_position"]]
+        compact.append(
+            {
+                "send_position": old["send_position"],
+                "client": old["client"],
+                "round": old["round"],
+                "prompt_len": old["prompt_len"],
+                "prompt_sha": old["prompt_sha"],
+                "oracle_same_client_tokens": item["oracle_same_client_tokens"],
+                "oracle_cross_client_tokens": item["oracle_cross_client_tokens"],
+                "oracle_tokens": item["oracle_tokens"],
+                "full_hit_tokens": old["full_hit_tokens"],
+                "joint_prefix_tokens": old["joint_prefix_tokens"],
+                "swa_contiguous_valid_tokens": old[
+                    "accepted_match_swa_contiguous_valid_tokens"
+                ],
+                "full_evicted_since_prior": old["full_evicted_since_prior"],
+                "swa_evicted_since_prior": old["swa_evicted_since_prior"],
+            }
+        )
+    per_round = []
+    for round_id in range(ROUNDS):
+        rows = [row for row in compact if row["round"] == round_id]
+        oracle_same = sum(row["oracle_same_client_tokens"] for row in rows)
+        oracle_cross = sum(row["oracle_cross_client_tokens"] for row in rows)
+        oracle_union = sum(row["oracle_tokens"] for row in rows)
+        joint = sum(row["joint_prefix_tokens"] for row in rows)
+        per_round.append(
+            {
+                "round": round_id,
+                "requests": len(rows),
+                "oracle_same_client_tokens": oracle_same,
+                "oracle_cross_client_tokens_non_additive": oracle_cross,
+                "oracle_unique_union_tokens": oracle_union,
+                "full_hit_tokens": sum(row["full_hit_tokens"] for row in rows),
+                "joint_reusable_tokens": joint,
+                "joint_vs_unique_oracle_rate": joint / max(1, oracle_union),
+                "full_evicted_tokens": sum(
+                    row["full_evicted_since_prior"] for row in rows
+                ),
+                "swa_evicted_tokens": sum(
+                    row["swa_evicted_since_prior"] for row in rows
+                ),
+            }
+        )
+    return {
+        "condition": "A-fixed-history-native-finished-reused-R1-D",
+        "source": str(source),
+        "source_sha256": hashlib.sha256(source.read_bytes()).hexdigest(),
+        "rerun": False,
+        "checkpoint_on_finish": True,
+        "full_capacity": FULL_PROD,
+        "swa_capacity": SWA_PROD,
+        "request_count": len(compact),
+        "oracle_same_client_tokens": sum(
+            row["oracle_same_client_tokens"] for row in compact
+        ),
+        "oracle_cross_client_tokens_non_additive": sum(
+            row["oracle_cross_client_tokens"] for row in compact
+        ),
+        "oracle_tokens": sum(row["oracle_tokens"] for row in compact),
+        "full_hit_tokens": r1["full_hit_tokens"],
+        "joint_reusable_tokens": r1["joint_reusable_tokens"],
+        "full_evicted_tokens": r1["full_evicted_tokens"],
+        "swa_evicted_tokens": r1["swa_evicted_tokens"],
+        "first_capacity_shortfall": r1["first_swa_capacity_reclaim"],
+        "first_failure": r1["first_failure"],
+        "per_round": per_round,
+        "requests": compact,
+    }
 
 
 class T007BOracle(TestCase):
@@ -1046,6 +1178,8 @@ class T007BOracle(TestCase):
         row = run_request(cache, allocator, item, [], checkpoint_on_finish=False)
         self.assertTrue(row["lock_returned_after_release"])
         self.assertEqual(row["decode_owned_tokens_before_release"], OUTPUT_LEN - 1)
+        self.assertEqual(row["allocated_decode_tokens_before_release"], OUTPUT_LEN - 1)
+        self.assertEqual(row["decode_owned_tokens_after_release"], 0)
         self.assertEqual(row["prompt_state_after_release"]["full"], row["prompt_state_before_release"]["full"])
         self.assertEqual(row["prompt_state_after_release"]["swa"], row["prompt_state_before_release"]["swa"])
         self.assertGreaterEqual(
@@ -1068,6 +1202,14 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--oracle-only", action="store_true")
+    parser.add_argument(
+        "--reuse-r1-d",
+        type=Path,
+        default=Path(
+            "/data/tmp/T007/T007-B-R1-20261216T0604Z/"
+            "D-full-1123829-swa-40960.json"
+        ),
+    )
     parser.add_argument(
         "--conditions", nargs="+", choices=("B", "C", "D"), default=list("BCD")
     )
@@ -1125,6 +1267,11 @@ def main():
         summaries.append(summary)
         target = args.out / f"{name}.json"
         target.write_text(json.dumps(summary, indent=2) + "\n")
+    reused_a = summarize_reused_r1_d(fixture, args.reuse_r1_d)
+    summaries.insert(0, reused_a)
+    (args.out / "A-reused-R1-D.json").write_text(
+        json.dumps(reused_a, indent=2) + "\n"
+    )
     (args.out / "summary.json").write_text(json.dumps(summaries, indent=2) + "\n")
 
 
