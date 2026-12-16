@@ -35,9 +35,6 @@ def summarize(path: Path) -> dict:
     def loss_reason(row: dict) -> str:
         if int(row["joint_prefix_tokens"]) >= int(row["oracle_tokens"]):
             return "oracle-preserved"
-        if int(row["full_hit_tokens"]) >= int(row["oracle_tokens"]):
-            return "SWA-window-loss"
-        position = int(row["send_position"])
         # Capacity shortfall is temporal coincidence, not a victim/path link.
         # A cause may be set only by direct event-to-path evidence attached by
         # the focused replay; frozen aggregate rows intentionally remain UNKNOWN.
@@ -129,7 +126,33 @@ def summarize(path: Path) -> dict:
                 "oracle": sum(int(r["oracle_tokens"]) for r in group),
                 "full_hit": sum(int(r["full_hit_tokens"]) for r in group),
                 "joint_hit": sum(int(r["joint_prefix_tokens"]) for r in group),
+                "full_miss_requests": sum(
+                    int(r["full_hit_tokens"]) < int(r["oracle_tokens"]) for r in group
+                ),
+                "joint_miss_requests": sum(
+                    int(r["joint_prefix_tokens"]) < int(r["oracle_tokens"]) for r in group
+                ),
+                "first_joint_loss_send": next(
+                    (int(r["send_position"]) for r in group
+                     if int(r["joint_prefix_tokens"]) < int(r["oracle_tokens"])), None
+                ),
                 "input": sum(int(r["prompt_len"]) for r in group),
+                "peak_full_used": max(
+                    (x["peak_used"]["full"] for x in data.get("request_release_conservation", [])
+                     if int(x["round"]) == round_id), default=None
+                ),
+                "peak_swa_used": max(
+                    (x["peak_used"]["swa"] for x in data.get("request_release_conservation", [])
+                     if int(x["round"]) == round_id), default=None
+                ),
+                "max_full_extra_during_request": max(
+                    (x["peak_extra_used"]["full"] for x in data.get("request_release_conservation", [])
+                     if int(x["round"]) == round_id), default=None
+                ),
+                "max_swa_extra_during_request": max(
+                    (x["peak_extra_used"]["swa"] for x in data.get("request_release_conservation", [])
+                     if int(x["round"]) == round_id), default=None
+                ),
                 "joint_over_oracle": (
                     sum(int(r["joint_prefix_tokens"]) for r in group)
                     / sum(int(r["oracle_tokens"]) for r in group)

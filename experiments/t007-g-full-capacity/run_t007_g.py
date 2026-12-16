@@ -1037,6 +1037,15 @@ def main():
         d.alloc_token_slots = real_alloc_token_slots
         d.Req.init_next_round_input = real_init_next_round
         core.evict_device_next_node = real_evict_step
+        cache._evict_device_leaf = real_evict_leaf
+
+    if len(request_conservation) != len(rows):
+        raise AssertionError(
+            f"release conservation coverage {len(request_conservation)} != requests {len(rows)}"
+        )
+    if any(not row["lock_released"] or not row["request_kv_released"]
+           for row in request_conservation):
+        raise AssertionError("a request retained lock or KV ownership after release")
 
     result = {
         "condition": args.condition,

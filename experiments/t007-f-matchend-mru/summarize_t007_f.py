@@ -35,8 +35,6 @@ def summarize(path: Path) -> dict:
     def loss_reason(row: dict) -> str:
         if int(row["joint_prefix_tokens"]) >= int(row["oracle_tokens"]):
             return "oracle-preserved"
-        if int(row["full_hit_tokens"]) >= int(row["oracle_tokens"]):
-            return "SWA-window-loss"
         # A prior Full shortfall does not establish that it damaged this
         # request's path. Require explicit victim/path evidence; frozen rows do
         # not contain that linkage and therefore remain unclassified.
