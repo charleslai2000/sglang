@@ -17,7 +17,7 @@ Follow `goal.md`. Preserve unrelated work. Prove the allocator path and byte bud
 
 ## Result
 
-WIP `56b5e2ee5c` is pushed. The CPU native-pool builder and interval=128 two-round preflight pass at a small byte budget; exact 15.9 GB E/F replays and native eviction test remain.
+WIP `164c8ecde3` is pushed. Native CPU budget/shared-capacity preflight, E/F two-round Oracle, actual MatchEnd suppression, interval=128 lifecycle, and the upstream 16-test/33-subtest allocation/reclaim suite pass. Exact 15.9 GB E/F replays remain.
 
 ## Remaining
 
