@@ -627,11 +627,19 @@ def main():
             row["swa_evicted_since_prior"] = sum(
                 sum(e["window_evicted"].values()) for e in request_events
             )
-            rows.append(row)
             previous[item["client"]] = {
                 "match_node_id": row["finish_node_id"],
                 "prompt_node_id": row["prompt_node_id"],
             }
+            rows.append({
+                key: row.get(key)
+                for key in (
+                    "send_position", "client", "round", "prompt_len", "prompt_sha",
+                    "oracle_tokens", "full_hit_tokens", "joint_prefix_tokens",
+                    "swa_contiguous_valid_tokens", "first_invalid", "full_evicted_since_prior",
+                    "swa_evicted_since_prior", "match_end_mru",
+                )
+            })
         cache.tree_core.sanity_check([], [])
     finally:
         d.checkpoint_kv_cache = real_checkpoint
