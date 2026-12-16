@@ -162,8 +162,24 @@ pub struct MatchResult {
     /// Longest Full-KV prefix available on either device or host, independent
     /// of other components.
     pub full_kv_hit_length: usize,
+    /// Experimental evidence: the default-off T007-F rule skipped only this
+    /// match's SWA MatchEnd MRU refresh.
+    pub swa_match_end_mru_suppressed: bool,
     /// Actions for the controller to apply.
     pub cache_actions: CacheActions,
+}
+
+fn is_swa_match_end_mru_suppression_candidate(
+    q_aligned_key_atoms: usize,
+    joint_device_hit_tokens: usize,
+    full_kv_hit_length: usize,
+    window: usize,
+    page_size: usize,
+) -> bool {
+    joint_device_hit_tokens > 0
+        && joint_device_hit_tokens == full_kv_hit_length
+        && q_aligned_key_atoms.saturating_sub(joint_device_hit_tokens)
+            >= window.saturating_add(page_size)
 }
 
 /// Params for a prefix match; the key is borrowed from the caller.
@@ -662,6 +678,10 @@ pub struct UnifiedTreeCore<K: ChildKeyType> {
     pub(crate) tlru_bookkeeping: bool,
     /// Atoms per radix page; children are keyed by their key's first page.
     pub(crate) page_size: usize,
+    swa_sliding_window_size: Option<usize>,
+    swa_req_ring: bool,
+    swa_match_end_mru_experiment: bool,
+    ordinary_lru: bool,
     /// Whether the cache runs the write-back (vs write-through) policy.
     pub(crate) is_write_back: bool,
     /// Whether the host tier (HiCache) is wired.
@@ -1064,6 +1084,13 @@ impl<K: ChildKeyType> UnifiedTreeCore<K> {
             ),
             tlru_bookkeeping: params.eviction_policy.eq_ignore_ascii_case("tlru"),
             page_size: params.page_size,
+            swa_sliding_window_size: params.swa_sliding_window_size,
+            swa_req_ring: params.swa_req_ring,
+            swa_match_end_mru_experiment: std::env::var_os(
+                "SGLANG_EXPERIMENTAL_SWA_MATCH_END_MRU_SUPPRESSION",
+            )
+            .is_some_and(|value| value == "1" || value == "true" || value == "TRUE"),
+            ordinary_lru: params.eviction_policy.eq_ignore_ascii_case("lru"),
             is_write_back: params.is_write_back,
             enable_hicache: params.enable_hicache,
             is_host_memory_buffer_only: false,
@@ -1732,9 +1759,39 @@ impl<K: ChildKeyType> UnifiedTreeCore<K> {
         last_visited_node_id: Option<NodeId>,
         action: Option<UpdatePendingBackupOnNodeSplit>,
     ) -> MatchResult {
+        // The actual joint device hit is the sum of token lengths in the
+        // matched device-value chunks. Chunk count is not a token count.
+        let walk_device_prefix_len = value[..best_match_device_value_len]
+            .iter()
+            .map(|chunk| chunk.size()[0] as usize)
+            .sum::<usize>();
+        let aligned_key_len = params.key.atom_len() / self.page_size * self.page_size;
+        let only_full_and_swa = self.components.len() == 2
+            && self.components.iter().any(|c| c.component_type() == FULL)
+            && self.components.iter().any(|c| c.component_type() == SWA);
+        let swa_match_end_mru_suppressed = self.swa_match_end_mru_experiment
+            && self.ordinary_lru
+            && self.page_size == 1
+            && !self.enable_hicache
+            && !self.has_swa_host_pool
+            && self.joint_lru.is_none()
+            && !self.swa_req_ring
+            && only_full_and_swa
+            && self.swa_sliding_window_size.is_some_and(|window| {
+                is_swa_match_end_mru_suppression_candidate(
+                    aligned_key_len,
+                    walk_device_prefix_len,
+                    full_kv_hit_length,
+                    window,
+                    self.page_size,
+                )
+            });
         for i in 0..self.components.len() {
             // Full uses last_access ticks, not LRU.
             if self.components[i].component_type() == BASE_COMPONENT_TYPE {
+                continue;
+            }
+            if swa_match_end_mru_suppressed && self.components[i].component_type() == SWA {
                 continue;
             }
             let component = Arc::clone(&self.components[i]);
@@ -1765,10 +1822,6 @@ impl<K: ChildKeyType> UnifiedTreeCore<K> {
             best_match_device_node_id
         };
 
-        let walk_device_prefix_len = value[..best_match_device_value_len]
-            .iter()
-            .map(|chunk| chunk.size()[0] as usize)
-            .sum();
         // The mamba state at best_match covers the whole prefix ending there.
         // GPU Full pages in front of that checkpoint are device hits even when
         // those nodes do not hold their own mamba value. The anchor still stops
@@ -1791,6 +1844,7 @@ impl<K: ChildKeyType> UnifiedTreeCore<K> {
             swa_host_hit_length: 0,
             swa_branching_seqlen: None,
             full_kv_hit_length,
+            swa_match_end_mru_suppressed,
             cache_actions: Vec::new(),
         };
         for i in 0..self.components.len() {
@@ -1826,6 +1880,7 @@ impl<K: ChildKeyType> UnifiedTreeCore<K> {
             swa_host_hit_length: 0,
             swa_branching_seqlen: None,
             full_kv_hit_length: 0,
+            swa_match_end_mru_suppressed: false,
             mamba_host_hit_length: 0,
             mamba_branching_seqlen: None,
             cache_actions: Vec::new(),

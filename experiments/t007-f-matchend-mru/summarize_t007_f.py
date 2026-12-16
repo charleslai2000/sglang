@@ -1,0 +1,84 @@
+#!/usr/bin/env python3
+"""Compact paired summaries for T007-F CPU replay JSON."""
+
+from __future__ import annotations
+
+import argparse
+import json
+from collections import defaultdict
+from pathlib import Path
+
+
+def summarize(path: Path) -> dict:
+    data = json.loads(path.read_text())
+    rows = data["requests"]
+    by_round: dict[int, list[dict]] = defaultdict(list)
+    for row in rows:
+        by_round[int(row["round"])].append(row)
+    full = sum(int(row["full_hit_tokens"]) for row in rows)
+    joint = sum(int(row["joint_prefix_tokens"]) for row in rows)
+    oracle = sum(int(row["oracle_tokens"]) for row in rows)
+    input_tokens = sum(int(row["prompt_len"]) for row in rows)
+    full_short = next(
+        (r for r in rows if int(r["full_hit_tokens"]) < int(r["oracle_tokens"])), None
+    )
+    first_loss = next(
+        (r for r in rows if int(r["joint_prefix_tokens"]) < int(r["oracle_tokens"])), None
+    )
+    return {
+        "path": str(path),
+        "condition": data["condition"],
+        "mode": data["mru_mode"],
+        "requests": len(rows),
+        "binary_sha256": data["runtime_config"]["rust_binary_sha256"],
+        "totals": {
+            "oracle": oracle,
+            "full_hit": full,
+            "joint_hit": joint,
+            "input": input_tokens,
+            "joint_over_oracle": joint / oracle if oracle else None,
+            "joint_over_input": joint / input_tokens if input_tokens else None,
+        },
+        "mru_suppressed_matches": sum(
+            bool(r.get("match_end_mru", {}).get("swa_match_end_mru_suppressed"))
+            for r in rows
+        ),
+        "first_joint_loss": None
+        if first_loss is None
+        else {k: first_loss[k] for k in ("send_position", "client", "round", "oracle_tokens", "full_hit_tokens", "joint_prefix_tokens")},
+        "first_full_shortfall": None
+        if full_short is None
+        else {k: full_short[k] for k in ("send_position", "client", "round", "oracle_tokens", "full_hit_tokens", "joint_prefix_tokens")},
+        "full_reclaimed_tokens": sum(int(r.get("full_evicted_since_prior", 0)) for r in rows),
+        "swa_reclaimed_tokens": sum(int(r.get("swa_evicted_since_prior", 0)) for r in rows),
+        "rounds": {
+            str(round_id): {
+                "requests": len(group),
+                "oracle": sum(int(r["oracle_tokens"]) for r in group),
+                "full_hit": sum(int(r["full_hit_tokens"]) for r in group),
+                "joint_hit": sum(int(r["joint_prefix_tokens"]) for r in group),
+                "input": sum(int(r["prompt_len"]) for r in group),
+                "joint_over_oracle": (
+                    sum(int(r["joint_prefix_tokens"]) for r in group)
+                    / sum(int(r["oracle_tokens"]) for r in group)
+                    if sum(int(r["oracle_tokens"]) for r in group)
+                    else None
+                ),
+            }
+            for round_id, group in sorted(by_round.items())
+        },
+    }
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("inputs", nargs="+", type=Path)
+    parser.add_argument("--out", required=True, type=Path)
+    args = parser.parse_args()
+    result = [summarize(path) for path in args.inputs]
+    args.out.write_text(json.dumps(result, indent=2) + "\n")
+    print(args.out)
+
+
+if __name__ == "__main__":
+    main()

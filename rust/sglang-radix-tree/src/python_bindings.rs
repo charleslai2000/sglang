@@ -596,6 +596,7 @@ pub struct MatchResultBinding {
     mamba_host_hit_length: usize,
     mamba_branching_seqlen: Option<usize>,
     full_kv_hit_length: usize,
+    swa_match_end_mru_suppressed: bool,
     cache_actions: Py<PyList>,
 }
 
@@ -615,6 +616,7 @@ impl MatchResultBinding {
             mamba_host_hit_length: result.mamba_host_hit_length,
             mamba_branching_seqlen: result.mamba_branching_seqlen,
             full_kv_hit_length: result.full_kv_hit_length,
+            swa_match_end_mru_suppressed: result.swa_match_end_mru_suppressed,
             cache_actions: cache_actions_to_py(py, result.cache_actions)?,
         })
     }
@@ -2695,6 +2697,7 @@ macro_rules! tree_core_methods {
                     mamba_host_hit_length,
                     mamba_branching_seqlen,
                     full_kv_hit_length,
+                    swa_match_end_mru_suppressed: false,
                     cache_actions: Vec::new(),
                 };
                 let value_chunks = value_chunks

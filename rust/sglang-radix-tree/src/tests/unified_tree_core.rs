@@ -6,6 +6,45 @@ use std::sync::Mutex;
 use tch::Tensor;
 
 use super::*;
+
+#[test]
+fn t007_f_match_end_mru_gate_uses_token_lengths_and_exact_boundaries() {
+    let window = 1023;
+    let page = 1;
+    let hit = 4096;
+    assert!(is_swa_match_end_mru_suppression_candidate(
+        hit + window + page,
+        hit,
+        hit,
+        window,
+        page,
+    ));
+    assert!(!is_swa_match_end_mru_suppression_candidate(
+        hit + window + page - 1,
+        hit,
+        hit,
+        window,
+        page,
+    ));
+    assert!(!is_swa_match_end_mru_suppression_candidate(
+        hit + window + page,
+        hit,
+        hit + page,
+        window,
+        page,
+    ));
+    assert!(!is_swa_match_end_mru_suppression_candidate(
+        hit + window + page,
+        0,
+        0,
+        window,
+        page,
+    ));
+    // Tensor chunk count is irrelevant: callers pass the sum of chunk lengths.
+    assert!(!is_swa_match_end_mru_suppression_candidate(
+        3, 3, 3, window, page,
+    ));
+}
 use crate::components::{ComponentSet, FULL, Family, MAMBA, SWA, native_family};
 use crate::node::{NodeAccessError, ValueSlotIdx};
 use crate::test_utils::{accumulate_step, action_kinds, expect_action, matched_device_indices};
