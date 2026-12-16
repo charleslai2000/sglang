@@ -59,6 +59,36 @@ CAPACITY_CANDIDATES = {
 DATASET = Path("/data/sglang-hicache/datasets/ShareGPT_V3_unfiltered_cleaned_split.json")
 MODEL = "/data/sglang-hicache/gemma4-12b/model"
 M06_HASHES = ROOT / "control/sglang-1.0-gemma4-12b-l3-final-acceptance/runs/m06-acceptance-20261212T024900Z/cells/c8-l1/hashes.jsonl"
+MODEL_CONFIG = Path(MODEL) / "config.json"
+
+
+def model_kv_geometry() -> dict:
+    """Recompute the production MHA pool geometry from the served model config."""
+    config = json.loads(MODEL_CONFIG.read_text())
+    full_layers = config["layer_types"].count("full_attention")
+    swa_layers = config["layer_types"].count("sliding_attention")
+    element_bytes = 1  # M06 C-8 launches with --kv-cache-dtype fp8_e5m2.
+    full_bytes = (
+        config["num_key_value_heads"]
+        * (config["head_dim"] + config["v_head_dim"])
+        * element_bytes
+        * full_layers
+    )
+    swa_bytes = (
+        config["swa_num_key_value_heads"]
+        * (config["swa_head_dim"] + config["swa_v_head_dim"])
+        * element_bytes
+        * swa_layers
+    )
+    return {
+        "config_path": str(MODEL_CONFIG),
+        "kv_cache_dtype": "fp8_e5m2",
+        "element_bytes": element_bytes,
+        "full_layers": full_layers,
+        "swa_layers": swa_layers,
+        "full_bytes_per_token": full_bytes,
+        "swa_bytes_per_token": swa_bytes,
+    }
 
 
 def _register_inspector() -> None:
@@ -79,7 +109,7 @@ def build_cache(full_capacity: int, swa_capacity: int):
     cache, allocator = _swa_cache(
         window=WINDOW,
         page_size=PAGE,
-        backend="t007_b_rust_inspector",
+        backend="t007_d_rust_inspector",
         full_capacity=full_capacity,
         swa_capacity=swa_capacity,
         max_num_reqs=CLIENTS,
@@ -746,7 +776,16 @@ def run_condition(
     *,
     checkpoint_on_finish: bool,
 ):
+    expected_budget = full_capacity * FULL_BYTES_PER_TOKEN + (
+        swa_capacity * SWA_BYTES_PER_TOKEN
+    )
+    if expected_budget != KV_BUDGET_BYTES:
+        raise AssertionError(
+            f"cell KV budget {expected_budget} differs from frozen {KV_BUDGET_BYTES}"
+        )
     cache, allocator = build_cache(full_capacity, swa_capacity)
+    if cache.page_size != PAGE:
+        raise AssertionError(f"actual page size is {cache.page_size}, expected {PAGE}")
     if cache.components[ComponentType.SWA].slot.window != WINDOW:
         raise AssertionError(
             f"actual SWA slot window is {cache.components[ComponentType.SWA].slot.window}, expected {WINDOW}"
@@ -958,6 +997,11 @@ def run_condition(
         "checkpoint_on_finish": checkpoint_on_finish,
         "full_capacity": full_capacity,
         "swa_capacity": swa_capacity,
+        "full_bytes_per_token": FULL_BYTES_PER_TOKEN,
+        "swa_bytes_per_token": SWA_BYTES_PER_TOKEN,
+        "kv_budget_bytes": KV_BUDGET_BYTES,
+        "actual_kv_bytes": expected_budget,
+        "capacity_alignment_tokens": PAGE,
         "allocator_full_capacity": allocator._size_full,
         "allocator_swa_capacity": allocator._size_swa,
         "actual_window": cache.sliding_window_size,
@@ -1145,7 +1189,24 @@ def summarize_reused_r1_d(fixture: list[dict], source: Path) -> dict:
 
 
 class T007DOracle(TestCase):
+    def test_candidate_cache_uses_logical_capacities_with_minimal_cpu_tensors(self):
+        for swa, full in ((51_200, 919_029), (52_480, 893_429)):
+            cache, allocator = build_cache(full, swa)
+            self.assertEqual(allocator._size_full, full)
+            self.assertEqual(allocator._size_swa, swa)
+            self.assertEqual(allocator.full_available_size(), full)
+            self.assertEqual(allocator.swa_available_size(), swa)
+            self.assertEqual(cache.page_size, PAGE)
+            self.assertEqual(cache.components[ComponentType.SWA].slot.window, WINDOW)
+            self.assertEqual(dict(cache.window_lengths()), {"swa": WINDOW})
+            cache.tree_core.sanity_check([], [])
+
     def test_equal_fp8_kv_budget_capacity_pairs_are_page_aligned(self):
+        geometry = model_kv_geometry()
+        self.assertEqual(geometry["full_layers"], 8)
+        self.assertEqual(geometry["swa_layers"], 40)
+        self.assertEqual(geometry["full_bytes_per_token"], FULL_BYTES_PER_TOKEN)
+        self.assertEqual(geometry["swa_bytes_per_token"], SWA_BYTES_PER_TOKEN)
         self.assertEqual(FULL_BYTES_PER_TOKEN, 8_192)
         self.assertEqual(SWA_BYTES_PER_TOKEN, 163_840)
         self.assertEqual(CAPACITY_CANDIDATES["swa-51200"], 919_029)
@@ -1385,6 +1446,7 @@ def main():
             row["cache_output_differs_from_fixed_history"] for row in fixture
         ),
         "send_order": "M06 C-8 L1 hashes.jsonl global send sequence",
+        "model_kv_geometry": model_kv_geometry(),
     }
     (args.out / "fixture-check.json").write_text(
         json.dumps(fixture_check, indent=2) + "\n"
