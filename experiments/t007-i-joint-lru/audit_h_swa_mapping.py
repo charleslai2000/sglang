@@ -350,6 +350,7 @@ def main():
                                 "send_position": event["send_position"],
                                 "old_tree_row": moved["tree_row"],
                                 "owner_virtual_id": moved["owner_virtual_id"],
+                                "pre_pack_mapping_matches": moved["pre_pack_mapping_matches"],
                                 "pre_pack_tree_row_p2v_owner": moved["pre_pack_tree_row_p2v_owner"],
                                 "pre_pack_owner_v2p_row": moved["pre_pack_owner_v2p_row"],
                                 "post_pack_tree_row_p2v_owner": moved["post_pack_tree_row_p2v_owner"],
