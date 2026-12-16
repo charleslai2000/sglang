@@ -19,7 +19,7 @@ Determine how continuous generated history and prompt-only finished release chan
 - [ ] One Markdown under `/data/tmp/T007/` contains results, R1-relative full diff, commit/tag, and remote status.
 
 ## Result
-The CPU driver correctness suite passed 5 tests. The release semantic gate directly observed the prompt values retained, 255 decode-owned tokens released, no Full-trie prefix beyond the prompt, and lock/request-row return. B/C/D matrix is running from WIP commit `9ab6b9e2e8`; A will reuse the frozen R1 D output.
+The CPU driver correctness suite passed 5 tests. The release semantic gate directly observed the prompt values retained, 255 decode-owned tokens released, no Full-trie prefix beyond the prompt, and lock/request-row return. An initial matrix preflight caught that the new fixed-history output field used a stale loop value; the driver was corrected and now asserts all 760 adjacent history joins. The B/C/D retry is running from WIP commit `4d961d75f9`; A will reuse the frozen R1 D output without rerun.
 
 ## Remaining
 - Finish and audit B/C/D matrix artifacts, first mismatch and capacity/occupancy classification.
