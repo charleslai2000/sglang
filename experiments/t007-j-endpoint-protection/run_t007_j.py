@@ -778,7 +778,9 @@ def _pool_residency(allocator) -> dict:
     return {"bands": bands, "resident_kv_bytes": sum(x["live_bytes"] for x in bands.values())}
 
 
-def attach_unified_capacity_accounting(cache, allocator, events: list[dict]) -> None:
+def attach_unified_capacity_accounting(
+    cache, allocator, events: list[dict], *, sink_bytes: int | None = None
+) -> None:
     """Observe the real shared arena decision without per-pool shortfall guesses."""
     core = cache.tree_core
     originals = {
@@ -786,6 +788,9 @@ def attach_unified_capacity_accounting(cache, allocator, events: list[dict]) -> 
         "evict": cache.evict,
     }
     window_names = tuple(allocator.window_pool_names())
+    if sink_bytes is None:
+        sink_bytes = max(int(band.entry_bytes_per_page) for band in allocator.members)
+    sink_bytes = int(sink_bytes)
 
     def record(path, demand, reclaim, *args, **kwargs):
         before = _pool_residency(allocator)
@@ -845,6 +850,10 @@ def attach_unified_capacity_accounting(cache, allocator, events: list[dict]) -> 
             "demand": {"full_tokens": full_tokens, "window_tokens": window_tokens},
             "joint_demand_bytes": demand_bytes,
             "joint_available_bytes_before": allocator.arena.total_bytes - before["resident_kv_bytes"],
+            "sink_bytes": sink_bytes,
+            "direct_allocatable_bytes_before": max(
+                0, allocator.arena.total_bytes - sink_bytes - before["resident_kv_bytes"]
+            ),
             "fits_before": bool(fits_before),
             "resident_before": before,
             "protected_before": protected_before,
@@ -854,6 +863,9 @@ def attach_unified_capacity_accounting(cache, allocator, events: list[dict]) -> 
             "resident_after": after,
             "protected_after": protected_after,
             "joint_available_bytes_after": allocator.arena.total_bytes - after["resident_kv_bytes"],
+            "direct_allocatable_bytes_after": max(
+                0, allocator.arena.total_bytes - sink_bytes - after["resident_kv_bytes"]
+            ),
             "fits_after": bool(fits_after),
             "ordinary_component_fallback": bool(
                 cache.evicts_by_joint_lru
@@ -1564,8 +1576,14 @@ def _short_cell(
 def _fixture_identity_check(fixture: list[dict], order: list[dict]) -> None:
     if len(order) != FULL_LIMIT or len(fixture) not in (3, FULL_LIMIT):
         raise AssertionError(f"unexpected fixture/order cardinality {len(fixture)}/{len(order)}")
-    for position, (item, expected) in enumerate(zip(fixture, order, strict=True)):
-        if item["send_position"] != position or (
+    seen = set()
+    for item in fixture:
+        position = int(item["send_position"])
+        if position < 0 or position >= len(order) or position in seen:
+            raise AssertionError(f"invalid or duplicate frozen send position {position}")
+        seen.add(position)
+        expected = order[position]
+        if (
             int(expected["client"]) != int(item["client"])
             or int(expected["len"]) != len(item["prompt"])
             or expected["sha"] != item["prompt_sha"]
@@ -1770,12 +1788,13 @@ def main() -> None:
                 json.dumps({"stage": "short_fixture_ready", "condition": condition, "requests": len(fixture)}),
                 flush=True,
             )
+            limit = FULL_LIMIT if args.phase == "full" else LIMIT
             output["conditions"][condition] = _short_cell(
                 condition,
-                fixture,
+                fixture[:limit],
                 m06_order,
                 args.out,
-                limit=FULL_LIMIT if args.phase == "full" else LIMIT,
+                limit=limit,
                 full_run=args.phase == "full",
             )
     path = args.out / f"{args.phase}-{args.condition}.json"
