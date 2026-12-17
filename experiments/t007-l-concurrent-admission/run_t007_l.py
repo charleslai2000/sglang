@@ -8,6 +8,7 @@ import importlib.util
 import json
 import pickle
 import sys
+from types import SimpleNamespace
 from collections import Counter
 from array import array
 from collections import deque
@@ -217,7 +218,7 @@ def _match_once(cache, req: Req) -> dict:
 
 
 def _running_batch(cache, allocator, reqs):
-    return ScheduleBatch(
+    batch = ScheduleBatch(
         reqs=list(reqs),
         req_to_token_pool=cache.req_to_token_pool,
         token_to_kv_pool_allocator=allocator,
@@ -225,6 +226,22 @@ def _running_batch(cache, allocator, reqs):
         device="cpu",
         spec_algorithm=SpeculativeAlgorithm.NONE,
     )
+    # RequestRetirer.retract_decode uses ScheduleBatch.filter_batch after the
+    # native retraction. Supply the same CPU-side row/length tensors Scheduler
+    # would have prepared; model forward tensors remain intentionally absent.
+    row_ids = [int(req.kv.req_pool_idx) for req in reqs]
+    seq_lens = [int(req.extend_end) for req in reqs]
+    batch.model_config = SimpleNamespace(is_encoder_decoder=False)
+    batch.req_pool_indices = torch.tensor(row_ids, dtype=torch.int64)
+    batch.req_pool_indices_cpu = torch.tensor(row_ids, dtype=torch.int64)
+    batch.seq_lens = torch.tensor(seq_lens, dtype=torch.int64)
+    batch.seq_lens_cpu = torch.tensor(seq_lens, dtype=torch.int64)
+    batch.orig_seq_lens = torch.tensor(
+        [max(length, len(req.origin_input_ids)) for req, length in zip(reqs, seq_lens)],
+        dtype=torch.int32,
+    )
+    batch.seq_lens_sum = sum(seq_lens)
+    return batch
 
 
 def _request_retirer(cache):
