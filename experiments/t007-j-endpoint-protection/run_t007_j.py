@@ -405,6 +405,12 @@ class EndpointManager:
         prompt = list(item["prompt"])
         finished = prompt + list(item["output"][:-1])
         candidates = {"P": prompt, "D": finished}
+        before_handoff = self.protected_ledger_check() if self.records else {
+            "full_protected_tokens": 0,
+            "full_unique_owner_ids": 0,
+            "swa_protected_tokens": 0,
+            "swa_unique_current_rows": 0,
+        }
         new_protection = []
         try:
             for kind in selected:
@@ -413,6 +419,14 @@ class EndpointManager:
             for endpoint in reversed(new_protection):
                 self._unlock_endpoint(endpoint)
             raise
+        handoff_peak = {
+            "full_protected_tokens": self.cache.tree_core.component_protected_size(
+                d.ComponentType.FULL
+            ),
+            "swa_protected_tokens": self.cache.tree_core.component_protected_size(
+                d.ComponentType.SWA
+            ),
+        }
 
         old = self.records.get(previous_id) if previous_id is not None else None
         record_id = previous_id if old is not None else self.next_record
@@ -441,6 +455,8 @@ class EndpointManager:
             "oracle_tokens_offline_only": row["oracle_tokens"],
             "selected_endpoints": selected,
             "previous_record_replaced": previous_id,
+            "protected_before_handoff": before_handoff,
+            "protected_peak_after_new_acquire_before_old_release": handoff_peak,
             "selected_windows": [
                 {
                     "kind": e["kind"],
@@ -488,18 +504,17 @@ class EndpointManager:
         return result
 
 
-def _prepared_fixtures():
+def _prepared_fixture(condition: str):
     raw, order = d.build_fixture()
     if len(raw) != 800 or len(order) != 800:
         raise AssertionError(f"fixture cardinality is {len(raw)}/{len(order)}, expected 800")
-    return {
-        "E": d.prepare_history_fixture(
-            raw, continuous_history=False, checkpoint_on_finish=True
-        ),
-        "F": d.prepare_history_fixture(
-            raw, continuous_history=True, checkpoint_on_finish=True
-        ),
-    }, order
+    fixture = d.prepare_history_fixture(
+        raw,
+        continuous_history=condition == "F",
+        checkpoint_on_finish=True,
+    )
+    del raw
+    return fixture, order
 
 
 def _run_one(cache, allocator, item, evictions):
@@ -892,28 +907,29 @@ def main() -> None:
     parser.add_argument("--out", type=Path, default=RUN_ROOT)
     args = parser.parse_args()
     args.out.mkdir(parents=True, exist_ok=True)
-    fixtures, m06_order = _prepared_fixtures()
     conditions = ("E", "F") if args.condition == "both" else (args.condition,)
     output = {
         "goal": "T007-J",
         "baseline": BASELINE,
         "phase": args.phase,
         "request_limit_per_condition": 3 if args.phase == "mechanism" else LIMIT,
-        "fixture_requests": len(m06_order),
-        "fixture_order_and_prompt_hashes_verified": True,
+        "fixture_requests": 800,
+        "fixture_order_and_prompt_hashes_verified": None,
         "conditions": {},
     }
     for condition in conditions:
+        fixture, m06_order = _prepared_fixture(condition)
+        output["fixture_order_and_prompt_hashes_verified"] = True
         if args.phase == "mechanism":
             output["conditions"][condition] = _mechanism_cell(
-                condition, fixtures[condition], args.out
+                condition, fixture, args.out
             )
             output["conditions"][condition]["shared_prefix_and_mode_switch"] = (
-                _shared_prefix_and_switch_case(condition, fixtures[condition][0])
+                _shared_prefix_and_switch_case(condition, fixture[0])
             )
         else:
             output["conditions"][condition] = _short_cell(
-                condition, fixtures[condition], m06_order, args.out
+                condition, fixture, m06_order, args.out
             )
     path = args.out / f"{args.phase}-{args.condition}.json"
     path.write_text(json.dumps(output, indent=2, sort_keys=True) + "\n")
