@@ -12,4 +12,8 @@ Correct shared-capacity telemetry using actual window pool names and native join
 
 ## Current state
 
-Runner work is in progress. Do not repeat J's 120-request runs or any earlier matrix. Validate changes against frozen fixture identity and existing J artifacts, then run the two switch checks and E/F 800-request cells.
+Runner changes are committed and pushed in `16659ce3dd`. Full-run allocation observation now reads `allocator.window_pool_names()`, queries native `ensure_capacity`, and records actual pool residency/reclaim bytes; it does not infer joint pressure from side-specific availability. Full protected-owner scans run once per round; per-request lock handoff, request ownership, byte budget and allocator checks remain active.
+
+The real-request mode-switch checks passed using the E fixture's first client: P→D decisions were `conservative-dual`, `exact-previous-P`, `exact-previous-D`; D→P decisions were `conservative-dual`, `exact-previous-D`, `exact-previous-P`. All six requests had Full=joint=Oracle, owner mapping failures were zero, and cleanup returned records/protected counts to zero. Evidence: `/data/tmp/T007/T007-K-20261217/switches/switches-E.json`.
+
+E full run is active from the frozen 800-row fixture at `/data/tmp/T007/T007-K-20261217/E/`; it uses original byte geometry and native cache path. Do not repeat J's 120-request runs or any earlier matrix. After E completes, inspect its process and artifacts before starting F.
