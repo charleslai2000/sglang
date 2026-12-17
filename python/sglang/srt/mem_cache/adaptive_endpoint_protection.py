@@ -364,7 +364,16 @@ class AdaptiveEndpointProtection:
         req._endpoint_prompt_node = None
 
     def reset(self) -> None:
+        released = sum(len(record["protected"]) for record in self.records.values())
         for record in self.records.values():
             for endpoint in record["protected"]:
                 self._unlock_endpoint(endpoint)
         self.records.clear()
+        logger.info(
+            "Experimental endpoint protection reset released_locks=%d "
+            "remaining_records=%d full_protected=%d swa_protected=%d",
+            released,
+            len(self.records),
+            self.cache.tree_core.component_protected_size(ComponentType.FULL),
+            self.cache.tree_core.component_protected_size(self.swa_component),
+        )
