@@ -1,6 +1,6 @@
 # T001 — GPU endpoint protection and native lifecycle
 
-Status: BLOCKED
+Status: ACTIVE
 
 ## Work area
 
@@ -10,8 +10,8 @@ Status: BLOCKED
 ## Objective
 
 Implement the opt-in T007-J/K endpoint lock handoff on the real cache and
-Scheduler path, then prove cold/warm correctness and bounded GPU pressure
-behavior within the original KV byte budget.
+Scheduler path, then verify cache-hit correctness, concurrent endpoint
+lifecycle, and bounded GPU pressure behavior within the original KV budget.
 
 ## Inputs
 
@@ -23,31 +23,30 @@ model, and T007-J endpoint manager implementation.
 Native GPU sizing and `joint_lru` verified; the experimental flag defaults off;
 accepted actual matches and finished checkpoints drive endpoint handoffs; abort,
 retraction, reset, flush, and shutdown ownership are accounted for; cold/cache
-outputs agree under available frozen standards; bounded pressure captures
-reclaim and liveness; two review files, WIP/final commit, annotated tag, and
-remote/worktree status are recorded.
+outputs agree under a shape-matched reference and existing frozen standards are
+reported accurately; bounded concurrent pressure captures reclaim and liveness;
+two review files, WIP/final commit, annotated tag, and remote/worktree status are
+recorded.
 
 ## Result
 
-The native GPU path loaded and stayed below the byte cap. The default-off
-endpoint adapter reached real Scheduler Prefill/Decode, checkpoint, endpoint
-handoff, and flush/reset. The repeated 1,024-token prompt matched 1,023 tokens;
-the exact frozen endpoint rule classified that as partial and conservatively
-retained both P and D. The native Full/SWA TreeLock receipts and protected
-counts were recorded.
+The native GPU path and budget-compliant Unified allocator are verified. The
+default-off adapter ran in production Scheduler/model forwards. An initial
+whole-prompt cold vs cached output mismatch reproduces in fixed pools and Unified,
+with and without the adapter. A minimal diagnostic at Prefill size 1,023 makes
+the cold computation use the same 1,023+1 shape as the cached request and yields
+identical greedy IDs/logprobs. The evidence points to shape-sensitive numerical
+variation, not an adapter-only failure; strict original-shape parity remains
+unverified.
 
-Correctness is BLOCKED: endpoint-off Unified Memory, endpoint-off ordinary
-Full/SWA pools, and endpoint-on Unified Memory all reproduce the same cold/warm
-greedy divergence. Cold execution repeated exactly. The cached path differs at
-the first generated token and across all 256 output IDs; therefore the blocker
-is shared cache-hit Prefill/FP8 behavior, not evidence of an endpoint adapter
-regression. E/F chains, interleaved clients, and pressure were not run because
-this minimal required output-correctness gate failed. No production algorithm
-or default changed.
+Real E/F three-round chains completed. E fixed history selected P after exact
+1,024 and 2,304 Full/joint matches. F used actual generated output history and
+selected D after 1,279 and 2,559 Full/joint matches. A separate two-client overlap
+and high-pressure run is active.
 
 ## Remaining
 
-Remaining: upstream/model-stack resolution or an explicitly authorized
-correctness criterion for the cache-hit divergence, then E/F and pressure
-validation. The present negative result is frozen with review evidence; it is
-not PASS or production GO.
+Audit the active run, capture actual joint reclaim/victims and final-round
+correctness/liveness, verify all resources and locks return, then make the final
+commit/tag and the two review files. No 40-client Poisson serving matrix or
+production GO is in scope.

@@ -1,0 +1,25 @@
+{
+  "pair": {
+    "condition": "E",
+    "prompt_sha256": "f0d2218a6c614642",
+    "prompt_tokens": 1024,
+    "cold_cached_tokens": 0,
+    "warm_cached_tokens": 1023,
+    "cold_output_sha256": "07c5453ee1f1b5d9ddafbe173a7d32d5ad1a8d98e3c1439d98ec15821dd0b514",
+    "warm_output_sha256": "07c5453ee1f1b5d9ddafbe173a7d32d5ad1a8d98e3c1439d98ec15821dd0b514",
+    "greedy_output_ids_equal": true,
+    "different_output_tokens": 0,
+    "first_difference": null,
+    "max_abs_output_token_logprob_delta": 0.0,
+    "cold_first_token_logprob": -1.6590375900268555,
+    "warm_first_token_logprob": -1.6590375900268555,
+    "cold_repeat_output_sha256": "07c5453ee1f1b5d9ddafbe173a7d32d5ad1a8d98e3c1439d98ec15821dd0b514",
+    "cold_repeat_greedy_ids_equal": true,
+    "cold_repeat_different_tokens": 0,
+    "cold_repeat_max_abs_logprob_delta": 0.0,
+    "cold_repeat_first_token_logprob": -1.6590375900268555,
+    "cold_seconds": 6.0679195979610085,
+    "warm_seconds": 3.579204661073163,
+    "cold_repeat_seconds": 6.062747448915616
+  }
+}

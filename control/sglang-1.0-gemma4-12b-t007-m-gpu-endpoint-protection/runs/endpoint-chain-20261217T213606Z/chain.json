@@ -1,0 +1,102 @@
+{
+  "E": {
+    "condition": "E",
+    "cold_warm": {
+      "prompt_sha256": "f0d2218a6c614642",
+      "prompt_tokens": 1024,
+      "cold_cached_tokens": 0,
+      "warm_cached_tokens": 1023,
+      "cold_output_sha256": "7616c0f737bda9e165582c5b0c7451ada69d371583d3d5ef456c7502afac02f9",
+      "warm_output_sha256": "dacba1d6a228682bc61549564278634558448878bd2d118a87a9bc1fde37e3d4",
+      "greedy_output_ids_equal": false,
+      "max_abs_output_token_logprob_delta": 1.7496123388409615,
+      "cold_seconds": 5.974458254990168,
+      "warm_seconds": 3.6202609490137547
+    },
+    "rounds": [
+      {
+        "round": 0,
+        "prompt_tokens": 1024,
+        "fixture_prompt_sha256": "f0d2218a6c614642",
+        "submitted_prompt_sha256": "f0d2218a6c614642be9f276a8e111450d627768c16d165864e8882859c80da53",
+        "submitted_matches_frozen_fixture": true,
+        "output_sha256": "7616c0f737bda9e165582c5b0c7451ada69d371583d3d5ef456c7502afac02f9",
+        "cached_tokens": 0,
+        "latency_seconds": 5.980268720071763
+      },
+      {
+        "round": 1,
+        "prompt_tokens": 2304,
+        "fixture_prompt_sha256": "3e75f7c5b6f011df",
+        "submitted_prompt_sha256": "3e75f7c5b6f011df501742402aff7c186e4e2bb113657b2781e34c8bf6ce87b8",
+        "submitted_matches_frozen_fixture": true,
+        "output_sha256": "686f795b73256b4be3e631812eafb713f055c0c8c583979883a0b50201bb924d",
+        "cached_tokens": 1024,
+        "latency_seconds": 6.816930704051629
+      },
+      {
+        "round": 2,
+        "prompt_tokens": 3584,
+        "fixture_prompt_sha256": "ad39e9096e1f00d4",
+        "submitted_prompt_sha256": "ad39e9096e1f00d4460fcf0df99874703d90c7c2e6d7425df886666de7596012",
+        "submitted_matches_frozen_fixture": true,
+        "output_sha256": "caf0a79e34aadffef367fce394d169adfd411a4807b619b8fdf2916440509e37",
+        "cached_tokens": 2304,
+        "latency_seconds": 6.7049136511050165
+      }
+    ],
+    "flush_result": {
+      "text": "Cache flushed.\nPlease check backend logs for more details. (When there are running or waiting requests, the operation will not be performed.)\n"
+    }
+  },
+  "F": {
+    "condition": "F",
+    "cold_warm": {
+      "prompt_sha256": "f0d2218a6c614642",
+      "prompt_tokens": 1024,
+      "cold_cached_tokens": 0,
+      "warm_cached_tokens": 1023,
+      "cold_output_sha256": "7616c0f737bda9e165582c5b0c7451ada69d371583d3d5ef456c7502afac02f9",
+      "warm_output_sha256": "dacba1d6a228682bc61549564278634558448878bd2d118a87a9bc1fde37e3d4",
+      "greedy_output_ids_equal": false,
+      "max_abs_output_token_logprob_delta": 1.7496123388409615,
+      "cold_seconds": 5.993537420989014,
+      "warm_seconds": 3.618561080074869
+    },
+    "rounds": [
+      {
+        "round": 0,
+        "prompt_tokens": 1024,
+        "fixture_prompt_sha256": "f0d2218a6c614642",
+        "submitted_prompt_sha256": "f0d2218a6c614642be9f276a8e111450d627768c16d165864e8882859c80da53",
+        "submitted_matches_frozen_fixture": true,
+        "output_sha256": "7616c0f737bda9e165582c5b0c7451ada69d371583d3d5ef456c7502afac02f9",
+        "cached_tokens": 0,
+        "latency_seconds": 6.013358437921852
+      },
+      {
+        "round": 1,
+        "prompt_tokens": 2304,
+        "fixture_prompt_sha256": "3e75f7c5b6f011df",
+        "submitted_prompt_sha256": "51e534700e3c28829035637ac814f70e9156d725c2d9184c87c8c5908f446e95",
+        "submitted_matches_frozen_fixture": false,
+        "output_sha256": "8a0457156f68f2a591daa310f6f583dbdc71d5caed54fe8f35f6bde732ba4393",
+        "cached_tokens": 1279,
+        "latency_seconds": 6.196357937995344
+      },
+      {
+        "round": 2,
+        "prompt_tokens": 3584,
+        "fixture_prompt_sha256": "ad39e9096e1f00d4",
+        "submitted_prompt_sha256": "e5ef6e673cf337eb8cdfc094142c93134dfada51f99e42f1c53d2337f6669750",
+        "submitted_matches_frozen_fixture": false,
+        "output_sha256": "62d9588ef0b6da038042d828f91a8cabfd21e243374d56de5bbeb6318972a87c",
+        "cached_tokens": 2559,
+        "latency_seconds": 6.160991001990624
+      }
+    ],
+    "flush_result": {
+      "text": "Cache flushed.\nPlease check backend logs for more details. (When there are running or waiting requests, the operation will not be performed.)\n"
+    }
+  }
+}

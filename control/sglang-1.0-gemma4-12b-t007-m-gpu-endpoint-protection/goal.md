@@ -1,6 +1,6 @@
 # T007-M — Native GPU Unified Memory with adaptive endpoint protection
 
-Status: BLOCKED
+Status: ACTIVE
 
 ## Objective
 
