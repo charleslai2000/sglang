@@ -1,0 +1,161 @@
+#!/usr/bin/env python3
+"""Small real-model smoke for T007-M cache hits and actual-output history."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import pickle
+import time
+import urllib.request
+from pathlib import Path
+
+
+BASE = Path("/data/tmp/T007/T007-J-20261217/fixtures")
+URL = "http://127.0.0.1:31801"
+OUT = Path(
+    "control/sglang-1.0-gemma4-12b-t007-m-gpu-endpoint-protection/"
+    "runs/adapter-smoke-20261217T204500Z/gpu-smoke.json"
+)
+HTTP = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+
+
+def digest(tokens: list[int]) -> str:
+    return hashlib.sha256(",".join(map(str, tokens)).encode()).hexdigest()
+
+
+def post(route: str, payload: dict | None = None) -> dict:
+    req = urllib.request.Request(
+        URL + route,
+        data=json.dumps(payload or {}).encode(),
+        headers={"Content-Type": "application/json"},
+    )
+    with HTTP.open(req, timeout=300) as response:
+        body = response.read()
+    return json.loads(body) if body else {}
+
+
+def flush() -> dict:
+    return post("/flush_cache")
+
+
+def generate(prompt: list[int]) -> dict:
+    started = time.monotonic()
+    result = post(
+        "/generate",
+        {
+            "input_ids": prompt,
+            "sampling_params": {
+                "temperature": 0.0,
+                "top_k": 1,
+                "max_new_tokens": 256,
+                "ignore_eos": True,
+            },
+            "return_logprob": True,
+            "stream": False,
+        },
+    )
+    meta = result.get("meta_info", {})
+    token_logs = meta.get("output_token_logprobs") or []
+    output_ids = [int(row[1]) for row in token_logs]
+    if len(output_ids) != 256:
+        raise RuntimeError(f"generation returned {len(output_ids)} output token IDs")
+    return {
+        "output_ids": output_ids,
+        "output_sha256": digest(output_ids),
+        "prompt_tokens": meta.get("prompt_tokens"),
+        "cached_tokens": meta.get("cached_tokens"),
+        "latency_seconds": time.monotonic() - started,
+        "output_token_logprobs": [float(row[0]) for row in token_logs],
+    }
+
+
+def load_condition(condition: str) -> list[dict]:
+    path = BASE / f"{condition}-mechanism.pkl"
+    return pickle.loads(path.read_bytes())["fixture"]
+
+
+def run_condition(condition: str) -> dict:
+    fixture = load_condition(condition)
+    if len(fixture) != 3:
+        raise RuntimeError(f"{condition} mechanism fixture has {len(fixture)} requests")
+    flush()
+
+    # Cold/warm output-token comparison, isolated from the three-turn sequence.
+    cold = generate(fixture[0]["prompt"])
+    warm = generate(fixture[0]["prompt"])
+    correct = cold["output_ids"] == warm["output_ids"]
+    logprob_deltas = [
+        abs(a - b)
+        for a, b in zip(cold["output_token_logprobs"], warm["output_token_logprobs"])
+    ]
+    cold_warm = {
+        "prompt_sha256": fixture[0]["prompt_sha"],
+        "prompt_tokens": len(fixture[0]["prompt"]),
+        "cold_cached_tokens": cold["cached_tokens"],
+        "warm_cached_tokens": warm["cached_tokens"],
+        "cold_output_sha256": cold["output_sha256"],
+        "warm_output_sha256": warm["output_sha256"],
+        "greedy_output_ids_equal": correct,
+        "max_abs_output_token_logprob_delta": max(logprob_deltas, default=0.0),
+        "cold_seconds": cold["latency_seconds"],
+        "warm_seconds": warm["latency_seconds"],
+    }
+    if not correct:
+        raise RuntimeError(f"{condition} cold/warm greedy output diverged")
+
+    flush()
+    prompts = [list(fixture[0]["prompt"])]
+    outputs = []
+    rows = []
+    for idx in range(3):
+        result = generate(prompts[idx])
+        outputs.append(result["output_ids"])
+        rows.append(
+            {
+                "round": idx,
+                "prompt_tokens": len(prompts[idx]),
+                "fixture_prompt_sha256": fixture[idx]["prompt_sha"],
+                "submitted_prompt_sha256": digest(prompts[idx]),
+                "submitted_matches_frozen_fixture": (
+                    prompts[idx] == fixture[idx]["prompt"]
+                ),
+                "output_sha256": result["output_sha256"],
+                "cached_tokens": result["cached_tokens"],
+                "latency_seconds": result["latency_seconds"],
+            }
+        )
+        if idx < 2:
+            if condition == "E":
+                # E keeps the frozen simulated history in the next prompt.
+                prompts.append(list(fixture[idx + 1]["prompt"]))
+            else:
+                # F substitutes the actual model output for the simulated
+                # history, so D can be tested against genuinely submitted IDs.
+                prev_fixture = fixture[idx]["prompt"]
+                next_fixture = fixture[idx + 1]["prompt"]
+                new_input_start = len(prev_fixture) + len(fixture[idx]["output"])
+                prompts.append(
+                    prompts[idx]
+                    + outputs[idx]
+                    + list(next_fixture[new_input_start:])
+                )
+
+    flush_result = flush()
+    return {
+        "condition": condition,
+        "cold_warm": cold_warm,
+        "rounds": rows,
+        "flush_result": flush_result,
+    }
+
+
+def main() -> None:
+    OUT.parent.mkdir(parents=True, exist_ok=True)
+    result = {condition: run_condition(condition) for condition in ("E", "F")}
+    OUT.write_text(json.dumps(result, indent=2) + "\n")
+    print(json.dumps(result, indent=2))
+
+
+if __name__ == "__main__":
+    main()
