@@ -90,7 +90,7 @@ def main() -> None:
             )
             for idx in range(2)
         ]
-        concurrent = [future.result() for future in futures]
+        overlap_results = [future.result() for future in futures]
     warm = generate(
         prompt, max_new_tokens=args.max_new_tokens, request_id=request_ids[2]
     )
@@ -98,7 +98,7 @@ def main() -> None:
     result = {
         "fixture_prompt_sha256": fixture["prompt_sha"],
         "prompt_tokens": len(prompt),
-        "concurrent_requests": concurrent,
+        "concurrent_requests": overlap_results,
         "post_overlap_repeat": warm,
         "flush_result": flush_result,
         "wall_seconds": time.monotonic() - started,

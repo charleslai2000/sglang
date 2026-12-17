@@ -1453,12 +1453,44 @@ class UnifiedRadixCache(BasePrefixCache):
                 if victim is None:
                     break
                 component_type, node_id = victim
+                endpoint_observer = getattr(self, "endpoint_protection", None)
+                before = dict(tracker) if endpoint_observer is not None else None
+                victim_path = None
+                if endpoint_observer is not None:
+                    path = self.tree_core.collect_path_info([node_id])[0]
+                    victim_path = next(
+                        (item for item in path if item.node_id == node_id), None
+                    )
                 if component_type == BASE_COMPONENT_TYPE:
                     self._evict_leaf_with_backup(node_id, tracker)
                 else:
                     # Joint walks strip SWA without collapsing leaves.
                     leaf_id, _ = self._evict_device_next_node(component_type, tracker)
                     assert leaf_id is None
+                if endpoint_observer is not None:
+                    delta = {
+                        int(kind): int(tokens - before.get(kind, 0))
+                        for kind, tokens in tracker.items()
+                        if tokens != before.get(kind, 0)
+                    }
+                    logger.info(
+                        "Experimental joint_lru victim component=%s node=%d "
+                        "native_eligible=true path=%s full_value_len=%s "
+                        "children=%s reclaimed_tokens=%s reclaimed_bytes=%d "
+                        "target_bytes=%d",
+                        component_type.name,
+                        node_id,
+                        None
+                        if victim_path is None
+                        else (victim_path.path_start, victim_path.path_end),
+                        None if victim_path is None else victim_path.full_value_len,
+                        None if victim_path is None else victim_path.num_children,
+                        delta,
+                        allocator.shared_bytes(
+                            tracker[BASE_COMPONENT_TYPE], tracker[window]
+                        ),
+                        target,
+                    )
         finally:
             self.tree_core.end_joint_eviction()
 
