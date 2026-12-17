@@ -620,6 +620,76 @@ def _trim_python_heap() -> None:
         pass
 
 
+def _rss_kib() -> int:
+    try:
+        for line in Path("/proc/self/status").read_text().splitlines():
+            if line.startswith("VmRSS:"):
+                return int(line.split()[1])
+    except OSError:
+        pass
+    return -1
+
+
+def _guard_cpu_arena_zeroing(events: list[dict], max_bytes: int = 1024**3):
+    """Observe real CPU backing zero calls and stop before an arena-wide touch."""
+    from sglang.srt.mem_cache.kv.memory import arena as arena_module
+
+    original_zero = arena_module.zero_pages
+    original_bind_zero = arena_module.bind_zero_pages
+
+    def check(kind: str, pages: torch.Tensor, page_bytes: int) -> None:
+        event = {
+            "kind": kind,
+            "physical_units": int(pages.numel()),
+            "unit_bytes": int(page_bytes),
+            "zero_bytes_requested": int(pages.numel()) * int(page_bytes),
+            "rss_kib_before": _rss_kib(),
+        }
+        events.append(event)
+        print(json.dumps({"stage": "cpu_arena_zero", **event}), flush=True)
+        if event["zero_bytes_requested"] > max_bytes:
+            raise RuntimeError(
+                "T007-J CPU diagnostic guard stopped arena zero request above "
+                f"{max_bytes} bytes: {event}"
+            )
+
+    def traced_zero(raw, pages, num_pages, page_bytes):
+        check("zero_pages", pages, page_bytes)
+        return original_zero(raw, pages, num_pages, page_bytes)
+
+    def traced_bind_zero(
+        raw,
+        virtual_units,
+        v2p,
+        p2v,
+        *,
+        num_pages,
+        page_bytes,
+        start_page=None,
+        pages=None,
+    ):
+        check("bind_zero_pages", virtual_units, page_bytes)
+        return original_bind_zero(
+            raw,
+            virtual_units,
+            v2p,
+            p2v,
+            num_pages=num_pages,
+            page_bytes=page_bytes,
+            start_page=start_page,
+            pages=pages,
+        )
+
+    arena_module.zero_pages = traced_zero
+    arena_module.bind_zero_pages = traced_bind_zero
+
+    def restore():
+        arena_module.zero_pages = original_zero
+        arena_module.bind_zero_pages = original_bind_zero
+
+    return restore
+
+
 def _run_one(cache, allocator, item, evictions):
     return i.run_request_interval128(
         cache,
@@ -735,6 +805,9 @@ def attach_joint_victim_capture(cache, state: dict, events: list[dict]) -> None:
 
 def _mechanism_cell(condition: str, rows: list[dict], out_dir: Path) -> dict:
     cache, allocator, runtime = i.build_native_cache()
+    print(json.dumps({"stage": "native_cache_ready", "condition": condition, "rss_kib": _rss_kib()}), flush=True)
+    zero_events: list[dict] = []
+    restore_zero_guard = _guard_cpu_arena_zeroing(zero_events)
     manager = EndpointManager(cache, allocator)
     evictions: list[dict] = []
     accounting_context = {"item": rows[0], "prior_items": []}
@@ -750,7 +823,9 @@ def _mechanism_cell(condition: str, rows: list[dict], out_dir: Path) -> dict:
         accounting_context["item"] = item
         accounting_context["prior_items"] = chain[:index]
         capture_state["item"] = item
+        print(json.dumps({"stage": "before_request", "send_position": item["send_position"], "rss_kib": _rss_kib()}), flush=True)
         row = _run_one(cache, allocator, item, evictions)
+        print(json.dumps({"stage": "after_request", "send_position": item["send_position"], "rss_kib": _rss_kib()}), flush=True)
         if row["prefix_len_after_req_init"] != row["joint_prefix_tokens"]:
             raise AssertionError("Req prefix did not use the production joint match")
         if condition == "F" and index == 0:
@@ -812,6 +887,7 @@ def _mechanism_cell(condition: str, rows: list[dict], out_dir: Path) -> dict:
             ),
             "endpoint_decision": event,
         })
+    restore_zero_guard()
     first = observed[0]["endpoint_decision"]
     if first["selected_endpoints"] != ["P", "D"]:
         raise AssertionError("cold start did not protect both endpoints")
@@ -853,6 +929,7 @@ def _mechanism_cell(condition: str, rows: list[dict], out_dir: Path) -> dict:
         "final_mapping_audit": mapping,
         "capacity_events": evictions,
         "native_joint_victims": victim_events,
+        "cpu_arena_zero_calls": zero_events,
     }
 
 
