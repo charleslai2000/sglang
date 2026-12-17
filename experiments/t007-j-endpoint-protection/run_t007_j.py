@@ -274,6 +274,13 @@ def ensure_window_boundary(cache, allocator, tokens: list[int], end: int) -> dic
     if whole_before is None:
         raise AssertionError(f"endpoint {end} is not a present exact Full path")
     signature_before = _path_signature(whole_before)
+    window_tokens = end - boundary
+    owner_ids_before_window = signature_before["full_owner_ids"][-window_tokens:]
+    if len(owner_ids_before_window) != window_tokens:
+        raise AssertionError("pre-split Full path is shorter than the target SWA window")
+    mapping_before_window = _verify_owner_mapping(
+        cache, allocator, owner_ids_before_window
+    )
     full_lru_before = _lru_digest(cache, d.ComponentType.FULL)
     swa_lru_before = _lru_digest(cache, d.ComponentType.SWA)
     key = RadixKey(array("q", tokens[:boundary]), extra_key=None, cache_salt=None)
@@ -290,6 +297,17 @@ def ensure_window_boundary(cache, allocator, tokens: list[int], end: int) -> dic
     mapping = _verify_owner_mapping(
         cache, allocator, signature_after["full_owner_ids"], validate_swa=False
     )
+    window_after = window_route(cache, allocator, tokens, end)
+    if window_after["owner_ids"] != owner_ids_before_window:
+        raise AssertionError("native split changed Full owners in the effective SWA window")
+    mapping_after_window = window_after["mapping"]
+    for key in (
+        "current_swa_rows_sha256",
+        "unique_current_swa_rows",
+        "read_map_matches_owner",
+    ):
+        if mapping_before_window[key] != mapping_after_window[key]:
+            raise AssertionError(f"native split changed current SWA mapping field {key}")
     return {
         "boundary": boundary,
         "split_called": True,
@@ -305,6 +323,8 @@ def ensure_window_boundary(cache, allocator, tokens: list[int], end: int) -> dic
         "token_path_preserved": True,
         "full_owner_ids_preserved": True,
         "current_mapping": mapping,
+        "effective_window_mapping_before": mapping_before_window,
+        "effective_window_mapping_after": mapping_after_window,
         "lru_side_effect": {
             "full_before": full_lru_before,
             "full_after": _lru_digest(cache, d.ComponentType.FULL),
