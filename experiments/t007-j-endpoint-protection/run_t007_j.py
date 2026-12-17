@@ -608,7 +608,7 @@ def _mechanism_cell(condition: str, rows: list[dict], out_dir: Path) -> dict:
     manager = EndpointManager(cache, allocator)
     evictions: list[dict] = []
     accounting_context = {"item": rows[0], "prior_items": []}
-    i._attach_accounting(cache, allocator, evictions, accounting_context)
+    d._attach_accounting(cache, allocator, evictions, accounting_context)
     victim_events = []
     capture_state = {"item": rows[0]}
     attach_joint_victim_capture(cache, capture_state, victim_events)
@@ -687,7 +687,7 @@ def _shared_prefix_and_switch_case(condition: str, first_item: dict) -> dict:
     manager = EndpointManager(cache, allocator)
     evictions: list[dict] = []
     accounting_context = {"item": first_item, "prior_items": []}
-    i._attach_accounting(cache, allocator, evictions, accounting_context)
+    d._attach_accounting(cache, allocator, evictions, accounting_context)
     capture_state = {"item": first_item}
     victim_events = []
     attach_joint_victim_capture(cache, capture_state, victim_events)
@@ -784,7 +784,7 @@ def _short_cell(condition: str, rows: list[dict], expected_order: list[dict], ou
     manager = EndpointManager(cache, allocator)
     evictions: list[dict] = []
     accounting_context = {"item": rows[0], "prior_items": []}
-    i._attach_accounting(cache, allocator, evictions, accounting_context)
+    d._attach_accounting(cache, allocator, evictions, accounting_context)
     victim_events = []
     capture_state = {"item": rows[0]}
     attach_joint_victim_capture(cache, capture_state, victim_events)
