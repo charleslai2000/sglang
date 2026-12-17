@@ -1,0 +1,10 @@
+Goal: T007-M native GPU endpoint-adapter cold/warm and multi-round smoke.
+Code WIP: 40c396e954f8b264569f5e04f2747b02bcfc465c (pushed).
+Model/config: frozen M06 C8-L1 GGUF, RTX 3090 TP=1, FP8 E5M2, Triton, context 32768, chunk 2048, max-running 32, decode full CUDA Graph retained.
+Native flags: Unified Memory + joint_lru, Rust backend required, endpoint opt-in ON.
+Budget cap inputs: Full max_total_tokens=1,123,829 (actual M06 Full sizing); ratio=40,960/1,123,829=0.036446826; mem-fraction-static=.96. Hard KV total ceiling=15,917,293,568 B including request table and arena sink; sizing must be verified from startup logs before requests.
+Started UTC: 2026-12-17T20:45:00Z
+Expected completion: startup, cold/repeat API checks, E/F one-client 3-round probe; bounded timeout 1800 sec; server and lock holder stopped/reaped.
+GPU lock: /tmp/f1-r16b-gpu-exclusive.lock.
+Preflight: GPU idle after prior diagnostic process; port 31801 free; no competing server detected.
+Prior diagnostic sizing (not qualifying): arena=15,994,761,216 B at max_total_tokens=1,146,880; exceeded hard ceiling by 77,467,648 B.

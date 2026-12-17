@@ -15,18 +15,24 @@ through the GPU Scheduler and real model outputs.
 - Cold then identical request returned identical generated text; second request
   matched 5/6 prompt tokens. Output token IDs were stable; reported token
   logprobs varied and no frozen tolerance was located yet.
-- First process and lock were stopped/reaped; GPU is idle.
+- The first adapter startup loaded the opt-in manager, Rust TreeCore, and
+  `joint_lru`. Arena bytes equaled the full ceiling, so no request was sent;
+  it was stopped to account for the separately allocated request table.
+- Added an adapter startup sizing record for actual arena, fixed terms, request
+  table shape, sink, and native sizing budget. The current retry targets 40,926
+  SWA rows to reserve the frozen request-table allowance; it remains gated on
+  the emitted actual sizing values.
+- The last server and GPU lock were stopped/reaped; GPU is idle.
 
 ## Next
 
-1. Correct Unified sizing inputs to the actual M06 Full target and measured
-   Full/SWA capacity ratio; verify arena bytes from startup output.
-2. Finish targeted source/runtime checks for the opt-in endpoint manager.
-3. Run cold/repeat and real-output E/F short chains; only then run the bounded
-   pressure sequence and capture joint reclaim/retraction evidence.
+1. Verify retry sizing including separately allocated request-table bytes.
+2. Run cold/repeat and real-output E/F short chains within the byte ceiling.
+3. Then run the bounded pressure sequence and capture joint reclaim/retraction
+   evidence.
 
 ## Remaining
 
-- GPU budget-compliant sizing and adaptation runtime validation.
+- GPU budget-compliant sizing and adaptation request-path validation.
 - Scheduler/model correctness, pressure, ownership, flush/cleanup evidence.
 - Two review files, final commit/tag/push and concise closeout.

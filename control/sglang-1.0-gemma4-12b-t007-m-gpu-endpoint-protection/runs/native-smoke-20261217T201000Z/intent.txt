@@ -1,0 +1,10 @@
+Goal: T007-M native GPU Unified Memory + joint_lru smoke before endpoint opt-in.
+Baseline: b6b9830fd62a5d10b336759f5d83a78b63519234
+Model/config: M06 C8-L1 GGUF; RTX 3090 TP=1; FP8 E5M2; Triton; context 32768; chunk 2048; max-running 32; decode CUDA graph retained.
+Native flags: --enable-unified-memory --radix-eviction-policy joint_lru.
+Sizing correction from production source: max-total-tokens=1146880 is a Full upper bound; set SWA/Full token ratio=40960/1123829=0.036454 (M06 actual pool-capacity ratio; M06 .8 is not byte-equivalent under unified sizing).
+Budget ceiling 15917293568 B including request table and arena sink; runtime profiling remains enabled.
+Started UTC: 2026-12-17T20:10:00Z
+Expected completion: native server startup plus cold/repeat smoke; server stopped and process tree reaped within 30 minutes.
+GPU exclusive lock: /tmp/f1-r16b-gpu-exclusive.lock.
+Preflight: RTX 3090 24576 MiB, 1 MiB used, no GPU process; no SGLang server process; ports 31690/31800 unused.

@@ -37,6 +37,19 @@ class AdaptiveEndpointProtection:
         self.swa_component = windows[0]
         self.records: dict[int, dict[str, Any]] = {}
         self._next_id = 1
+        allocator = cache.token_to_kv_pool_allocator
+        storage = allocator.storage
+        sized = storage.sized
+        fixed = tuple((item.name, int(item.bytes)) for item in sized.fixed)
+        logger.warning(
+            "Experimental endpoint protection KV sizing: arena=%d budget=%d "
+            "fixed=%s request_table_shape=%s sink=%d",
+            int(allocator.arena.total_bytes),
+            int(sized.budget_bytes),
+            fixed,
+            tuple(cache.req_to_token_pool.req_to_token.shape),
+            int(storage.plan.sink_bytes()),
+        )
 
     @staticmethod
     def _node_id(node) -> Optional[int]:

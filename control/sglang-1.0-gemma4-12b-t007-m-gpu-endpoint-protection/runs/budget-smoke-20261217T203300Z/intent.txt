@@ -1,0 +1,8 @@
+Goal: T007-M native GPU endpoint-adapter cold/warm and multi-round smoke.
+Code SHA before run: see manifest.txt; branch v1.0-3090-gemma4.
+Started UTC: 2026-12-17T20:33:00Z (launch planned immediately after preflight).
+Expected completion: server startup, exact arena sizing gate, cold/warm checks, E/F 3-request chains; bounded server timeout 1800 s; terminate/reap server and GPU lock.
+Model/config: frozen M06 C8-L1 GGUF, RTX 3090 TP=1, FP8 E5M2, Triton, context=32768, chunked-prefill=2048, max-running=32, decode full CUDA Graph retained.
+Native flags: Unified Memory + joint_lru; endpoint opt-in enabled; Rust TreeCore required; MRU suppression OFF.
+Budget: hard KV ceiling 15,917,293,568 B. Full max=1,123,829, SWA target=40,959 using ratio 40,959/1,123,829=0.03644593617000451. Previous startup measured one SWA row over; no requests were sent in that run. This run is request-gated on exact arena bytes <= ceiling.
+GPU lock: /tmp/f1-r16b-gpu-exclusive.lock.

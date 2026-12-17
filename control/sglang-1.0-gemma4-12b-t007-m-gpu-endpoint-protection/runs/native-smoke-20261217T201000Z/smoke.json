@@ -1,0 +1,175 @@
+[
+  {
+    "iteration": 0,
+    "text": "\n1.\n1.\n1",
+    "meta_info": {
+      "id": "2841deb2aa044737bc71f4303dd88e75",
+      "finish_reason": {
+        "type": "length",
+        "length": 8
+      },
+      "prompt_tokens": 6,
+      "weight_version": "default",
+      "num_retractions": 0,
+      "storage_prefetch_wait": 0.0,
+      "storage_staging_wait": 0.0,
+      "forward_entry_time": 1797538467.6057398,
+      "prefill_finished_time": 1797538468.142003,
+      "queue_time": 0.004012662917375565,
+      "input_token_logprobs": [],
+      "output_token_logprobs": [
+        [
+          -0.3357347249984741,
+          107,
+          null
+        ],
+        [
+          -0.6930728554725647,
+          236770,
+          null
+        ],
+        [
+          -0.9244380593299866,
+          236761,
+          null
+        ],
+        [
+          -0.8080017566680908,
+          107,
+          null
+        ],
+        [
+          -0.05884426832199097,
+          236770,
+          null
+        ],
+        [
+          -0.002895807381719351,
+          236761,
+          null
+        ],
+        [
+          -0.009143858216702938,
+          107,
+          null
+        ],
+        [
+          -0.016085611656308174,
+          236770,
+          null
+        ]
+      ],
+      "output_token_logprobs_length": 8,
+      "reasoning_tokens": 0,
+      "completion_tokens": 8,
+      "cached_tokens": 0,
+      "weight_versions": [
+        {
+          "version": "default",
+          "start": 0,
+          "end": 8
+        }
+      ],
+      "cached_tokens_details": null,
+      "dp_rank": null,
+      "e2e_latency": 0.712660635006614,
+      "request_received_ts": 1797538467.5983288,
+      "first_token_latency": 0.5436741947196424,
+      "api_server_dispatch_finish_ts": 1797538467.6001709,
+      "request_finished_ts": 1797538468.3109896,
+      "decode_throughput": 41.42344195257707,
+      "other_queue": 0.004012662917375565,
+      "prefill_latency": 0.5362632274627686,
+      "response_sent_to_client_ts": 1797538468.3159597
+    }
+  },
+  {
+    "iteration": 1,
+    "text": "\n1.\n1.\n1",
+    "meta_info": {
+      "id": "c6cf375ac8f14a4ebae8736108b38484",
+      "finish_reason": {
+        "type": "length",
+        "length": 8
+      },
+      "prompt_tokens": 6,
+      "weight_version": "default",
+      "num_retractions": 0,
+      "storage_prefetch_wait": 0.0,
+      "storage_staging_wait": 0.0,
+      "forward_entry_time": 1797538468.3225675,
+      "prefill_finished_time": 1797538468.6726182,
+      "queue_time": 0.0013377669965848327,
+      "input_token_logprobs": [],
+      "output_token_logprobs": [
+        [
+          -0.3389049470424652,
+          107,
+          null
+        ],
+        [
+          -0.7674299478530884,
+          236770,
+          null
+        ],
+        [
+          -0.7325513362884521,
+          236761,
+          null
+        ],
+        [
+          -0.7693417072296143,
+          107,
+          null
+        ],
+        [
+          -0.10039226710796356,
+          236770,
+          null
+        ],
+        [
+          -0.0037124301306903362,
+          236761,
+          null
+        ],
+        [
+          -0.00946534052491188,
+          107,
+          null
+        ],
+        [
+          -0.011744286864995956,
+          236770,
+          null
+        ]
+      ],
+      "output_token_logprobs_length": 8,
+      "reasoning_tokens": 0,
+      "completion_tokens": 8,
+      "cached_tokens": 5,
+      "weight_versions": [
+        {
+          "version": "default",
+          "start": 0,
+          "end": 8
+        }
+      ],
+      "cached_tokens_details": {
+        "device": 5,
+        "host": 0
+      },
+      "dp_rank": null,
+      "e2e_latency": 0.5980141500476748,
+      "request_received_ts": 1797538468.3193507,
+      "first_token_latency": 0.35326747805811465,
+      "api_server_dispatch_finish_ts": 1797538468.320066,
+      "request_finished_ts": 1797538468.9173648,
+      "decode_throughput": 28.601001775005102,
+      "other_queue": 0.0013377669965848327,
+      "prefill_latency": 0.350050687789917,
+      "before_queue": 0.0018789764726534486,
+      "after_prefill": 4.6798959374427795e-08,
+      "response_sent_to_client_ts": 1797538468.9181468
+    }
+  }
+]

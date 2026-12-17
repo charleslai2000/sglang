@@ -29,9 +29,13 @@ remote/worktree status are recorded.
 
 ## Result
 
-In progress. The first native startup proved the Rust/joint path but exceeded the
-byte ceiling by 77,467,648 B, so it is diagnostic only. A default-off cache-local
-adapter has been added; no qualifying GPU run has used it yet.
+In progress. Native GPU startup proved Rust `joint_lru`; the first run exceeded
+the byte ceiling by 77,467,648 B. A first opt-in adapter run loaded the feature
+but allocated an arena equal to the full byte ceiling before accounting for the
+separate request table, so it was stopped before requests. No over-budget request
+was sent. Startup now records the actual fixed terms and request-table shape;
+the next run is reduced accordingly. The default-off cache-local adapter is
+compiled, but no qualifying GPU request has used it yet.
 
 ## Remaining
 

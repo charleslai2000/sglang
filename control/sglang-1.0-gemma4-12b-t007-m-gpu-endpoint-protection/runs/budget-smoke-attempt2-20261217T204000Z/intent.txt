@@ -1,0 +1,8 @@
+Goal: T007-M native GPU endpoint-adapter sizing and correctness smoke.
+Started UTC: 2026-12-17T20:40:00Z.
+Expected completion: exact sizing gate then cold/warm and E/F three-request model-forward checks; server timeout 1800 s with cleanup.
+Model/config: M06 C8-L1 GGUF, RTX 3090 TP=1, FP8 E5M2, Triton, context 32768, chunk 2048, max-running 32, decode full CUDA Graph, prefill graph disabled.
+Native path: Unified Memory + joint_lru + RustUnifiedTreeCore, endpoint opt-in ON, MRU suppression OFF.
+Hard budget: 15,917,293,568 B, including arena, sink and request table. Previous arena-only run was exactly at this ceiling and had no requests; stopped for sizing correction.
+Inputs: max-total-tokens=1,123,829; SWA ratio=40,926/1,123,829=0.03641657227211613. Based on frozen CPU fixed request table 5,373,952 B, target arena 15,911,919,616 B; startup adapter log will record actual sized budget, fixed terms, request table shape, arena and sink before request gate.
+Lock: /tmp/f1-r16b-gpu-exclusive.lock. Port 31802.

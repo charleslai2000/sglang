@@ -12,10 +12,10 @@ from pathlib import Path
 
 
 BASE = Path("/data/tmp/T007/T007-J-20261217/fixtures")
-URL = "http://127.0.0.1:31801"
+URL = "http://127.0.0.1:31802"
 OUT = Path(
     "control/sglang-1.0-gemma4-12b-t007-m-gpu-endpoint-protection/"
-    "runs/adapter-smoke-20261217T204500Z/gpu-smoke.json"
+    "runs/budget-smoke-attempt2-20261217T204000Z/gpu-smoke.json"
 )
 HTTP = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
