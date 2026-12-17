@@ -505,6 +505,7 @@ def attach_joint_victim_capture(cache, state: dict, events: list[dict]) -> None:
     core = cache.tree_core
     original_pick = core.next_joint_eviction_victim
     original_step = cache._evict_device_next_node
+    original_leaf = cache._evict_device_leaf
     original_walk = cache._evict_by_joint_lru
     active = {"walk": False, "selected": None}
 
@@ -558,6 +559,36 @@ def attach_joint_victim_capture(cache, state: dict, events: list[dict]) -> None:
             }
         return result
 
+    def leaf(node_id, tracker):
+        selected = active["selected"]
+        before = (
+            i._node_digest(core, node_id)
+            if selected is not None
+            and selected["component"] == "full"
+            and selected["node_id"] == int(node_id)
+            else None
+        )
+        tracker_before = {str(k): int(v) for k, v in tracker.items()}
+        result = original_leaf(node_id, tracker)
+        if before is not None:
+            after = i._node_digest(core, node_id)
+            selected["execution"] = {
+                "before": before,
+                "after": after,
+                "changed_components": [
+                    name
+                    for name in ("full", "swa")
+                    if before.get(f"{name}_value_sha256")
+                    != after.get(f"{name}_value_sha256")
+                ],
+                "tracker_delta": {
+                    str(k): int(v) - tracker_before.get(str(k), 0)
+                    for k, v in tracker.items()
+                },
+                "backup_kv_returned": result is not None,
+            }
+        return result
+
     def walk(params, tracker, **kwargs):
         active["walk"] = True
         try:
@@ -568,6 +599,7 @@ def attach_joint_victim_capture(cache, state: dict, events: list[dict]) -> None:
 
     core.next_joint_eviction_victim = pick
     cache._evict_device_next_node = step
+    cache._evict_device_leaf = leaf
     cache._evict_by_joint_lru = walk
 
 
@@ -619,6 +651,16 @@ def _mechanism_cell(condition: str, rows: list[dict], out_dir: Path) -> dict:
             f"initial dual endpoint protected {unique_initial_swa} SWA slots; "
             f"logical interval union expects {expected_initial_union}"
         )
+    if len(observed) > 1:
+        expected_kind = "P" if condition == "E" else "D"
+        if observed[1]["endpoint_decision"]["decision"] != f"exact-previous-{expected_kind}":
+            raise AssertionError(
+                f"{condition} continuation selected "
+                f"{observed[1]['endpoint_decision']['decision']}, expected {expected_kind}"
+            )
+        target_endpoint = observed[1]["endpoint_decision"]["selected_windows"]
+        if len(target_endpoint) != 1 or target_endpoint[0]["end"] - target_endpoint[0]["start"] != WINDOW:
+            raise AssertionError("steady endpoint protection was not exactly one SWA window")
     cleanup = manager.cleanup()
     mapping = i._actual_swa_mapping_audit(cache, allocator)
     if not mapping["all_pairable_live_tree_refs_have_current_owner_mapping"]:
@@ -635,6 +677,104 @@ def _mechanism_cell(condition: str, rows: list[dict], out_dir: Path) -> dict:
         "cleanup": cleanup,
         "final_mapping_audit": mapping,
         "capacity_events": evictions,
+        "native_joint_victims": victim_events,
+    }
+
+
+def _shared_prefix_and_switch_case(condition: str, first_item: dict) -> dict:
+    """A partial continuation must fall back safely without stealing shared locks."""
+    cache, allocator, runtime = i.build_native_cache()
+    manager = EndpointManager(cache, allocator)
+    evictions: list[dict] = []
+    accounting_context = {"item": first_item, "prior_items": []}
+    i._attach_accounting(cache, allocator, evictions, accounting_context)
+    capture_state = {"item": first_item}
+    victim_events = []
+    attach_joint_victim_capture(cache, capture_state, victim_events)
+
+    first_row = _run_one(cache, allocator, first_item, evictions)
+    first_event = manager.after_request(first_item, first_row)
+    first_record = first_event["previous_record_replaced"]
+    common_len = 512
+    suffix = [2_000_000_000 + n for n in range(len(first_item["prompt"]) - common_len)]
+    second_prompt = list(first_item["prompt"][:common_len]) + suffix
+    second = dict(first_item)
+    second["prompt"] = second_prompt
+    second["prompt_sha"] = d._token_hash(second_prompt)
+    second["output"] = list(first_item["output"])
+    second["round"] = int(first_item["round"]) + 1
+    accounting_context["item"] = second
+    accounting_context["prior_items"] = [first_item]
+    capture_state["item"] = second
+    second_row = _run_one(cache, allocator, second, evictions)
+    if second_row["full_hit_tokens"] != common_len or second_row["joint_prefix_tokens"] != common_len:
+        raise AssertionError(
+            "partial mode-switch fixture did not produce the intended exact shared prefix: "
+            f"Full={second_row['full_hit_tokens']} joint={second_row['joint_prefix_tokens']}"
+        )
+    second_event = manager.after_request(second, second_row)
+    if second_event["decision"] != "conservative-dual":
+        raise AssertionError("partial match did not trigger the conservative dual-endpoint fallback")
+    second_record = second_event["previous_record_replaced"]
+    if second_record == first_record:
+        raise AssertionError("partial match incorrectly associated with the first endpoint record")
+
+    common_path = route_to_exact_endpoint(cache, second_prompt, common_len)
+    if common_path is None:
+        raise AssertionError("shared-prefix endpoint disappeared after the second request")
+    before_release = [
+        {
+            "node_id": n["node_id"],
+            "start": n["start"],
+            "end": n["end"],
+            "full_lock": cache.tree_core.get_component_device_lock_ref(
+                n["node_id"], d.ComponentType.FULL
+            ),
+            "swa_lock": cache.tree_core.get_component_device_lock_ref(
+                n["node_id"], d.ComponentType.SWA
+            ),
+        }
+        for n in common_path["route"]
+    ]
+    manager.release_record(second_record)
+    after_release_path = route_to_exact_endpoint(cache, second_prompt, common_len)
+    after_release = [
+        {
+            "node_id": n["node_id"],
+            "start": n["start"],
+            "end": n["end"],
+            "full_lock": cache.tree_core.get_component_device_lock_ref(
+                n["node_id"], d.ComponentType.FULL
+            ),
+            "swa_lock": cache.tree_core.get_component_device_lock_ref(
+                n["node_id"], d.ComponentType.SWA
+            ),
+        }
+        for n in after_release_path["route"]
+    ]
+    if not after_release or any(n["full_lock"] <= 0 for n in after_release):
+        raise AssertionError("releasing the second record removed another path's Full protection")
+    if any(n["start"] >= 1 and n["swa_lock"] <= 0 for n in after_release):
+        raise AssertionError("releasing the second record removed shared SWA window protection")
+    shared_ledger = manager.protected_ledger_check()
+    cleanup = manager.cleanup()
+    mapping = i._actual_swa_mapping_audit(cache, allocator)
+    return {
+        "condition": condition,
+        "synthetic_mode_switch": "512-token shared prefix followed by a divergent suffix",
+        "first_request_decision": first_event["decision"],
+        "second_match": {
+            "full": second_row["full_hit_tokens"],
+            "joint": second_row["joint_prefix_tokens"],
+            "decision": second_event["decision"],
+        },
+        "shared_path_before_release": before_release,
+        "shared_path_after_second_record_release": after_release,
+        "other_receipt_remained_effective": True,
+        "remaining_record_ledger": shared_ledger,
+        "cleanup": cleanup,
+        "mapping_audit": mapping,
+        "runtime": runtime,
         "native_joint_victims": victim_events,
     }
 
@@ -663,6 +803,7 @@ def _short_cell(condition: str, rows: list[dict], expected_order: list[dict], ou
             or expected["sha"] != item["prompt_sha"]
         ):
             raise AssertionError(f"frozen M06 identity mismatch at send {item['send_position']}")
+        capture_state["item"] = item
         row = _run_one(cache, allocator, item, evictions)
         event = manager.after_request(item, row)
         result = {
@@ -754,6 +895,9 @@ def main() -> None:
         if args.phase == "mechanism":
             output["conditions"][condition] = _mechanism_cell(
                 condition, fixtures[condition], args.out
+            )
+            output["conditions"][condition]["shared_prefix_and_mode_switch"] = (
+                _shared_prefix_and_switch_case(condition, fixtures[condition][0])
             )
         else:
             output["conditions"][condition] = _short_cell(
