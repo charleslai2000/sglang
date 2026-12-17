@@ -101,6 +101,12 @@ class CapacitySummary:
         }
 
 
+class CellFailure(RuntimeError):
+    def __init__(self, message: str, evidence: dict):
+        super().__init__(message)
+        self.evidence = evidence
+
+
 def observe_resident(peak: dict, allocator):
     resident = K._pool_residency(allocator)
     peak["resident_kv_bytes"] = max(peak.get("resident_kv_bytes", 0), resident["resident_kv_bytes"])
@@ -331,7 +337,7 @@ def _decode_one(cache, req, state):
 
 def _run_schedule(
     cache, allocator, manager, items, *, label: str, expected: dict | None,
-    capture_state: dict, resident_peak: dict,
+    capture_state: dict, resident_peak: dict, capacity_events, victim_events, sink_bytes: int,
 ):
     """Use native PrefillAdder each pass; only the model forward is replaced by KV commits."""
     waiting = deque(items)
@@ -355,9 +361,14 @@ def _run_schedule(
     prefill_budget_demands = 0
     peak_pending_request_rows = 0
     peak_pending_state_slots = 0
-    retracted_reqs = 0
+    prefill_retractions = 0
+    decode_retracted_requests = 0
+    decode_capacity_failures = []
+    retraction_attempts = 0
+    aborted_retractions = []
 
     def match_and_record(req, item):
+        req.full_untruncated_fill_ids = array("q", item["prompt"]) + req.output_ids
         matched = _match_once(cache, req)
         key = req.rid
         per_req_attempts[key] = per_req_attempts.get(key, 0) + 1
@@ -461,7 +472,10 @@ def _run_schedule(
                 else:
                     if req not in active:
                         active.append(req)
-                        req_decode[req] = {"item": item, "decode_forwarded": 0}
+                    req_decode[req] = {
+                        "item": item,
+                        "decode_forwarded": len(req.output_ids),
+                    }
             if adder.new_chunked_req is not None:
                 chunked_req = adder.new_chunked_req
 
@@ -470,11 +484,10 @@ def _run_schedule(
         peak_pending_request_rows = max(peak_pending_request_rows, budget.pending_request_rows)
         peak_pending_state_slots = max(peak_pending_state_slots, budget.pending_state_slots)
         if adder.preempt_list:
-            retracted_reqs += len(adder.preempt_list)
-            raise RuntimeError(
-                "native PrefillAdder retracted a running request; preserving first-site evidence "
-                "instead of silently replacing Scheduler requeue ownership"
-            )
+            preempted = list(adder.preempt_list)
+            prefill_retractions += len(preempted)
+            active[:] = list(running.reqs)
+            waiting.extendleft(req_items[req] for req in preempted[::-1])
 
         max_active = max(max_active, len(active) + int(chunked_req is not None))
         if len(active) + int(chunked_req is not None) > MAX_RUNNING:
@@ -489,10 +502,114 @@ def _run_schedule(
         if active:
             decode_batch = _running_batch(cache, allocator, active)
             capture_state["item"] = req_items[active[0]]
+            decode_demand = int(decode_batch.new_tokens_required_next_decode())
+            resident_before_check = K._pool_residency(allocator)
+            protected_before_check = {
+                "full": int(cache.tree_core.component_protected_size(D.ComponentType.FULL)),
+                "swa": int(cache.tree_core.component_protected_size(D.ComponentType.SWA)),
+            }
+            victim_start = len(victim_events)
+            reclaim_start = capacity_events.calls
             decode_fits = decode_batch.check_decode_mem()
-            decode_batches.append({"active": len(active), "fits": bool(decode_fits)})
             if not decode_fits:
-                raise RuntimeError(f"running Decode batch lost capacity in {label}; active={len(active)}")
+                retraction_attempts += 1
+                failure = {
+                    "label": label,
+                    "stage": "before_decode",
+                    "send_position": req_items[active[0]].get("send_position"),
+                    "active_before": [
+                        {
+                            "rid": req.rid,
+                            "send_position": req_items[req].get("send_position"),
+                            "output_tokens_forwarded": len(req.output_ids),
+                            "request_row": int(req.kv.req_pool_idx),
+                        }
+                        for req in active
+                    ],
+                    "waiting_count": len(waiting),
+                    "waiting_head": None if not waiting else waiting[0].get("send_position"),
+                    "chunked_send_position": (
+                        None if chunked_req is None else req_items[chunked_req].get("send_position")
+                    ),
+                    "decode_demand_tokens": decode_demand,
+                    "resident_before_check": resident_before_check,
+                    "direct_available_bytes_before_check": max(
+                        0,
+                        int(allocator.arena.total_bytes)
+                        - int(sink_bytes)
+                        - int(resident_before_check["resident_kv_bytes"]),
+                    ),
+                    "protected_before_check": protected_before_check,
+                    "request_owned_tokens_before_check": sum(
+                        max(0, int(req.kv.kv_allocated_len) - int(req.kv.cache_protected_len))
+                        for req in active
+                    ),
+                    "pending_prefill": {
+                        "request_rows": int(budget.pending_request_rows),
+                        "state_slots": int(budget.pending_state_slots),
+                        "demand_shapes": len(budget._demands),
+                        "allocator_questions": len(budget._answers),
+                    },
+                    "joint_reclaim_calls_during_check": capacity_events.calls - reclaim_start,
+                    "joint_victims_during_check": victim_events[victim_start:],
+                }
+                resident_after_check = K._pool_residency(allocator)
+                failure["resident_after_check"] = resident_after_check
+                failure["protected_after_check"] = {
+                    "full": int(cache.tree_core.component_protected_size(D.ComponentType.FULL)),
+                    "swa": int(cache.tree_core.component_protected_size(D.ComponentType.SWA)),
+                }
+                retracted, _, aborted = decode_batch.retract_decode(request_retirer)
+                active[:] = list(decode_batch.reqs)
+                failure["retracted"] = [
+                    {
+                        "rid": req.rid,
+                        "send_position": req_items[req].get("send_position"),
+                        "output_tokens_forwarded": len(req.output_ids),
+                    }
+                    for req in retracted
+                ]
+                failure["aborted"] = [
+                    {
+                        "rid": req.rid,
+                        "send_position": req_items[req].get("send_position"),
+                        "finished_reason": str(req.finished_reason),
+                    }
+                    for req in aborted
+                ]
+                failure["active_after_retraction"] = [req.rid for req in active]
+                failure["resident_after_retraction"] = K._pool_residency(allocator)
+                failure["protected_after_retraction"] = {
+                    "full": int(cache.tree_core.component_protected_size(D.ComponentType.FULL)),
+                    "swa": int(cache.tree_core.component_protected_size(D.ComponentType.SWA)),
+                }
+                failure["joint_reclaim_calls_through_retraction"] = (
+                    capacity_events.calls - reclaim_start
+                )
+                failure["joint_victims_through_retraction"] = victim_events[victim_start:]
+                if len(decode_capacity_failures) < 8:
+                    decode_capacity_failures.append(failure)
+                decode_retracted_requests += len(retracted)
+                aborted_retractions.extend(failure["aborted"])
+                if aborted:
+                    raise CellFailure(
+                        f"native Decode retraction aborted requests in {label}", failure
+                    )
+                waiting.extendleft(req_items[req] for req in reversed(retracted))
+                if active:
+                    fits_after_retraction = bool(decode_batch.check_decode_mem())
+                    failure["decode_fits_after_retraction"] = fits_after_retraction
+                    if not fits_after_retraction:
+                        raise CellFailure(
+                            f"native Decode retraction did not restore capacity in {label}", failure
+                        )
+                    decode_batches.append({
+                        "active": len(active), "fits": True, "after_retraction": True
+                    })
+                if not active:
+                    continue
+            else:
+                decode_batches.append({"active": len(active), "fits": True})
             for req in list(active):
                 item = req_items[req]
                 capture_state["item"] = item
@@ -503,7 +620,7 @@ def _run_schedule(
             finished = [req for req in active if req_decode[req]["decode_forwarded"] == len(req_items[req]["output"]) - 1]
             for req in finished:
                 item = req_items[req]
-                _finish_req(cache, manager, item, req, req_matches[req], endpoint_rows)
+                _finish_req(cache, manager, item, req, first_matches[req], endpoint_rows)
                 active.remove(req)
                 del req_decode[req]
 
@@ -546,7 +663,11 @@ def _run_schedule(
         "prefill_budget_demand_shapes": prefill_budget_demands,
         "peak_pending_request_rows_per_schedule_pass": peak_pending_request_rows,
         "peak_pending_state_slots_per_schedule_pass": peak_pending_state_slots,
-        "native_prefill_retractions": retracted_reqs,
+        "native_prefill_retractions": prefill_retractions,
+        "native_decode_retracted_requests": decode_retracted_requests,
+        "decode_capacity_failures": decode_capacity_failures,
+        "native_decode_retraction_attempts": retraction_attempts,
+        "native_aborted_retractions": aborted_retractions,
         "native_joint_victim_count": None,
     }
 
@@ -604,6 +725,8 @@ def run_cell(condition: str, phase: str):
         cache, allocator, endpoint_manager, items,
         label=f"{condition}-{phase}", expected=expected,
         capture_state=capture_state, resident_peak=resident_peak,
+        capacity_events=capacity_events, victim_events=victim_events,
+        sink_bytes=runtime["sink_bytes"],
     )
     if resident_peak.get("resident_kv_bytes", 0) + runtime["sink_bytes"] > runtime["arena_bytes"]:
         raise AssertionError("sampled simultaneous KV peak plus padding sink exceeded KVArena")
@@ -647,7 +770,21 @@ def main():
     parser.add_argument("--out", type=Path, required=True)
     args = parser.parse_args()
     args.out.mkdir(parents=True, exist_ok=True)
-    result = run_cell(args.condition, args.phase)
+    try:
+        result = run_cell(args.condition, args.phase)
+    except Exception as exc:
+        failure_path = args.out / f"{args.phase}-{args.condition}-failure.json"
+        payload = {
+            "condition": args.condition,
+            "phase": args.phase,
+            "status": "FAIL",
+            "error_type": type(exc).__name__,
+            "error": str(exc),
+            "evidence": getattr(exc, "evidence", {}),
+        }
+        failure_path.write_text(json.dumps(payload, indent=2, sort_keys=True) + "\n")
+        print(json.dumps({"failure": str(exc), "evidence": str(failure_path)}), flush=True)
+        raise
     output_path = args.out / f"{args.phase}-{args.condition}.json"
     output_path.write_text(json.dumps(result, indent=2, sort_keys=True) + "\n")
     print(json.dumps({"output": str(output_path), "completed": result["schedule"]["completed"], "oracle": result["schedule"]["oracle"], "active_peak": result["schedule"]["active_peak_including_chunked"]}), flush=True)
