@@ -151,6 +151,8 @@ import torch
 from sglang.srt.managers.schedule_batch import Req, ScheduleBatch
 from sglang.srt.managers.schedule_policy import AddReqResult, PrefillAdder
 from sglang.srt.managers.scheduler_components.request_retirer import RequestRetirer
+from sglang.srt.sampling.sampling_batch_info import SamplingBatchInfo
+from sglang.srt.sampling.penaltylib.orchestrator import BatchedPenalizerOrchestrator
 from sglang.srt.mem_cache.allocation import alloc_token_slots, retire_window
 from sglang.srt.mem_cache.common import checkpoint_kv_cache, release_kv_cache
 from sglang.srt.mem_cache.prefill_budget import ChainPrefillBudget
@@ -241,6 +243,27 @@ def _running_batch(cache, allocator, reqs):
         dtype=torch.int32,
     )
     batch.seq_lens_sum = sum(seq_lens)
+    # filter_batch is part of the real RequestRetirer path. Sampling has no
+    # model forward in this CPU harness, but provide its native empty-penalty
+    # state so filtering the surviving rows keeps Scheduler semantics.
+    batch.sampling_info = SamplingBatchInfo(
+        temperatures=torch.ones(len(reqs), dtype=torch.float32),
+        top_ps=torch.ones(len(reqs), dtype=torch.float32),
+        top_ks=torch.tensor(
+            [req.sampling_params.top_k for req in reqs], dtype=torch.int64
+        ),
+        min_ps=torch.zeros(len(reqs), dtype=torch.float32),
+        is_all_greedy=all(req.sampling_params.top_k == 1 for req in reqs),
+        is_any_greedy=any(req.sampling_params.top_k == 1 for req in reqs),
+        need_top_p_sampling=False,
+        need_top_k_sampling=False,
+        need_min_p_sampling=False,
+        vocab_size=1,
+        device="cpu",
+    )
+    batch.sampling_info.penalizer_orchestrator = BatchedPenalizerOrchestrator(
+        vocab_size=1, batch=batch, penalizers=set()
+    )
     return batch
 
 
