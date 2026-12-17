@@ -602,6 +602,8 @@ def run_cell(condition: str, phase: str):
         label=f"{condition}-{phase}", expected=expected,
         capture_state=capture_state, resident_peak=resident_peak,
     )
+    if resident_peak.get("resident_kv_bytes", 0) + runtime["sink_bytes"] > runtime["arena_bytes"]:
+        raise AssertionError("sampled simultaneous KV peak plus padding sink exceeded KVArena")
     result["native_joint_victim_count"] = len(victim_events)
     pool_peak = K._pool_residency(allocator)
     pre_cleanup = endpoint_manager.protected_ledger_check()
@@ -628,6 +630,7 @@ def run_cell(condition: str, phase: str):
         "protected_before_cleanup": pre_cleanup,
         "resident_after_run": pool_peak,
         "resident_peak_during_allocations": resident_peak,
+        "peak_kv_plus_sink_bytes": resident_peak.get("resident_kv_bytes", 0) + runtime["sink_bytes"],
         "native_joint_victims": victim_events,
         "capacity_reclaims": capacity_events.summary(),
         "conservation": conservation,
