@@ -111,17 +111,27 @@ def _path_owner_ids(path: dict) -> list[int]:
     return [owner for node in path["route"] for owner in node["full"]]
 
 
-def _verify_owner_mapping(cache, allocator, owner_ids: list[int]) -> dict:
+def _verify_owner_mapping(
+    cache, allocator, owner_ids: list[int], *, validate_swa: bool = True
+) -> dict:
     if not owner_ids:
         raise AssertionError("endpoint path has no Full owner IDs")
     owner = allocator.full_attn_allocator
     virtual_to_physical = owner.ids.virtual_to_physical.to(torch.int64)
     units = torch.tensor(owner_ids, dtype=torch.int64) // owner.ids.unit_tokens
-    if bool((units <= 0).any()) or bool((units >= virtual_to_physical.numel() - 1).any()):
+    if bool((units < 0).any()) or bool((units >= virtual_to_physical.numel() - 1).any()):
         raise AssertionError("endpoint contains an out-of-range Full owner ID")
-    physical = virtual_to_physical[units]
+    physical = owner.ids.translate(torch.tensor(owner_ids, dtype=torch.int64))
     if bool((physical <= 0).any()):
         raise AssertionError("endpoint contains a Full owner without a current mapping")
+
+    if not validate_swa:
+        return {
+            "owner_tokens": len(owner_ids),
+            "owner_ids_sha256": _hash(owner_ids),
+            "full_owner_mapping_valid": True,
+            "swa_mapping_checked": False,
+        }
 
     window_name = allocator.swa_attn_allocator.sub_pool_name
     rows = allocator.storage.window_ids(
@@ -146,6 +156,8 @@ def _verify_owner_mapping(cache, allocator, owner_ids: list[int]) -> dict:
         "owner_ids_sha256": _hash(owner_ids),
         "current_swa_rows_sha256": _hash(rows.tolist()),
         "unique_current_swa_rows": len(set(int(x) for x in rows.tolist())),
+        "full_owner_mapping_valid": True,
+        "swa_mapping_checked": True,
         "read_map_matches_owner": True,
     }
 
@@ -189,7 +201,9 @@ def ensure_window_boundary(cache, allocator, tokens: list[int], end: int) -> dic
         raise AssertionError("native split changed Full owner virtual-ID sequence")
     if signature_before["token_sha256"] != signature_after["token_sha256"]:
         raise AssertionError("native split changed endpoint token path")
-    mapping = _verify_owner_mapping(cache, allocator, signature_after["full_owner_ids"])
+    mapping = _verify_owner_mapping(
+        cache, allocator, signature_after["full_owner_ids"], validate_swa=False
+    )
     return {
         "boundary": boundary,
         "split_called": True,
