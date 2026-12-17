@@ -1,0 +1,7 @@
+Goal: T007-M budget-compliant GPU smoke with native receipt semantics.
+Start UTC: 2026-12-17T20:56:00Z. Code baseline: 8f945bc2eed2b8227d31922760ab50afce98dd01 plus runner output-path update.
+Expected: verify real GPU finished checkpoint and native Full/SWA lock receipt handoff, then cold/warm and E/F 3-request chains. Server timeout 1800 s; ensure process cleanup and GPU lock release.
+RTX3090 / M06 C8-L1 model and config: GGUF Gemma4 12B, TP1, FP8 E5M2, Triton, mem fraction .96, context32768, max-running32, chunk2048, full decode CUDA Graph, prefill graph off.
+Unified + joint_lru; endpoint opt-in ON; RustUnifiedTreeCore; MRU suppression OFF.
+Budget inputs: Full max1,123,829, SWA ratio40,926/1,123,829=.03641657227211613. Prior actual arena+request table=15,916,212,356 B and sizing budget=15,916,216,320 B, under 15,917,293,568 B ceiling.
+Prior failures preserved in attempt2/attempt3. No request completed before this retry.
