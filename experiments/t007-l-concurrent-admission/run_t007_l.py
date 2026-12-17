@@ -364,6 +364,7 @@ def _run_schedule(
         prefill_budget_passes[type(budget).__name__] += 1
         pass_matches = {}
         if chunked_req is not None:
+            capture_state["item"] = req_items[chunked_req]
             chunked_req.init_next_round_input()
             resumed = chunked_req
             result = adder.add_chunked_req(resumed)
