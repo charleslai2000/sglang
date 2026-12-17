@@ -100,11 +100,13 @@ def build_native_cache():
             _SPARSE_ARENA_POINTERS.add(tensor.data_ptr())
             _SPARSE_ARENA_BACKINGS.append((backing, mapped, tensor))
             backing_records.append({"bytes": size, "mode": "fresh sparse mmap"})
+            print(json.dumps({"stage": "sparse_arena_backing_created", "bytes": size}), flush=True)
             return tensor
         return original_empty(*args, **kwargs)
 
     def sparse_aware_initialize(arena, raw):
         if raw.data_ptr() not in _SPARSE_ARENA_POINTERS:
+            print(json.dumps({"stage": "arena_initialize_dense_fallback", "bytes": raw.numel()}), flush=True)
             return original_initialize(arena, raw)
         # A newly truncated sparse file reads as zero. Probe the low, middle,
         # and high bytes before any request allocation; then verify writability.
@@ -112,6 +114,7 @@ def build_native_cache():
         zeros = raw[positions].tolist()
         if zeros != [0, 0, 0]:
             raise AssertionError(f"fresh sparse arena was not zero-filled: {zeros}")
+        print(json.dumps({"stage": "sparse_arena_initialize_skipped_full_zero", "bytes": raw.numel()}), flush=True)
         sentinels = torch.tensor([19, 37, 73], dtype=torch.uint8)
         raw[positions] = sentinels
         wrote = raw[positions].tolist()
@@ -123,7 +126,9 @@ def build_native_cache():
     torch.empty = sparse_aware_empty
     KVArena._initialize = sparse_aware_initialize
     try:
+        print(json.dumps({"stage": "native_builder_enter", "rss_kib": _rss_kib()}), flush=True)
         cache, allocator, runtime = i.build_native_cache()
+        print(json.dumps({"stage": "native_builder_return", "rss_kib": _rss_kib()}), flush=True)
     finally:
         torch.empty = original_empty
         KVArena._initialize = original_initialize
