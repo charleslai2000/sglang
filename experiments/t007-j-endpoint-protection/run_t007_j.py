@@ -549,6 +549,7 @@ class EndpointManager:
             "send_position": item["send_position"],
             "round": item["round"],
             "decision": decision,
+            "record_id": record_id,
             "matched_endpoint_records": matches,
             "match_full_tokens": row["full_hit_tokens"],
             "match_joint_tokens": row["joint_prefix_tokens"],
@@ -643,19 +644,31 @@ def _guard_cpu_arena_zeroing(events: list[dict], max_bytes: int = 1024**3):
     original_bind_zero = arena_module.bind_zero_pages
 
     def check(kind: str, pages: torch.Tensor, page_bytes: int) -> None:
-        event = {
-            "kind": kind,
-            "physical_units": int(pages.numel()),
-            "unit_bytes": int(page_bytes),
-            "zero_bytes_requested": int(pages.numel()) * int(page_bytes),
-            "rss_kib_before": _rss_kib(),
-        }
-        events.append(event)
-        print(json.dumps({"stage": "cpu_arena_zero", **event}), flush=True)
-        if event["zero_bytes_requested"] > max_bytes:
+        units = int(pages.numel())
+        zero_bytes = units * int(page_bytes)
+        event = next((item for item in events if item["kind"] == kind), None)
+        if event is None:
+            event = {
+                "kind": kind,
+                "calls": 0,
+                "physical_units_total": 0,
+                "zero_bytes_total": 0,
+                "max_single_zero_bytes": 0,
+                "max_rss_kib_before": 0,
+            }
+            events.append(event)
+        event["calls"] += 1
+        event["physical_units_total"] += units
+        event["zero_bytes_total"] += zero_bytes
+        event["max_single_zero_bytes"] = max(event["max_single_zero_bytes"], zero_bytes)
+        rss = _rss_kib()
+        event["max_rss_kib_before"] = max(event["max_rss_kib_before"], rss)
+        if event["calls"] == 1 or zero_bytes > max_bytes:
+            print(json.dumps({"stage": "cpu_arena_zero", **event}), flush=True)
+        if zero_bytes > max_bytes:
             raise RuntimeError(
                 "T007-J CPU diagnostic guard stopped arena zero request above "
-                f"{max_bytes} bytes: {event}"
+                f"{max_bytes} bytes: kind={kind} units={units} bytes={zero_bytes}"
             )
 
     def traced_zero(raw, pages, num_pages, page_bytes):
@@ -951,7 +964,7 @@ def _shared_prefix_and_switch_case(condition: str, first_item: dict) -> dict:
 
     first_row = _run_one(cache, allocator, first_item, evictions)
     first_event = manager.after_request(first_item, first_row)
-    first_record = first_event["previous_record_replaced"]
+    first_record = first_event["record_id"]
     common_len = 512
     suffix = [2_000_000_000 + n for n in range(len(first_item["prompt"]) - common_len)]
     second_prompt = list(first_item["prompt"][:common_len]) + suffix
@@ -972,7 +985,7 @@ def _shared_prefix_and_switch_case(condition: str, first_item: dict) -> dict:
     second_event = manager.after_request(second, second_row)
     if second_event["decision"] != "conservative-dual":
         raise AssertionError("partial match did not trigger the conservative dual-endpoint fallback")
-    second_record = second_event["previous_record_replaced"]
+    second_record = second_event["record_id"]
     if second_record == first_record:
         raise AssertionError("partial match incorrectly associated with the first endpoint record")
 
