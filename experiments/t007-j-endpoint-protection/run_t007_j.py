@@ -461,6 +461,14 @@ class EndpointManager:
                 "kind": kind,
                 "tokens": list(tokens),
                 "node_id": checked_path["node_id"],
+                "full_path_nodes": [
+                    {
+                        "node_id": n["node_id"],
+                        "start": n["start"],
+                        "end": n["end"],
+                    }
+                    for n in checked_path["route"]
+                ],
                 "full_lock": full_lock,
                 "swa_lock": swa_lock,
                 "window": target,
@@ -785,6 +793,44 @@ def compact_capacity_events(events: list[dict], item: dict) -> dict:
         "max_swa_shortfall": max_swa_shortfall,
         "reclaim_events": reclaim_events,
     }
+
+
+def describe_protected_victim(manager: EndpointManager, node_id: int) -> list[dict]:
+    """Map an observed victim to previously protected Full/window intervals."""
+    matches = []
+    for record_id, record in manager.records.items():
+        for endpoint in record["protected"]:
+            full_nodes = endpoint["full_path_nodes"]
+            full_span = next(
+                (
+                    {"start": n["start"], "end": n["end"]}
+                    for n in full_nodes
+                    if int(n["node_id"]) == int(node_id)
+                ),
+                None,
+            )
+            window_span = next(
+                (
+                    {"start": n["start"], "end": n["end"]}
+                    for n in endpoint["window"]["route"]
+                    if int(n["node_id"]) == int(node_id)
+                ),
+                None,
+            )
+            if full_span is not None or window_span is not None:
+                matches.append(
+                    {
+                        "record_id": record_id,
+                        "endpoint_kind": endpoint["kind"],
+                        "full_path_span": full_span,
+                        "protected_swa_window": window_span,
+                        "swa_interval": [
+                            endpoint["window"]["boundary"],
+                            endpoint["window"]["end"],
+                        ],
+                    }
+                )
+    return matches
 
 
 def attach_joint_victim_capture(cache, state: dict, events: list[dict]) -> None:
@@ -1158,6 +1204,11 @@ def _short_cell(condition: str, rows: list[dict], expected_order: list[dict], ou
         capacity_summary = compact_capacity_events(evictions[reclaim_start:], item)
         del evictions[reclaim_start:]
         evictions.append(capacity_summary)
+        request_victims = victim_events[victim_start:]
+        for victim in request_victims:
+            victim["prior_protected_endpoint_membership"] = describe_protected_victim(
+                manager, victim["node_id"]
+            )
         event = manager.after_request(item, row)
         result = {
             "send_position": item["send_position"],
@@ -1179,7 +1230,7 @@ def _short_cell(condition: str, rows: list[dict], expected_order: list[dict], ou
             "endpoint_decision": event,
             "request_peak_kv_bytes": row["request_peak_kv_bytes"],
             "request_reclaims": [capacity_summary],
-            "native_joint_victims": victim_events[victim_start:],
+            "native_joint_victims": request_victims,
         }
         results.append(result)
         if (
