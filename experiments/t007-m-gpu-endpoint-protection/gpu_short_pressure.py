@@ -53,13 +53,12 @@ def generate(row: dict, prompt: list[int], oracle_tokens: int) -> tuple[dict, li
                 "max_new_tokens": 256,
                 "ignore_eos": True,
             },
-            "return_logprob": True,
+            "return_logprob": False,
             "stream": False,
         },
     )
     meta = response.get("meta_info", {})
-    output_rows = meta.get("output_token_logprobs") or []
-    output_ids = [int(item[1]) for item in output_rows]
+    output_ids = [int(token) for token in response.get("output_ids", [])]
     if len(output_ids) != 256:
         raise RuntimeError(f"rid {rid}: expected 256 output IDs, got {len(output_ids)}")
     record = {

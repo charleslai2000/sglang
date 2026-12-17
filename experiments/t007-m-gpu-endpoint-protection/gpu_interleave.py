@@ -48,13 +48,12 @@ def generate(prompt: list[int], *, max_new_tokens: int, request_id: str) -> dict
                 "max_new_tokens": max_new_tokens,
                 "ignore_eos": True,
             },
-            "return_logprob": True,
+            "return_logprob": False,
             "stream": False,
         },
     )
     meta = response.get("meta_info", {})
-    output_rows = meta.get("output_token_logprobs") or []
-    output_ids = [int(row[1]) for row in output_rows]
+    output_ids = [int(token) for token in response.get("output_ids", [])]
     if len(output_ids) != max_new_tokens:
         raise RuntimeError(f"expected {max_new_tokens} output IDs, got {len(output_ids)}")
     output_hash = hashlib.sha256(",".join(map(str, output_ids)).encode()).hexdigest()

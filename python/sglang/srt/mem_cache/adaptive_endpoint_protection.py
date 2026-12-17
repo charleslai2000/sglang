@@ -248,6 +248,24 @@ class AdaptiveEndpointProtection:
                 "cache_salt": req.cache_salt,
             }
         if prompt_node is None or self._node_id(req.last_node) is None:
+            logger.error(
+                "Experimental endpoint finished missing node context rid=%s "
+                "committed_tokens=%d prompt_tokens=%d prompt_checkpoint=%s "
+                "last_node=%s admitted_match=%s finished=%s finished_reason=%s "
+                "prefix_len=%s extend_end=%s skip_insert=%s owned_kv_len=%s",
+                req.rid,
+                committed_tokens,
+                len(prompt),
+                prompt_node is not None,
+                self._node_id(req.last_node),
+                match,
+                getattr(req, "finished", None),
+                getattr(req, "finished_reason", None),
+                getattr(req, "prefix_len", None),
+                getattr(req, "extend_end", None),
+                getattr(req, "skip_radix_cache_insert", None),
+                getattr(req, "owned_kv_len", lambda: None)(),
+            )
             raise RuntimeError(
                 "finished request lost its prompt or committed endpoint node"
             )
