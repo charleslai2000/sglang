@@ -63,14 +63,19 @@ class CapacitySummary:
             self.pressure_event_count += 1
             if len(self.pressure_events) < 64:
                 self.pressure_events.append({
-                key: event[key]
-                for key in (
-                    "path", "demand", "joint_demand_bytes", "fits_before", "fits_after",
-                    "full_reclaimed_tokens", "window_reclaimed_tokens",
-                    "reclaimed_bytes_by_pool", "resident_before", "resident_after",
-                    "protected_before", "protected_after", "ordinary_component_fallback",
+                    key: event[key]
+                    for key in (
+                        "path", "demand", "joint_demand_bytes", "fits_before", "fits_after",
+                        "full_reclaimed_tokens", "window_reclaimed_tokens",
+                        "reclaimed_bytes_by_pool", "resident_before", "resident_after",
+                        "protected_before", "protected_after", "ordinary_component_fallback",
                     )
                 })
+
+    def __len__(self):
+        # D's production request lifecycle stores the number of reclaim calls
+        # at its end; it does not slice or inspect this observer.
+        return self.calls
 
     def summary(self):
         return {
