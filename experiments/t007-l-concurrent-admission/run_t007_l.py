@@ -133,9 +133,8 @@ def _adder(cache, allocator, running):
 
 def _apply_prefill_chunk(cache, req: Req, *, first: bool) -> dict:
     if first:
-        rows = cache.req_to_token_pool.alloc([req])
-        if rows is None:
-            raise RuntimeError("admitted request could not acquire its native request row")
+        if not req.kv.holds_kv or req.kv.kv_allocated_len != 0:
+            raise AssertionError("first admitted chunk must have a fresh, already acquired request row")
         prefix = int(req.prefix_len)
         prefix_ids = cache.prefix_device_indices(req)
         if len(prefix_ids) != prefix:
@@ -145,6 +144,8 @@ def _apply_prefill_chunk(cache, req: Req, *, first: bool) -> dict:
                 (req.kv.req_pool_idx, slice(0, prefix)), prefix_ids.to(torch.int32)
             )
         req.kv.set_row_len(prefix)
+    elif not req.kv.holds_kv:
+        raise AssertionError("chunk continuation lost its request row")
     start, end = int(req.prefix_len), int(req.extend_end)
     if end <= start:
         raise AssertionError(f"PrefillAdder admitted empty chunk for {req.rid}: {start}..{end}")
