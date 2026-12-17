@@ -521,8 +521,16 @@ def _run_schedule(
                         {
                             "rid": req.rid,
                             "send_position": req_items[req].get("send_position"),
+                            "prompt_sha": req_items[req].get("prompt_sha"),
+                            "oracle_tokens": int(req_items[req]["oracle_tokens"]),
+                            "first_business_match": first_matches.get(req),
+                            "latest_admission_match": req_matches.get(req),
                             "output_tokens_forwarded": len(req.output_ids),
                             "request_row": int(req.kv.req_pool_idx),
+                            "request_lock_held": req.lock is not None,
+                            "request_kv_held": bool(req.kv.holds_kv),
+                            "request_kv_allocated_len": int(req.kv.kv_allocated_len),
+                            "request_cache_protected_len": int(req.kv.cache_protected_len),
                         }
                         for req in active
                     ],
