@@ -86,6 +86,21 @@ class AdaptiveEndpointProtection:
             )
         req._endpoint_match_candidate = None
 
+    def admission_rejected(self, req, reason: str) -> None:
+        """Record and discard a real match that PrefillAdder did not admit."""
+        candidate = getattr(req, "_endpoint_match_candidate", None)
+        if candidate is not None:
+            logger.info(
+                "Experimental endpoint match rejected rid=%s full=%d joint=%d "
+                "node=%s reason=%s",
+                req.rid,
+                candidate["full"],
+                candidate["joint"],
+                candidate["node_id"],
+                reason,
+            )
+        req._endpoint_match_candidate = None
+
     def _key(self, tokens, end, extra_key, cache_salt) -> RadixKey:
         return RadixKey(
             array("q", tokens[:end]),

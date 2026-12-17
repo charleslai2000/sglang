@@ -4570,8 +4570,10 @@ class Scheduler(
             f"picked-rids={picked_rids}{more}"
         )
 
-    def _drop_unadmitted_match(self, req: Req) -> None:
+    def _drop_unadmitted_match(self, req: Req, reason: str) -> None:
         """Undo what the prefix match staged for a request this pass does not admit."""
+        if manager := getattr(self.tree_cache, "endpoint_protection", None):
+            manager.admission_rejected(req, reason)
         # init_next_round_input() may stage deferred Mamba COW/clear metadata,
         # and take a state slot a session does not own.
         req.kv.mamba_cow_src_index = None
@@ -4884,13 +4886,13 @@ class Scheduler(
             req.init_next_round_input(self.tree_cache, defer_cow_slot=defer_cow_slot)
             if adder.should_defer(req):
                 if defer_cow_slot:
-                    self._drop_unadmitted_match(req)
+                    self._drop_unadmitted_match(req, "prefill_deferred")
                 break
             if self.enable_hicache_storage and (
                 self._prefetch_after_device_hit_loss(req)
             ):
                 if defer_cow_slot:
-                    self._drop_unadmitted_match(req)
+                    self._drop_unadmitted_match(req, "device_hit_loss")
                 if bounded_active:
                     self.policy.mark_admission_skipped(req)
                 continue
@@ -4899,7 +4901,7 @@ class Scheduler(
                 req.time_stats.observe_storage_staging_ready(staging_ready)
                 if not staging_ready:
                     if defer_cow_slot:
-                        self._drop_unadmitted_match(req)
+                        self._drop_unadmitted_match(req, "staging_not_ready")
                     if bounded_active:
                         self.policy.mark_admission_skipped(req)
                     continue
@@ -4959,7 +4961,7 @@ class Scheduler(
                 # pre-existing from a session). Session-held slots have their own
                 # lifecycle and freeing them here causes double-free.
                 if not added:
-                    self._drop_unadmitted_match(req)
+                    self._drop_unadmitted_match(req, res.name)
                 if res == AddReqResult.UNSCHEDULABLE and not added:
                     # Nothing holding memory will give it back: waiting would
                     # keep the request queued forever.
