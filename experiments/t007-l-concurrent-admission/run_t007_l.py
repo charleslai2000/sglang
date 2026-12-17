@@ -551,7 +551,9 @@ def _run_schedule(
     }
 
 
-def replay_prelude(cache, allocator, manager, fixture, capacity_events, capture_state, resident_peak):
+def replay_prelude(
+    cache, allocator, manager, fixture, condition, capacity_events, capture_state, resident_peak
+):
     for item in fixture[:760]:
         capture_state["item"] = item
         row = K._run_one(cache, allocator, item, capacity_events)
@@ -594,7 +596,8 @@ def run_cell(condition: str, phase: str):
     prelude = None
     if phase == "full":
         prelude = replay_prelude(
-            cache, allocator, endpoint_manager, fixture, capacity_events, capture_state, resident_peak
+            cache, allocator, endpoint_manager, fixture, condition,
+            capacity_events, capture_state, resident_peak
         )
         # Use the unmodified final-round identities after the 760-send rebuild.
     result = _run_schedule(
