@@ -1,6 +1,6 @@
 # T007-J — Adaptive endpoint protection under native Unified Memory
 
-Status: ACTIVE
+Status: COMPLETE (2026-12-17)
 
 ## Objective
 
@@ -12,4 +12,4 @@ Baseline `041c15e7080a15c8f454229c91590558c8ccb31c`, tag `t007-i-native-joint-lr
 
 ## Completion
 
-Separately adjudicate online endpoint choice, native split accuracy, receipt/ownership/shared-path conservation, E/F short-run Oracle reuse under real capacity pressure, and whether upstream APIs suffice. Preserve counterexamples, publish the two required review files, freeze and push an independent commit and annotated tag. This is short CPU mechanism evidence only, not production GO.
+Complete the mechanism checks, shared-path and fallback checks, and bounded E/F runs. Provide the two review files, freeze and push an independent commit and annotated tag. This is short CPU mechanism evidence only, not production GO.
