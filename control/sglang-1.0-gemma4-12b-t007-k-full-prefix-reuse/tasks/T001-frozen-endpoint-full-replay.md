@@ -1,6 +1,6 @@
 # T001 — Frozen endpoint 20-round CPU replay
 
-Status: ACTIVE
+Status: DONE
 Work area: `experiments/`
 
 ## Objective
@@ -9,16 +9,16 @@ Extend T007-J's validated endpoint protection to the full frozen 40×20 E/F work
 
 ## Inputs
 
-T007-J final commit/tag, its endpoint runner and CPU artifacts, native Rust Inspector, D lifecycle/fixture/Oracle and K's frozen experiment contract.
+T007-J final commit/tag, endpoint runner and CPU artifacts, native Rust Inspector, D lifecycle/fixture/Oracle and K frozen experiment contract.
 
 ## Completion
 
-Both mode-switch checks; E/F 800-request identity and Oracle checks; all-round capacity/protection/reclaim summaries; first real failure evidence if any; final resource cleanup; two review materials; pushed final commit and annotated tag.
+Real-request P→D and D→P mode-switch checks; E/F 800-request identity and Oracle checks; all-round capacity/protection/reclaim summaries; correctness and cleanup; two review files; frozen and pushed commit plus annotated tag.
 
 ## Result
 
-The joint-capacity observer and per-round audit cadence are implemented in the reused J runner. The real-request P→D and D→P mode-switch cases passed with exact Oracle, Full and joint lengths and complete lock cleanup. E completed 800/800 with exact Oracle, Full and joint totals of 9,533,447; its send72 actual shared-capacity reclaim is recorded. F is running as an independent cold start.
+Both mode switches passed: all six requests had exact Full=joint=Oracle lengths, mapping errors were zero, and cleanup left zero endpoint records or protected tokens. E/F each completed all 800 fixture rows and each request's Full and joint hit equaled its independent Oracle. Totals were E 9,533,447 and F 9,727,247. The original arena and total byte budget were unchanged; maximum request occupancy was 15,911,755,776 B of 15,911,919,616 B. There were zero capacity overflows, ordinary-component fallbacks, owner mapping failures, allocator accounting errors, or final ownership leaks. Full round, pressure, switch, cleanup and hash evidence is in `/cache/tmp/sglang-1.0/review-evidence-<final-commit>.txt`; raw artifacts are under `/data/tmp/T007/T007-K-20261217/`.
 
 ## Remaining
 
-Complete the mode-switch checks, E/F full runs, evidence, and freeze.
+None for this Goal. This result covers deterministic CPU serial fixture replay only; it does not qualify GPU behavior, concurrent Scheduler behavior, or production deployment.

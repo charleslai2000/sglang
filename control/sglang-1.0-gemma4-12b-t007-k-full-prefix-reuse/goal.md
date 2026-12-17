@@ -1,6 +1,6 @@
 # T007-K — Full 20-round reuse with frozen T007-J endpoint protection
 
-Status: ACTIVE
+Status: COMPLETE
 
 ## Objective
 
