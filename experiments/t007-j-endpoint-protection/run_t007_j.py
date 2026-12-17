@@ -30,6 +30,7 @@ WINDOW = 1023
 PAGE = 1
 CLIENTS = 40
 LIMIT = 120
+FULL_LIMIT = 800
 ARENA_TMPDIR = Path("/data/tmp/T007/T007-J-20261217/arena")
 _SPARSE_ARENA_POINTERS: set[int] = set()
 _SPARSE_ARENA_BACKINGS: list[tuple[Any, mmap.mmap, torch.Tensor]] = []
@@ -55,6 +56,7 @@ d = i.d
 import torch
 from sglang.srt.mem_cache.radix_cache import RadixKey
 from sglang.srt.mem_cache.kv.memory.arena import KVArena
+from sglang.srt.mem_cache.kv.alloc.demand import KVDemand
 
 
 def _ints(value) -> list[int]:
@@ -519,7 +521,15 @@ class EndpointManager:
             "swa_unique_current_rows": len(swa_rows),
         }
 
-    def after_request(self, item: dict, row: dict) -> dict:
+    def protected_counts(self) -> dict:
+        core = self.cache.tree_core
+        return {
+            "full": int(core.component_protected_size(d.ComponentType.FULL)),
+            "swa": int(core.component_protected_size(d.ComponentType.SWA)),
+            "records": len(self.records),
+        }
+
+    def after_request(self, item: dict, row: dict, *, compact: bool = False) -> dict:
         matches = self._matching_endpoint_records(item, row)
         if len(matches) == 1:
             previous_id, endpoint_kind = matches[0]
@@ -533,12 +543,7 @@ class EndpointManager:
         prompt = list(item["prompt"])
         finished = prompt + list(item["output"][:-1])
         candidates = {"P": prompt, "D": finished}
-        before_handoff = self.protected_ledger_check() if self.records else {
-            "full_protected_tokens": 0,
-            "full_unique_owner_ids": 0,
-            "swa_protected_tokens": 0,
-            "swa_unique_current_rows": 0,
-        }
+        before_handoff = self.protected_counts()
         new_protection = []
         try:
             for kind in selected:
@@ -572,7 +577,7 @@ class EndpointManager:
             for endpoint in old["protected"]:
                 self._unlock_endpoint(endpoint)
 
-        ledger = self.protected_ledger_check()
+        after_handoff = self.protected_counts()
         event = {
             "send_position": item["send_position"],
             "round": item["round"],
@@ -586,17 +591,19 @@ class EndpointManager:
             "previous_record_replaced": previous_id,
             "protected_before_handoff": before_handoff,
             "protected_peak_after_new_acquire_before_old_release": handoff_peak,
+            "protected_after_handoff": after_handoff,
             "selected_windows": [
                 {
                     "kind": e["kind"],
                     "start": e["window"]["boundary"],
                     "end": e["window"]["end"],
                     "unique_current_swa_rows": e["window"]["mapping"]["unique_current_swa_rows"],
-                    "cut": e["cut"],
+                    "split_called": e["cut"]["split_called"],
+                    **({"cut": e["cut"]} if not compact else {}),
                 }
                 for e in new_protection
             ],
-            "treecore_protected": ledger,
+            "active_records": len(self.records),
             "allocator_byte_accounting_errors": self.allocator.verify_byte_accounting(),
         }
         self.events.append(event)
@@ -746,6 +753,112 @@ def _run_one(cache, allocator, item, evictions):
     )
 
 
+def _pool_residency(allocator) -> dict:
+    bands = {
+        band.sub_pool_name: {
+            "allocated_units": int(band.allocated_count()),
+            "entry_bytes": int(band.entry_bytes),
+            "live_bytes": int(band.allocated_count()) * int(band.entry_bytes),
+        }
+        for band in allocator.members
+    }
+    return {"bands": bands, "resident_kv_bytes": sum(x["live_bytes"] for x in bands.values())}
+
+
+def attach_unified_capacity_accounting(cache, allocator, events: list[dict]) -> None:
+    """Observe the real shared arena decision without per-pool shortfall guesses."""
+    core = cache.tree_core
+    originals = {
+        "evict_for_alloc": cache.evict_for_alloc,
+        "evict": cache.evict,
+    }
+    window_names = tuple(allocator.window_pool_names())
+
+    def record(path, demand, reclaim, *args, **kwargs):
+        before = _pool_residency(allocator)
+        compaction_before = bool(allocator.compaction_can_run())
+        full_tokens = int(demand.full_tokens if path == "evict_for_alloc" else demand.num_tokens)
+        window_tokens = dict(
+            demand.window_tokens if path == "evict_for_alloc" else demand.window_num_tokens
+        )
+        unknown = set(window_tokens) - set(window_names)
+        if unknown:
+            raise AssertionError(f"demand has unknown window pools {sorted(unknown)}; expected {window_names}")
+        for name in window_names:
+            window_tokens.setdefault(name, 0)
+        page_size = allocator.page_size
+        members = {band.sub_pool_name: band for band in allocator.members}
+        demand_bytes = (
+            ((full_tokens + page_size - 1) // page_size)
+            * members[allocator.full_attn_allocator.sub_pool_name].entry_bytes_per_page
+            + sum(
+                ((tokens + page_size - 1) // page_size)
+                * members[name].entry_bytes_per_page
+                for name, tokens in window_tokens.items()
+            )
+        )
+        fits_before = allocator.ensure_capacity(
+            demand if path == "evict_for_alloc" else KVDemand(full_tokens, window_tokens).checked(window_names)
+        )
+        protected_before = {
+            "full": int(core.component_protected_size(d.ComponentType.FULL)),
+            "swa": int(core.component_protected_size(d.ComponentType.SWA)),
+            "full_evictable": int(core.component_evictable_size(d.ComponentType.FULL)),
+            "swa_evictable": int(core.component_evictable_size(d.ComponentType.SWA)),
+        }
+        result = reclaim(demand, *args, **kwargs)
+        after = _pool_residency(allocator)
+        fits_after = allocator.ensure_capacity(
+            demand if path == "evict_for_alloc" else KVDemand(full_tokens, window_tokens).checked(window_names)
+        )
+        bands = set(before["bands"]) | set(after["bands"])
+        delta_bytes = {
+            name: before["bands"].get(name, {}).get("live_bytes", 0)
+            - after["bands"].get(name, {}).get("live_bytes", 0)
+            for name in bands
+        }
+        protected_after = {
+            "full": int(core.component_protected_size(d.ComponentType.FULL)),
+            "swa": int(core.component_protected_size(d.ComponentType.SWA)),
+            "full_evictable": int(core.component_evictable_size(d.ComponentType.FULL)),
+            "swa_evictable": int(core.component_evictable_size(d.ComponentType.SWA)),
+        }
+        full_reclaimed = int(getattr(result, "num_tokens_evicted", 0))
+        window_reclaimed = dict(getattr(result, "window_num_tokens_evicted", {}))
+        errors = allocator.verify_byte_accounting()
+        if after["resident_kv_bytes"] > allocator.arena.total_bytes:
+            raise AssertionError("native allocated KV bytes exceeded shared arena")
+        if errors:
+            raise AssertionError(f"allocator accounting errors during reclaim: {errors}")
+        events.append({
+            "path": path,
+            "demand": {"full_tokens": full_tokens, "window_tokens": window_tokens},
+            "joint_demand_bytes": demand_bytes,
+            "joint_available_bytes_before": allocator.arena.total_bytes - before["resident_kv_bytes"],
+            "fits_before": bool(fits_before),
+            "resident_before": before,
+            "protected_before": protected_before,
+            "full_reclaimed_tokens": full_reclaimed,
+            "window_reclaimed_tokens": window_reclaimed,
+            "reclaimed_bytes_by_pool": delta_bytes,
+            "resident_after": after,
+            "protected_after": protected_after,
+            "joint_available_bytes_after": allocator.arena.total_bytes - after["resident_kv_bytes"],
+            "fits_after": bool(fits_after),
+            "ordinary_component_fallback": bool(
+                cache.evicts_by_joint_lru
+                and not compaction_before
+                and not fits_before
+            ),
+        })
+        return result
+
+    cache.evict_for_alloc = lambda demand: record(
+        "evict_for_alloc", demand, originals["evict_for_alloc"]
+    )
+    cache.evict = lambda params: record("evict", params, originals["evict"])
+
+
 def compact_capacity_events(events: list[dict], item: dict) -> dict:
     """Keep allocation pressure and real reclaim evidence per request only."""
     if not events:
@@ -754,16 +867,53 @@ def compact_capacity_events(events: list[dict], item: dict) -> dict:
             "client": item["client"],
             "round": item["round"],
             "allocation_calls": 0,
+            "total_full_reclaimed": 0,
+            "total_swa_reclaimed": 0,
+            "max_joint_shortfall_bytes": 0,
+            "any_joint_capacity_pressure": False,
+            "joint_capacity_reclaims": 0,
+            "reclaim_events": [],
         }
     reclaim_events = []
     total_full_reclaimed = 0
     total_swa_reclaimed = 0
+    max_joint_shortfall_bytes = 0
     max_full_shortfall = 0
     max_swa_shortfall = 0
     path_counts: dict[str, int] = {}
     for event in events:
         path = event.get("path", "unknown")
         path_counts[path] = path_counts.get(path, 0) + 1
+        if "full_reclaimed_tokens" in event:
+            full_reclaimed = int(event["full_reclaimed_tokens"])
+            window_reclaimed = sum(int(x) for x in event["window_reclaimed_tokens"].values())
+            total_full_reclaimed += full_reclaimed
+            total_swa_reclaimed += window_reclaimed
+            fits_before = bool(event["fits_before"])
+            joint_demand_bytes = int(event["joint_demand_bytes"])
+            available_before = int(event["joint_available_bytes_before"])
+            shortfall_bytes = max(0, joint_demand_bytes - available_before)
+            max_joint_shortfall_bytes = max(
+                max_joint_shortfall_bytes, 0 if fits_before else shortfall_bytes
+            )
+            if not fits_before or full_reclaimed or window_reclaimed:
+                reclaim_events.append({
+                    "path": path,
+                    "joint_demand_bytes": joint_demand_bytes,
+                    "joint_available_bytes_before": available_before,
+                    "joint_shortfall_bytes": shortfall_bytes,
+                    "fits_before": fits_before,
+                    "fits_after": bool(event["fits_after"]),
+                    "resident_before_bytes": event["resident_before"]["resident_kv_bytes"],
+                    "resident_after_bytes": event["resident_after"]["resident_kv_bytes"],
+                    "protected_before": event["protected_before"],
+                    "protected_after": event["protected_after"],
+                    "full_reclaimed_tokens": full_reclaimed,
+                    "window_reclaimed_tokens": event["window_reclaimed_tokens"],
+                    "reclaimed_bytes_by_pool": event["reclaimed_bytes_by_pool"],
+                    "ordinary_component_fallback": event["ordinary_component_fallback"],
+                })
+            continue
         total_full_reclaimed += int(event.get("full_evicted", 0))
         window_reclaimed = sum(int(x) for x in event.get("window_evicted", {}).values())
         total_swa_reclaimed += window_reclaimed
@@ -791,6 +941,11 @@ def compact_capacity_events(events: list[dict], item: dict) -> dict:
         "total_swa_reclaimed": total_swa_reclaimed,
         "max_full_shortfall": max_full_shortfall,
         "max_swa_shortfall": max_swa_shortfall,
+        "max_joint_shortfall_bytes": max_joint_shortfall_bytes,
+        "any_joint_capacity_pressure": any(not e.get("fits_before", True) for e in events),
+        "joint_capacity_reclaims": sum(
+            1 for e in events if not e.get("fits_before", True) and e.get("fits_after", False)
+        ),
         "reclaim_events": reclaim_events,
     }
 
@@ -833,7 +988,9 @@ def describe_protected_victim(manager: EndpointManager, node_id: int) -> list[di
     return matches
 
 
-def attach_joint_victim_capture(cache, state: dict, events: list[dict]) -> None:
+def attach_joint_victim_capture(
+    cache, state: dict, events: list[dict], *, detailed: bool = True
+) -> None:
     """Record the Rust-selected joint victim and its actual component delta."""
     core = cache.tree_core
     original_pick = core.next_joint_eviction_victim
@@ -851,41 +1008,43 @@ def attach_joint_victim_capture(cache, state: dict, events: list[dict]) -> None:
             active["selected"] = None
             return None
         component, node_id = result
+        full_value = core.get_component_device_value(node_id, d.ComponentType.FULL)
+        swa_value = core.get_component_device_value(node_id, d.ComponentType.SWA)
         record = {
             "send_position": state["item"]["send_position"],
             "component": component_name(component),
             "node_id": int(node_id),
             "selected_by": "Rust next_joint_eviction_victim",
-            "before": i._node_digest(core, node_id),
+            "edge_tokens": len(core.get_node_token_ids(node_id)),
+            "full_tokens_before": 0 if full_value is None else int(full_value.numel()),
+            "swa_tokens_before": 0 if swa_value is None else int(swa_value.numel()),
+            "full_lock": int(core.get_component_device_lock_ref(node_id, d.ComponentType.FULL)),
+            "swa_lock": int(core.get_component_device_lock_ref(node_id, d.ComponentType.SWA)),
         }
+        if detailed:
+            record["before"] = i._node_digest(core, node_id)
         events.append(record)
         active["selected"] = record
         return result
 
     def step(component, tracker):
         selected = active["selected"]
-        before = (
-            i._node_digest(core, selected["node_id"])
-            if selected is not None and selected["component"] == component_name(component)
-            else None
-        )
+        before = None
+        if selected is not None and selected["component"] == component_name(component):
+            if detailed:
+                before = i._node_digest(core, selected["node_id"])
+            else:
+                before = int(tracker.get(component, 0))
         tracker_before = {str(k): int(v) for k, v in tracker.items()}
         result = original_step(component, tracker)
-        if before is not None:
-            after = i._node_digest(core, selected["node_id"])
+        if selected is not None and selected["component"] == component_name(component):
+            after = i._node_digest(core, selected["node_id"]) if detailed and core.contains_node(selected["node_id"]) else None
             delta = {
                 str(k): int(v) - tracker_before.get(str(k), 0)
                 for k, v in tracker.items()
             }
             selected["execution"] = {
-                "before": before,
                 "after": after,
-                "changed_components": [
-                    name
-                    for name in ("full", "swa")
-                    if before.get(f"{name}_value_sha256")
-                    != after.get(f"{name}_value_sha256")
-                ],
                 "tracker_delta": delta,
                 "returned_node_id": None if result[0] is None else int(result[0]),
                 "made_progress": bool(result[1]),
@@ -894,32 +1053,33 @@ def attach_joint_victim_capture(cache, state: dict, events: list[dict]) -> None:
 
     def leaf(node_id, tracker):
         selected = active["selected"]
-        before = (
-            i._node_digest(core, node_id)
-            if selected is not None
+        matches = (
+            selected is not None
             and selected["component"] == "full"
             and selected["node_id"] == int(node_id)
-            else None
         )
+        before = i._node_digest(core, node_id) if matches and detailed else ({} if matches else None)
         tracker_before = {str(k): int(v) for k, v in tracker.items()}
         result = original_leaf(node_id, tracker)
         if before is not None:
-            after = i._node_digest(core, node_id)
-            selected["execution"] = {
+            after = i._node_digest(core, node_id) if detailed and core.contains_node(node_id) else None
+            execution = {
                 "before": before,
                 "after": after,
-                "changed_components": [
-                    name
-                    for name in ("full", "swa")
-                    if before.get(f"{name}_value_sha256")
-                    != after.get(f"{name}_value_sha256")
-                ],
                 "tracker_delta": {
                     str(k): int(v) - tracker_before.get(str(k), 0)
                     for k, v in tracker.items()
                 },
                 "backup_kv_returned": result is not None,
             }
+            if detailed:
+                execution["changed_components"] = [
+                    name
+                    for name in ("full", "swa")
+                    if before.get(f"{name}_value_sha256")
+                    != after.get(f"{name}_value_sha256")
+                ]
+            selected["execution"] = execution
         return result
 
     def walk(params, tracker, **kwargs):
@@ -1175,18 +1335,34 @@ def _shared_prefix_and_switch_case(condition: str, first_item: dict) -> dict:
     }
 
 
-def _short_cell(condition: str, rows: list[dict], expected_order: list[dict], out_dir: Path) -> dict:
+def _short_cell(
+    condition: str,
+    rows: list[dict],
+    expected_order: list[dict],
+    out_dir: Path,
+    *,
+    limit: int = LIMIT,
+    full_run: bool = False,
+) -> dict:
+    if len(rows) != limit or len(expected_order) != FULL_LIMIT:
+        raise AssertionError(
+            f"fixture cardinality mismatch: rows={len(rows)} limit={limit} order={len(expected_order)}"
+        )
     cache, allocator, runtime = build_native_cache()
     manager = EndpointManager(cache, allocator)
     evictions: list[dict] = []
     accounting_context = {"item": rows[0], "prior_items": []}
-    d._attach_accounting(cache, allocator, evictions, accounting_context)
+    if full_run:
+        attach_unified_capacity_accounting(cache, allocator, evictions)
+    else:
+        d._attach_accounting(cache, allocator, evictions, accounting_context)
     victim_events = []
     capture_state = {"item": rows[0]}
-    attach_joint_victim_capture(cache, capture_state, victim_events)
+    attach_joint_victim_capture(cache, capture_state, victim_events, detailed=not full_run)
     results = []
     first_failure = None
-    for index, item in enumerate(rows[:LIMIT]):
+    round_summaries = []
+    for index, item in enumerate(rows[:limit]):
         accounting_context["item"] = item
         accounting_context["prior_items"] = rows[:index]
         capture_state["item"] = item
@@ -1201,6 +1377,8 @@ def _short_cell(condition: str, rows: list[dict], expected_order: list[dict], ou
             raise AssertionError(f"frozen M06 identity mismatch at send {item['send_position']}")
         capture_state["item"] = item
         row = _run_one(cache, allocator, item, evictions)
+        if not row["lock_returned_after_release"] or row["decode_owned_tokens_after_release"] != 0:
+            raise AssertionError(f"request ownership not returned at send {item['send_position']}")
         capacity_summary = compact_capacity_events(evictions[reclaim_start:], item)
         del evictions[reclaim_start:]
         evictions.append(capacity_summary)
@@ -1209,7 +1387,10 @@ def _short_cell(condition: str, rows: list[dict], expected_order: list[dict], ou
             victim["prior_protected_endpoint_membership"] = describe_protected_victim(
                 manager, victim["node_id"]
             )
-        event = manager.after_request(item, row)
+        event = manager.after_request(item, row, compact=full_run)
+        residency = _pool_residency(allocator)
+        if residency["resident_kv_bytes"] > allocator.arena.total_bytes:
+            raise AssertionError(f"arena budget exceeded at send {item['send_position']}")
         result = {
             "send_position": item["send_position"],
             "client": item["client"],
@@ -1229,10 +1410,67 @@ def _short_cell(condition: str, rows: list[dict], expected_order: list[dict], ou
             "finish_node_id": row["finish_node_id"],
             "endpoint_decision": event,
             "request_peak_kv_bytes": row["request_peak_kv_bytes"],
+            "resident_kv_bytes_after_release": residency["resident_kv_bytes"],
+            "resident_pools_after_release": residency["bands"],
             "request_reclaims": [capacity_summary],
-            "native_joint_victims": request_victims,
+            "native_joint_victims": request_victims if not full_run else [
+                {k: v for k, v in victim.items() if k in (
+                    "send_position", "component", "node_id", "selected_by",
+                    "edge_tokens", "full_lock", "swa_lock", "prior_protected_endpoint_membership",
+                )}
+                for victim in request_victims
+            ],
         }
         results.append(result)
+        round_boundary = (item["send_position"] + 1) % CLIENTS == 0
+        if round_boundary:
+            ledger = manager.protected_ledger_check()
+            this_round = [x for x in results if x["round"] == item["round"]]
+            round_victims = [v for v in victim_events if v["send_position"] in {
+                x["send_position"] for x in this_round
+            }]
+            round_reclaims = [x["request_reclaims"][0] for x in this_round]
+            decisions = {}
+            for x in this_round:
+                name = x["endpoint_decision"]["decision"]
+                decisions[name] = decisions.get(name, 0) + 1
+            round_summaries.append({
+                "round": item["round"],
+                "requests": len(this_round),
+                "oracle_tokens": sum(x["oracle_tokens"] for x in this_round),
+                "full_hit_tokens": sum(x["full_hit_tokens"] for x in this_round),
+                "joint_hit_tokens": sum(x["joint_hit_tokens"] for x in this_round),
+                "fully_reused_requests": sum(
+                    x["oracle_tokens"] == x["full_hit_tokens"] == x["joint_hit_tokens"]
+                    for x in this_round
+                ),
+                "endpoint_decisions": decisions,
+                "active_endpoint_records": manager.protected_counts()["records"],
+                "protected_ledger": ledger,
+                "resident_full_swa_bytes": residency["resident_kv_bytes"],
+                "resident_pools": residency["bands"],
+                "resident_kv_peak_bytes": max(x["resident_kv_bytes_after_release"] for x in this_round),
+                "request_peak_kv_bytes": max(x["request_peak_kv_bytes"] for x in this_round),
+                "handoff_full_peak": max(
+                    x["endpoint_decision"]["protected_peak_after_new_acquire_before_old_release"]["full_protected_tokens"]
+                    for x in this_round
+                ),
+                "handoff_swa_peak": max(
+                    x["endpoint_decision"]["protected_peak_after_new_acquire_before_old_release"]["swa_protected_tokens"]
+                    for x in this_round
+                ),
+                "full_reclaimed_tokens": sum(x["total_full_reclaimed"] for x in round_reclaims),
+                "swa_reclaimed_tokens": sum(x["total_swa_reclaimed"] for x in round_reclaims),
+                "joint_capacity_reclaims": sum(x.get("joint_capacity_reclaims", 0) for x in round_reclaims),
+                "joint_victim_count": len(round_victims),
+                "ordinary_component_fallback_count": sum(
+                    1 for x in round_reclaims for e in x["reclaim_events"]
+                    if e.get("ordinary_component_fallback")
+                ),
+                "allocator_byte_accounting_errors": allocator.verify_byte_accounting(),
+            })
+            if round_summaries[-1]["allocator_byte_accounting_errors"]:
+                raise AssertionError(f"allocator accounting failed at round {item['round']}")
         if (
             row["full_hit_tokens"] != row["oracle_tokens"]
             or row["joint_prefix_tokens"] != row["oracle_tokens"]
@@ -1247,6 +1485,7 @@ def _short_cell(condition: str, rows: list[dict], expected_order: list[dict], ou
                 "decision": event["decision"],
             }
             break
+    pre_cleanup_ledger = manager.protected_ledger_check() if results else manager.protected_counts()
     cleanup = manager.cleanup()
     mapping = i._actual_swa_mapping_audit(cache, allocator)
     conservation = {
@@ -1264,22 +1503,139 @@ def _short_cell(condition: str, rows: list[dict], expected_order: list[dict], ou
     return {
         "condition": condition,
         "runtime": runtime,
-        "requested_limit": LIMIT,
+        "requested_limit": limit,
         "completed_requests": len(results),
         "first_failure": first_failure,
-        "all_requests_exact": len(results) == LIMIT and first_failure is None,
+        "all_requests_exact": len(results) == limit and first_failure is None,
         "rows": results,
         "endpoint_events": manager.events,
         "native_joint_victims": victim_events,
         "reclaims": evictions,
+        "round_summaries": round_summaries,
         "cleanup": cleanup,
+        "protected_ledger_before_cleanup": pre_cleanup_ledger,
         "conservation": conservation,
+    }
+
+
+def _fixture_identity_check(fixture: list[dict], order: list[dict]) -> None:
+    if len(order) != FULL_LIMIT or len(fixture) not in (3, FULL_LIMIT):
+        raise AssertionError(f"unexpected fixture/order cardinality {len(fixture)}/{len(order)}")
+    for position, (item, expected) in enumerate(zip(fixture, order, strict=True)):
+        if item["send_position"] != position or (
+            int(expected["client"]) != int(item["client"])
+            or int(expected["len"]) != len(item["prompt"])
+            or expected["sha"] != item["prompt_sha"]
+            or _hash(item["prompt"]) != item["prompt_sha"]
+        ):
+            raise AssertionError(f"frozen M06 identity/hash mismatch at send {position}")
+
+
+def _lcp(left: list[int], right: list[int]) -> int:
+    i = 0
+    while i < min(len(left), len(right)) and left[i] == right[i]:
+        i += 1
+    return i
+
+
+def _switch_item(
+    template: dict, prompt: list[int], output: list[int], send: int,
+    history: list[list[int]], client: int,
+) -> dict:
+    item = dict(template)
+    oracle = max((_lcp(prior, prompt) for prior in history), default=0)
+    item.update({
+        "send_position": send,
+        "client": client,
+        "round": send,
+        "prompt": list(prompt),
+        "output": list(output),
+        "prompt_sha": _hash(prompt),
+        "oracle_tokens": oracle,
+        "oracle_same_client_tokens": oracle,
+        "oracle_cross_client_tokens": 0,
+    })
+    return item
+
+
+def _endpoint_mode_switch_case(direction: str, template_rows: list[dict]) -> dict:
+    """Exercise real Req matching across P->D and D->P endpoint mode changes."""
+    cache, allocator, _runtime = build_native_cache()
+    manager = EndpointManager(cache, allocator)
+    evictions: list[dict] = []
+    victim_events: list[dict] = []
+    capture_state = {"item": template_rows[0]}
+    attach_joint_victim_capture(cache, capture_state, victim_events, detailed=False)
+    prompt = list(template_rows[0]["prompt"])
+    outputs = [list(x["output"]) for x in template_rows[:3]]
+    if direction == "P-to-D":
+        prompts = [prompt, prompt, prompt + outputs[1][:-1]]
+        expected = ["conservative-dual", "exact-previous-P", "exact-previous-D"]
+    elif direction == "D-to-P":
+        prior_d = prompt + outputs[0][:-1]
+        prompts = [prompt, prior_d, prior_d]
+        expected = ["conservative-dual", "exact-previous-D", "exact-previous-P"]
+    else:
+        raise ValueError(direction)
+    histories: list[list[int]] = []
+    steps = []
+    for n, tokens in enumerate(prompts):
+        item = _switch_item(
+            template_rows[n], tokens, outputs[n], n, histories,
+            client=int(template_rows[0]["client"]),
+        )
+        capture_state["item"] = item
+        row = _run_one(cache, allocator, item, evictions)
+        if row["full_hit_tokens"] != row["oracle_tokens"] or row["joint_prefix_tokens"] != row["oracle_tokens"]:
+            raise AssertionError(
+                f"mode switch {direction}/{n}: oracle/full/joint="
+                f"{row['oracle_tokens']}/{row['full_hit_tokens']}/{row['joint_prefix_tokens']}"
+            )
+        event = manager.after_request(item, row, compact=True)
+        if event["decision"] != expected[n]:
+            raise AssertionError(f"mode switch {direction}/{n} chose {event['decision']}, expected {expected[n]}")
+        if not row["lock_returned_after_release"] or row["decode_owned_tokens_after_release"] != 0:
+            raise AssertionError(f"request ownership leaked during {direction}/{n}")
+        steps.append({
+            "step": n,
+            "oracle_full_joint": [row["oracle_tokens"], row["full_hit_tokens"], row["joint_prefix_tokens"]],
+            "decision": event["decision"],
+            "record_count": manager.protected_counts()["records"],
+            "protected_counts": manager.protected_counts(),
+        })
+        histories.append(list(tokens) + list(item["output"][:-1]))
+    ledger = manager.protected_ledger_check()
+    cleanup = manager.cleanup()
+    mapping = i._actual_swa_mapping_audit(cache, allocator)
+    if cleanup["remaining_records"] or cleanup["full_protected_after_cleanup"] or cleanup["swa_protected_after_cleanup"]:
+        raise AssertionError(f"mode-switch protection leak: {cleanup}")
+    if mapping["all_live_tree_ref_owner_mapping_failures"]:
+        raise AssertionError("mode-switch current owner mapping audit failed")
+    result = {
+        "direction": direction,
+        "steps": steps,
+        "protected_ledger_before_cleanup": ledger,
+        "cleanup": cleanup,
+        "mapping_errors": mapping["all_live_tree_ref_owner_mapping_failures"],
+    }
+    del manager, cache, allocator
+    gc.collect()
+    if _SPARSE_ARENA_BACKINGS:
+        _SPARSE_ARENA_BACKINGS.pop()
+        _SPARSE_ARENA_POINTERS.clear()
+    return result
+
+
+def _mode_switch_cell(template_rows: list[dict]) -> dict:
+    return {
+        "P_to_D": _endpoint_mode_switch_case("P-to-D", template_rows),
+        "D_to_P": _endpoint_mode_switch_case("D-to-P", template_rows),
     }
 
 
 def main() -> None:
     parser = argparse.ArgumentParser()
-    parser.add_argument("--phase", choices=("mechanism", "short"), required=True)
+    parser.add_argument("--phase", choices=("mechanism", "short", "full", "switches"), required=True)
     parser.add_argument("--condition", choices=("E", "F", "both"), default="both")
     parser.add_argument("--out", type=Path, default=RUN_ROOT)
     parser.add_argument("--fixture-cache", type=Path)
@@ -1316,10 +1672,10 @@ def main() -> None:
             }), flush=True)
         return
     output = {
-        "goal": "T007-J",
-        "baseline": BASELINE,
+        "goal": "T007-K",
+        "baseline": "f9d7b0a858b25350cdcfdbaddac192538e130d00",
         "phase": args.phase,
-        "request_limit_per_condition": 3 if args.phase == "mechanism" else LIMIT,
+        "request_limit_per_condition": 3 if args.phase == "mechanism" else (LIMIT if args.phase == "short" else FULL_LIMIT),
         "fixture_requests": 800,
         "fixture_order_and_prompt_hashes_verified": None,
         "conditions": {},
@@ -1334,10 +1690,11 @@ def main() -> None:
                 raise AssertionError("prepared fixture condition mismatch")
             fixture = payload["fixture"]
             m06_order = payload["m06_order"]
-            expected_rows = 3 if args.phase == "mechanism" else 800
+            expected_rows = 3 if args.phase == "mechanism" else FULL_LIMIT
             if len(fixture) != expected_rows or payload["fixture_requests_verified"] != 800:
                 raise AssertionError("prepared fixture cardinality/identity manifest mismatch")
         output["fixture_order_and_prompt_hashes_verified"] = True
+        _fixture_identity_check(fixture, m06_order)
         if args.phase == "mechanism":
             chosen_client = fixture[0]["client"]
             fixture = [item for item in fixture if item["client"] == chosen_client]
@@ -1357,13 +1714,20 @@ def main() -> None:
             output["conditions"][condition]["shared_prefix_and_mode_switch"] = (
                 _shared_prefix_and_switch_case(condition, fixture[0])
             )
+        elif args.phase == "switches":
+            output["conditions"][condition] = _mode_switch_cell(fixture[:3])
         else:
             print(
                 json.dumps({"stage": "short_fixture_ready", "condition": condition, "requests": len(fixture)}),
                 flush=True,
             )
             output["conditions"][condition] = _short_cell(
-                condition, fixture, m06_order, args.out
+                condition,
+                fixture,
+                m06_order,
+                args.out,
+                limit=FULL_LIMIT if args.phase == "full" else LIMIT,
+                full_run=args.phase == "full",
             )
     path = args.out / f"{args.phase}-{args.condition}.json"
     path.write_text(json.dumps(output, indent=2, sort_keys=True) + "\n")

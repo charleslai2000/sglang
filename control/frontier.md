@@ -1,5 +1,10 @@
 # Frontier
 
+## sglang-1.0-gemma4-12b-t007-k-full-prefix-reuse
+- T007-K frozen T007-J endpoint protection, 40x20 full Oracle replay -- ACTIVE; baseline `f9d7b0a858b25350cdcfdbaddac192538e130d00`. Correct joint capacity telemetry, check real endpoint mode switches, then run E/F full CPU cells.
+  - task: `control/sglang-1.0-gemma4-12b-t007-k-full-prefix-reuse/tasks/T001-frozen-endpoint-full-replay.md`
+  - evidence/review: `/data/tmp/T007/T007-K-20261217/`; `/cache/tmp/sglang-1.0/`
+
 ## sglang-1.0-gemma4-12b-t007-e-swa-window-reclamation
 - T007-E SWA effective-window retention and reclaimable capacity — COMPLETE WITH EVIDENCE LIMITS (2026-12-16): send41 SWA-LRU internal tombstones erase unlocked c02 endpoint windows; send42 retains Full but joint hit is zero. Serial CPU E/F and interval=128 sensitivity replays agree; concurrent Scheduler attribution remains outside evidence.
   - task: `control/sglang-1.0-gemma4-12b-t007-e-swa-window-reclamation/tasks/T001-swa-retention-mechanism.md`
