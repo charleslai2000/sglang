@@ -143,6 +143,7 @@ I = K.i
 import torch
 from sglang.srt.managers.schedule_batch import Req, ScheduleBatch
 from sglang.srt.managers.schedule_policy import AddReqResult, PrefillAdder
+from sglang.srt.managers.scheduler_components.request_retirer import RequestRetirer
 from sglang.srt.mem_cache.allocation import alloc_token_slots, retire_window
 from sglang.srt.mem_cache.common import checkpoint_kv_cache, release_kv_cache
 from sglang.srt.mem_cache.prefill_budget import ChainPrefillBudget
@@ -220,7 +221,20 @@ def _running_batch(cache, allocator, reqs):
     )
 
 
-def _adder(cache, allocator, running):
+def _request_retirer(cache):
+    # Native release/retract logic is retained; only Scheduler output/beam
+    # collaborators are inert because this CPU harness has no client stream.
+    return RequestRetirer(
+        tree_cache=cache,
+        beam_coordinator=None,
+        hisparse_coordinator=None,
+        uocr_runtime=None,
+        send_abort_output=lambda *args, **kwargs: None,
+        stream_output=lambda *args, **kwargs: None,
+    )
+
+
+def _adder(cache, allocator, running, request_retirer):
     return PrefillAdder(
         page_size=cache.page_size,
         tree_cache=cache,
@@ -232,7 +246,7 @@ def _adder(cache, allocator, running):
         num_mixed_decode_tokens=0,
         max_running_requests=MAX_RUNNING,
         prefill_max_requests=None,
-        request_retirer=None,
+        request_retirer=request_retirer,
     )
 
 
@@ -327,6 +341,7 @@ def _run_schedule(
     req_decode: dict[Req, dict] = {}
     active: list[Req] = []
     chunked_req = None
+    request_retirer = _request_retirer(cache)
     endpoint_rows: list[dict] = []
     admits, defers, chunks, decode_batches = [], [], [], []
     prefill_batch_sizes = []
@@ -340,6 +355,7 @@ def _run_schedule(
     prefill_budget_demands = 0
     peak_pending_request_rows = 0
     peak_pending_state_slots = 0
+    retracted_reqs = 0
 
     def match_and_record(req, item):
         matched = _match_once(cache, req)
@@ -357,7 +373,7 @@ def _run_schedule(
         if progress_cycles > max_cycles:
             raise RuntimeError(f"scheduler made no bounded completion: {label}; active={len(active)} waiting={len(waiting)} chunked={chunked_req is not None}")
         running = _running_batch(cache, allocator, active)
-        adder = _adder(cache, allocator, running)
+        adder = _adder(cache, allocator, running, request_retirer)
         budget = adder.memory_budget
         if not isinstance(budget, ChainPrefillBudget):
             raise AssertionError(f"native chain prefill budget missing: {type(budget).__name__}")
@@ -450,6 +466,12 @@ def _run_schedule(
         prefill_budget_demands += len(budget._demands)
         peak_pending_request_rows = max(peak_pending_request_rows, budget.pending_request_rows)
         peak_pending_state_slots = max(peak_pending_state_slots, budget.pending_state_slots)
+        if adder.preempt_list:
+            retracted_reqs += len(adder.preempt_list)
+            raise RuntimeError(
+                "native PrefillAdder retracted a running request; preserving first-site evidence "
+                "instead of silently replacing Scheduler requeue ownership"
+            )
 
         max_active = max(max_active, len(active) + int(chunked_req is not None))
         if len(active) + int(chunked_req is not None) > MAX_RUNNING:
@@ -515,6 +537,7 @@ def _run_schedule(
         "prefill_budget_demand_shapes": prefill_budget_demands,
         "peak_pending_request_rows_per_schedule_pass": peak_pending_request_rows,
         "peak_pending_state_slots_per_schedule_pass": peak_pending_state_slots,
+        "native_prefill_retractions": retracted_reqs,
         "native_joint_victim_count": None,
     }
 
