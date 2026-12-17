@@ -8,6 +8,7 @@ import importlib.util
 import json
 import pickle
 import sys
+from collections import Counter
 from array import array
 from collections import deque
 from pathlib import Path
@@ -224,6 +225,7 @@ def _run_schedule(
     chunked_req = None
     endpoint_rows: list[dict] = []
     admits, defers, chunks, decode_batches = [], [], [], []
+    prefill_batch_sizes = []
     progress_cycles = 0
     max_active = 0
     max_batch = 0
@@ -235,7 +237,7 @@ def _run_schedule(
         key = req.rid
         per_req_attempts[key] = per_req_attempts.get(key, 0) + 1
         first_matches.setdefault(req, matched)
-        if expected is not None and per_req_attempts[key] == 1:
+        if per_req_attempts[key] == 1:
             if matched["full"] != item["oracle_tokens"] or matched["joint"] != item["oracle_tokens"]:
                 raise AssertionError(f"first match mismatch {label}/{item['send_position']}: {matched} oracle={item['oracle_tokens']}")
         return matched
@@ -304,6 +306,7 @@ def _run_schedule(
                 head = waiting[0] if waiting else None
                 raise RuntimeError(f"unschedulable/no-owner wait in {label}: result={scheduler_result}, head={None if head is None else head.get('send_position')}")
         else:
+            prefill_batch_sizes.append(len(adder.can_run_list))
             extents = [int(req.extend_len) for req in adder.can_run_list]
             if sum(extents) > CHUNK:
                 raise AssertionError(f"native PrefillAdder exceeded shared {CHUNK}-token input budget: {extents}")
@@ -334,12 +337,14 @@ def _run_schedule(
         # Production's ScheduleBatch capacity gate: no synthetic available-size verdict.
         if active:
             decode_batch = _running_batch(cache, allocator, active)
+            capture_state["item"] = req_items[active[0]]
             decode_fits = decode_batch.check_decode_mem()
             decode_batches.append({"active": len(active), "fits": bool(decode_fits)})
             if not decode_fits:
                 raise RuntimeError(f"running Decode batch lost capacity in {label}; active={len(active)}")
             for req in list(active):
                 item = req_items[req]
+                capture_state["item"] = item
                 if adder.can_run_list and len(req.output_ids) > 0:
                     overlap_prefill_decode += 1
                 _decode_one(cache, req, req_decode[req])
@@ -372,9 +377,15 @@ def _run_schedule(
         "admissions": len(admits),
         "deferrals": defers,
         "prefill_chunks": chunks,
+        "prefill_batch_size_distribution": dict(sorted(Counter(prefill_batch_sizes).items())),
         "prefill_batch_max_reqs": max_batch,
         "decode_batches": len(decode_batches),
         "decode_batch_min_max": [min((x["active"] for x in decode_batches), default=0), max((x["active"] for x in decode_batches), default=0)],
+        "decode_batch_size_distribution": dict(sorted(Counter(x["active"] for x in decode_batches).items())),
+        "first_business_matches": [
+            {"rid": req.rid, "send_position": req_items[req].get("send_position"), **first_matches[req]}
+            for req in first_matches
+        ],
         "active_peak_including_chunked": max_active,
         "prefill_decode_overlap_ticks": overlap_prefill_decode,
         "repeat_admission_match_attempts": sum(max(0, n - 1) for n in per_req_attempts.values()),
@@ -401,7 +412,7 @@ def run_cell(condition: str, phase: str):
     if phase == "smoke":
         # A deterministic 5,000-token cold prompt forces 2048/2048/904 native chunks.
         base = fixture[0]
-        prompt = [1_600_000_000 + i for i in range(5_000)]
+        prompt = [1_600_000_000 + i for i in range(5_500)]
         output = [1_700_000_000 + i for i in range(256)]
         item = {"send_position": -1, "client": 0, "round": 0, "prompt": prompt, "output": output, "oracle_tokens": 0, "prompt_sha": K.d._token_hash(prompt)}
         second_prompt = [1_800_000_000 + i for i in range(1024)]
@@ -428,6 +439,7 @@ def run_cell(condition: str, phase: str):
         label=f"{condition}-{phase}", expected=expected,
         capture_state=capture_state,
     )
+    result["native_joint_victim_count"] = len(victim_events)
     pool_peak = K._pool_residency(allocator)
     pre_cleanup = endpoint_manager.protected_ledger_check()
     cleanup = endpoint_manager.cleanup()
