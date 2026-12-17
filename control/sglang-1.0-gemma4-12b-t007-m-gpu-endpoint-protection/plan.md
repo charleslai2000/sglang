@@ -38,6 +38,12 @@ through the GPU Scheduler and real model outputs.
   Unified + joint_lru pair with endpoint protection OFF is being run first, with
   difference count/index and logprob delta persisted, to separate backend
   numeric behavior from endpoint integration.
+- The matched ordinary fixed-pool GPU control has the same arena/token geometry
+  within the byte cap and the same mismatch: cold and cold-repeat output IDs
+  match exactly, but the warm 1,023-token hit differs at output token 0 and all
+  256 autoregressive IDs then differ. This is evidence for cache-hit Prefill
+  shape/precision behavior common to both allocators, not a Unified-only cause.
+  Endpoint-ON output and association logs are the remaining minimal discriminator.
 - The last server and GPU lock were stopped/reaped; GPU is idle.
 
 ## Next

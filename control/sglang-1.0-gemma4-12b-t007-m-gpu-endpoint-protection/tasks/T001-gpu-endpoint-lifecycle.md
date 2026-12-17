@@ -42,9 +42,12 @@ because they lock to root, while the SWA receipt carries the window-boundary
 UUID. Validation now follows those native receipt semantics, and the next
 request reached a successful endpoint handoff. Repeating the same frozen
 1,024-token input cached 1,023 tokens but produced different greedy output IDs;
-the smoke stopped before E/F chains. A matched endpoint-off native cache pair
-is the next discriminator. Multi-round and pressure validation remain blocked
-on resolving the output discrepancy.
+the smoke stopped before E/F chains. Endpoint-off native Unified and ordinary
+fixed-pool controls both reproduce the divergence; two cold executions match
+each other exactly. The first warm token differs and all 256 outputs then
+diverge, so cache-hit Prefill behavior is the current blocker. Endpoint-ON
+match/receipt logs remain to distinguish an added adapter effect. Multi-round
+and pressure validation will stop if the adapter pair retains this failure.
 
 ## Remaining
 

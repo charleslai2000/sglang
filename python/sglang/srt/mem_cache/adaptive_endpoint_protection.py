@@ -76,6 +76,14 @@ class AdaptiveEndpointProtection:
         candidate = getattr(req, "_endpoint_match_candidate", None)
         if candidate is not None:
             req._endpoint_admitted_match = candidate
+            logger.info(
+                "Experimental endpoint accepted match rid=%s full=%d joint=%d "
+                "node=%s",
+                req.rid,
+                candidate["full"],
+                candidate["joint"],
+                candidate["node_id"],
+            )
         req._endpoint_match_candidate = None
 
     def _key(self, tokens, end, extra_key, cache_salt) -> RadixKey:
@@ -197,6 +205,25 @@ class AdaptiveEndpointProtection:
         match = getattr(req, "_endpoint_admitted_match", None)
         if match is None:
             return
+        records_before = tuple(
+            (
+                record_id,
+                tuple(
+                    (kind, endpoint["node_id"], len(endpoint["tokens"]))
+                    for kind, endpoint in record["endpoints"].items()
+                ),
+            )
+            for record_id, record in self.records.items()
+        )
+        logger.info(
+            "Experimental endpoint association rid=%s match=(full=%d,joint=%d,node=%s) "
+            "records=%s",
+            req.rid,
+            match["full"],
+            match["joint"],
+            match["node_id"],
+            records_before,
+        )
         matches = self._matching_records(match)
         if len(matches) == 1:
             previous_id, selected_kind = matches[0]
@@ -209,7 +236,9 @@ class AdaptiveEndpointProtection:
             int(x) for x in req.full_untruncated_fill_ids[:committed_tokens]
         )
         if not prompt or len(completed) < len(prompt):
-            raise RuntimeError("finished request has invalid committed endpoint lengths")
+            raise RuntimeError(
+                "finished request has invalid committed endpoint lengths"
+            )
         prompt_node = getattr(req, "_endpoint_prompt_node", None)
         if prompt_node is None and committed_tokens == len(prompt):
             prompt_node = {
@@ -257,15 +286,26 @@ class AdaptiveEndpointProtection:
                 self._unlock_endpoint(endpoint)
         req._endpoint_prompt_node = None
         req._endpoint_admitted_match = None
+        lock_summaries = tuple(
+            (
+                endpoint["kind"],
+                endpoint["node_id"],
+                endpoint["window"],
+                tuple(endpoint["full_lock"].receipt.skipped_lock_components),
+                tuple(endpoint["swa_lock"].receipt.component_lock_uuids.items()),
+            )
+            for endpoint in acquired
+        )
         logger.info(
             "Experimental endpoint protection handoff rid=%s selected=%s "
-            "matched=%s records=%d full_protected=%d swa_protected=%d",
+            "matched=%s records=%d full_protected=%d swa_protected=%d locks=%s",
             req.rid,
             selected,
             matches,
             len(self.records),
             self.cache.tree_core.component_protected_size(ComponentType.FULL),
             self.cache.tree_core.component_protected_size(self.swa_component),
+            lock_summaries,
         )
 
     @staticmethod

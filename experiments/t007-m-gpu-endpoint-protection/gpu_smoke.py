@@ -16,7 +16,7 @@ BASE = Path("/data/tmp/T007/T007-J-20261217/fixtures")
 URL = "http://127.0.0.1:31802"
 OUT = Path(
     "control/sglang-1.0-gemma4-12b-t007-m-gpu-endpoint-protection/"
-    "runs/budget-smoke-attempt4-20261217T205600Z/gpu-smoke.json"
+    "runs/adapter-pair-20261217T211600Z/gpu-smoke.json"
 )
 HTTP = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 

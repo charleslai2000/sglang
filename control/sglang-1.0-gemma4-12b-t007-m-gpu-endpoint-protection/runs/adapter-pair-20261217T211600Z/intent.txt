@@ -1,0 +1,5 @@
+Goal: minimal RTX3090 adapter-ON cold/warm discriminator, same frozen E prompt, model, sampling and byte sizing as endpoint-OFF controls.
+Start UTC: 2026-12-17T21:16:00Z. Config: M06 C8-L1 GGUF Gemma4, TP1, FP8 E5M2, Triton, .96 mem fraction, context32768, max-running32, chunk2048, full decode graph, prefill graph disabled.
+Unified Memory + joint_lru + RustUnifiedTreeCore; endpoint opt-in ON; MRU suppression OFF. Full max1,123,829; SWA 40,926 ratio .03641657227211613. Expected actual total 15,916,212,356 B, under 15,917,293,568 B, must recheck startup.
+Client: E fixture prompt 1024 tokens, cold→warm→cold-repeat, greedy 256 outputs. Record actual accepted Full/joint lengths, node/endpoint associations, lock receipts, hashes and output differences; flush/reset afterward.
+Lock=/tmp/f1-r16b-gpu-exclusive.lock, port31802, bounded server timeout1800s.
