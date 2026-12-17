@@ -445,12 +445,15 @@ def _run_schedule(
             # This is the same fail-loud request-row acquisition as alloc_for_extend.
             if new_rows and cache.req_to_token_pool.alloc(new_rows) is None:
                 raise RuntimeError("admitted PrefillAdder batch could not acquire request rows")
+            batch_rows = [int(req.kv.req_pool_idx) for req in adder.can_run_list]
+            if len(batch_rows) != len(set(batch_rows)):
+                raise AssertionError(f"Prefill batch shares request rows: {batch_rows}")
             for req in adder.can_run_list:
                 item = req_items[req]
                 capture_state["item"] = item
                 chunk = _apply_prefill_chunk(cache, req, first=(req in new_rows))
                 observe_resident(resident_peak, allocator)
-                chunks.append({"rid": req.rid, **chunk})
+                chunks.append({"rid": req.rid, "request_row": int(req.kv.req_pool_idx), **chunk})
                 if req.extend_end < len(req.full_untruncated_fill_ids):
                     if chunked_req is not None and chunked_req is not req:
                         raise AssertionError("upstream single chunked_req invariant violated")
@@ -476,6 +479,12 @@ def _run_schedule(
         max_active = max(max_active, len(active) + int(chunked_req is not None))
         if len(active) + int(chunked_req is not None) > MAX_RUNNING:
             raise AssertionError("max-running-requests=32 exceeded")
+        held_reqs = [req for req in active if req.kv.holds_kv]
+        if chunked_req is not None and chunked_req.kv.holds_kv:
+            held_reqs.append(chunked_req)
+        held_rows = [int(req.kv.req_pool_idx) for req in held_reqs]
+        if len(held_rows) != len(set(held_rows)):
+            raise AssertionError(f"simultaneous requests share request rows: {held_rows}")
         # Production's ScheduleBatch capacity gate: no synthetic available-size verdict.
         if active:
             decode_batch = _running_batch(cache, allocator, active)
