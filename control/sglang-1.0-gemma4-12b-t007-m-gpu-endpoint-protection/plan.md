@@ -27,8 +27,11 @@ through the GPU Scheduler and real model outputs.
   the 15,917,293,568 B cap. The first real Prefill/Decode then exposed that
   lock-ref inspection is not part of the production Python TreeCore adapter;
   that server crashed at finished-checkpoint before completing the request.
-  The adapter now validates the native Full/window lock receipts instead of
-  depending on an Inspector-only method. This fix is not yet GPU-verified.
+  The native Full device-lock receipt intentionally has no UUID: that component
+  locks to the root. The SWA receipt contains its window-boundary UUID. The
+  adapter now validates the actual native semantics (anchor, skipped component,
+  and SWA UUID), not an Inspector-only method or a nonexistent Full UUID. This
+  fix is not yet GPU-verified.
 - The last server and GPU lock were stopped/reaped; GPU is idle.
 
 ## Next

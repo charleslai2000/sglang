@@ -37,8 +37,10 @@ was sent. Startup now records the actual fixed terms and request-table shape;
 the corrected run measured total sizing below the cap. Its first real Prefill
 and Decode exposed an Inspector-only lock-ref method unavailable in the
 production adapter, causing a Scheduler exception before request completion.
-The code now checks the native lock receipts returned by TreeCore; this repair
-still needs GPU verification. No qualifying request has completed yet.
+The next run showed that Full device-lock receipts legitimately omit UUIDs
+because they lock to root, while the SWA receipt carries the window-boundary
+UUID. Validation now follows those native receipt semantics; this repair still
+needs GPU verification. No qualifying request has completed yet.
 
 ## Remaining
 

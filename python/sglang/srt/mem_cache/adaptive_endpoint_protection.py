@@ -125,8 +125,11 @@ class AdaptiveEndpointProtection:
         full_lock = self.cache.lock(
             node_id, skip_lock_components=(self.swa_component,)
         )
-        if full_lock is None or ComponentType.FULL not in (
-            full_lock.receipt.component_lock_uuids
+        if (
+            full_lock is None
+            or full_lock.receipt.node_id != node_id
+            or self.swa_component not in full_lock.receipt.skipped_lock_components
+            or ComponentType.FULL in full_lock.receipt.skipped_lock_components
         ):
             if full_lock is not None:
                 self.cache.unlock(full_lock)
@@ -135,8 +138,15 @@ class AdaptiveEndpointProtection:
             swa_lock = self.cache.lock(
                 node_id, skip_lock_components=(ComponentType.FULL,)
             )
-            if swa_lock is None or self.swa_component not in (
-                swa_lock.receipt.component_lock_uuids
+            # Full device locks scan to root without a UUID; SWA receipts carry
+            # the exact window boundary UUID (None means the path reached root).
+            if (
+                swa_lock is None
+                or swa_lock.receipt.node_id != node_id
+                or ComponentType.FULL not in swa_lock.receipt.skipped_lock_components
+                or self.swa_component in swa_lock.receipt.skipped_lock_components
+                or self.swa_component
+                not in swa_lock.receipt.component_lock_uuids
             ):
                 raise RuntimeError(f"failed to acquire {kind} SWA endpoint lock")
         except BaseException:

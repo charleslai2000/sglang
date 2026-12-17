@@ -1,0 +1,7 @@
+Goal: T007-M GPU smoke after native lock-receipt integration fix.
+Start UTC: 2026-12-17T20:50:00Z. Code HEAD: 0d63be608b94e8b8cf7203f96ddb82dda754cdb5.
+Expected: budget-gated real RTX 3090 Unified + joint_lru server, cold/warm comparison, E/F 3-request GPU output-history chains; server timeout 1800 s; stop/reap server and release /tmp/f1-r16b-gpu-exclusive.lock.
+Model/config: M06 C8-L1 GGUF, TP1, FP8 E5M2, Triton, mem-fraction-static .96, context32768, max-running32, chunk2048, decode full CUDA Graph, prefill graph disabled.
+Budget: max-total=1,123,829; SWA ratio=40,926/1,123,829=.03641657227211613. Prior run measured arena=15,911,886,848 B, request table=4,325,508 B, total=15,916,212,356 B, sized budget=15,916,216,320 B, all under 15,917,293,568 B.
+Native flags: Unified Memory, joint_lru, opt-in endpoint protection, MRU suppression OFF; RustUnifiedTreeCore.
+Previous failure: first full GPU request reached Prefill/Decode then Scheduler raised due unsupported Inspector-only lock-ref accessor; source now uses native TreeLock receipts. This retry validates that change.
