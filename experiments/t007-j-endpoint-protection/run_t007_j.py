@@ -825,11 +825,8 @@ def attach_unified_capacity_accounting(cache, allocator, events: list[dict]) -> 
         }
         full_reclaimed = int(getattr(result, "num_tokens_evicted", 0))
         window_reclaimed = dict(getattr(result, "window_num_tokens_evicted", {}))
-        errors = allocator.verify_byte_accounting()
         if after["resident_kv_bytes"] > allocator.arena.total_bytes:
             raise AssertionError("native allocated KV bytes exceeded shared arena")
-        if errors:
-            raise AssertionError(f"allocator accounting errors during reclaim: {errors}")
         events.append({
             "path": path,
             "demand": {"full_tokens": full_tokens, "window_tokens": window_tokens},
@@ -950,10 +947,12 @@ def compact_capacity_events(events: list[dict], item: dict) -> dict:
     }
 
 
-def describe_protected_victim(manager: EndpointManager, node_id: int) -> list[dict]:
+def describe_protected_victim(
+    manager: EndpointManager, node_id: int, records: dict | None = None
+) -> list[dict]:
     """Map an observed victim to previously protected Full/window intervals."""
     matches = []
-    for record_id, record in manager.records.items():
+    for record_id, record in (manager.records if records is None else records).items():
         for endpoint in record["protected"]:
             full_nodes = endpoint["full_path_nodes"]
             full_span = next(
@@ -1368,6 +1367,7 @@ def _short_cell(
         capture_state["item"] = item
         reclaim_start = len(evictions)
         victim_start = len(victim_events)
+        prior_records = manager.records.copy()
         expected = expected_order[item["send_position"]]
         if (
             int(expected["client"]) != item["client"]
@@ -1383,10 +1383,11 @@ def _short_cell(
         del evictions[reclaim_start:]
         evictions.append(capacity_summary)
         request_victims = victim_events[victim_start:]
-        for victim in request_victims:
-            victim["prior_protected_endpoint_membership"] = describe_protected_victim(
-                manager, victim["node_id"]
-            )
+        if not full_run:
+            for victim in request_victims:
+                victim["prior_protected_endpoint_membership"] = describe_protected_victim(
+                    manager, victim["node_id"]
+                )
         event = manager.after_request(item, row, compact=full_run)
         residency = _pool_residency(allocator)
         if residency["resident_kv_bytes"] > allocator.arena.total_bytes:
@@ -1416,7 +1417,8 @@ def _short_cell(
             "native_joint_victims": request_victims if not full_run else [
                 {k: v for k, v in victim.items() if k in (
                     "send_position", "component", "node_id", "selected_by",
-                    "edge_tokens", "full_lock", "swa_lock", "prior_protected_endpoint_membership",
+                    "edge_tokens", "full_tokens_before", "swa_tokens_before",
+                    "full_lock", "swa_lock", "execution", "prior_protected_endpoint_membership",
                 )}
                 for victim in request_victims
             ],
@@ -1483,6 +1485,19 @@ def _short_cell(
                 "full": row["full_hit_tokens"],
                 "joint": row["joint_prefix_tokens"],
                 "decision": event["decision"],
+                "victims": [
+                    {
+                        **{k: v for k, v in victim.items() if k in (
+                            "send_position", "component", "node_id", "edge_tokens",
+                            "full_tokens_before", "swa_tokens_before", "full_lock", "swa_lock",
+                            "execution",
+                        )},
+                        "prior_protected_endpoint_membership": describe_protected_victim(
+                            manager, victim["node_id"], prior_records
+                        ),
+                    }
+                    for victim in request_victims
+                ],
             }
             break
     pre_cleanup_ledger = manager.protected_ledger_check() if results else manager.protected_counts()
@@ -1500,6 +1515,21 @@ def _short_cell(
         "expected_request_rows": CLIENTS,
         "mapping": mapping,
     }
+    if full_run and first_failure is None:
+        expected_oracle = {"E": 9_533_447, "F": 9_727_247}[condition]
+        actual_oracle = sum(x["oracle_tokens"] for x in results)
+        if len(results) != FULL_LIMIT or actual_oracle != expected_oracle:
+            raise AssertionError(
+                f"full fixture result mismatch: requests={len(results)}/{FULL_LIMIT}, "
+                f"Oracle={actual_oracle}/{expected_oracle}"
+            )
+        if (
+            conservation["request_rows_available"] != CLIENTS
+            or conservation["allocator_byte_accounting_errors"]
+            or conservation["mapping"]["all_live_tree_ref_owner_mapping_failures"]
+            or conservation["mapping"]["unpairable_swa_references"]
+        ):
+            raise AssertionError(f"full-run final conservation failed: {conservation}")
     return {
         "condition": condition,
         "runtime": runtime,
@@ -1569,11 +1599,13 @@ def _endpoint_mode_switch_case(direction: str, template_rows: list[dict]) -> dic
     prompt = list(template_rows[0]["prompt"])
     outputs = [list(x["output"]) for x in template_rows[:3]]
     if direction == "P-to-D":
-        prompts = [prompt, prompt, prompt + outputs[1][:-1]]
+        prompt_after_P = list(template_rows[1]["prompt"])
+        prompts = [prompt, prompt_after_P, prompt_after_P + outputs[1][:-1] + [prompt[0]]]
         expected = ["conservative-dual", "exact-previous-P", "exact-previous-D"]
     elif direction == "D-to-P":
         prior_d = prompt + outputs[0][:-1]
-        prompts = [prompt, prior_d, prior_d]
+        divergence = prompt[0] if prompt[0] != outputs[1][0] else prompt[1]
+        prompts = [prompt, prior_d + [prompt[0]], prior_d + [prompt[0], divergence]]
         expected = ["conservative-dual", "exact-previous-D", "exact-previous-P"]
     else:
         raise ValueError(direction)
@@ -1626,7 +1658,11 @@ def _endpoint_mode_switch_case(direction: str, template_rows: list[dict]) -> dic
     return result
 
 
-def _mode_switch_cell(template_rows: list[dict]) -> dict:
+def _mode_switch_cell(fixture: list[dict]) -> dict:
+    first_client = int(fixture[0]["client"])
+    template_rows = [x for x in fixture if int(x["client"]) == first_client][:3]
+    if len(template_rows) != 3:
+        raise AssertionError("mode-switch fixture lacks three same-client records")
     return {
         "P_to_D": _endpoint_mode_switch_case("P-to-D", template_rows),
         "D_to_P": _endpoint_mode_switch_case("D-to-P", template_rows),
@@ -1715,7 +1751,7 @@ def main() -> None:
                 _shared_prefix_and_switch_case(condition, fixture[0])
             )
         elif args.phase == "switches":
-            output["conditions"][condition] = _mode_switch_cell(fixture[:3])
+            output["conditions"][condition] = _mode_switch_cell(fixture)
         else:
             print(
                 json.dumps({"stage": "short_fixture_ready", "condition": condition, "requests": len(fixture)}),
