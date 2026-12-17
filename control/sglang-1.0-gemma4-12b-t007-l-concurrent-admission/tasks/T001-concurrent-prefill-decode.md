@@ -17,8 +17,8 @@ Pass a small real concurrent lifecycle closure before running E/F sends 760–79
 
 ## Result
 
-Not started.
+Small native closure passed on CPU: two Req lifecycles overlapped; PrefillAdder formed batch sizes 1 and 2, continued a long input through 2048-token chunks, and one new prefill ran while an existing request decoded. Both requests completed; request rows, endpoint protection, allocator accounting, and current owner mappings returned clean. Full E run is in progress.
 
 ## Remaining
 
-Implement and verify the small closure; then perform the authorized final-round E/F pressure run if the closure passes.
+Complete E/F replay and final-round pressure, inspect native reclaim and liveness evidence, then write the two review files and freeze the goal.
