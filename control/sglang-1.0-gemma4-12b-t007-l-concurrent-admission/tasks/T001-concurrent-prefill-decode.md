@@ -24,3 +24,29 @@ Formal last-round results: E/F each completed 40/40 requests with every first-bu
 ## Remaining
 
 Complete; see the final review files and tagged commit.
+
+## T007-L-R1 offline Prefill audit
+
+Read only the frozen formal JSONs from L commit `45b2f2ba46d6c124dcbb4ecd07aada199b620a7e`; no cache/workload was rerun. Reproducible interval accounting: `experiments/t007-l-concurrent-admission/audit_prefill_recomputation.py`.
+
+| Cell | Actual Prefill | Ideal | Extra | Recomputed Oracle history | Repeated new Prompt | Re-prefilled Decode output |
+|---|---:|---:|---:|---:|---:|---:|
+| E | 55,535 | 51,200 | 4,335 (8.4668%) | 0 | 3,840 | 495 |
+| F | 45,619 | 41,000 | 4,619 (11.2659%) | 0 | 4,100 | 519 |
+
+All 40 first-business matches retain the frozen Full/joint hits (E 24,064; F 24,319). No cached Oracle-history token was Prefilled again. E's cited `495` is specifically Decode-output re-prefill; it omits three repeated 1,280-token new-Prompt suffixes (3,840), so it is not total Prefill overhead. F's `4,619` is total overhead: four repeated 1,025-token Prompt suffixes (4,100) plus 519 Decode tokens.
+
+| Cell / RID / send | Decode already forwarded | Initial Prefill intervals | Re-admission start | Re-admission Prefill intervals |
+|---|---:|---|---:|---|
+| E c05 / 765 | 162 | [24064,25344) | 24064 | [24064,25506) |
+| E c25 / 785 | 195 | [24064,25344) | 24064 | [24064,25539) |
+| E c30 / 790 | 138 | [24064,25344) | 24064 | [24064,25482) |
+| F c05 / 765 | 174 | [24319,25338), [25338,25344) | 24319 | [24319,25518) |
+| F c16 / 776 | 62 | [24319,25344) | 24319 | [24319,25406) |
+| F c21 / 781 | 56 | [24319,25344) | 24319 | [24319,25400) |
+| F c25 / 785 | 158 | [24319,25344) | 25344 | [25344,25502) |
+| F c30 / 790 | 69 | [24319,25344) | 24319 | [24319,25413) |
+
+Evidence SHA256: E `fd533244720ebade8e3f89e068b4436f99d16e3b8b859794ba5b2523ea25a7aa`; F `81dad7761154eb2c73e8eea405c9a2ef0cd09d287b426c1577ac36532c09aabd`. Paths: `/data/tmp/T007/T007-L-20261217/E-full-attempt7/full-E.json` and `/data/tmp/T007/T007-L-20261217/F-full/full-F.json`.
+
+Evidence-language correction: `NO_TOKEN` is the observed PrefillAdder admission rejection result; the JSON does not establish that each rejection was caused specifically by exhausting the chunk token budget. Do not make that causal attribution. `overlap_ticks` (E 119, F 124) increments once per active Req in the decode loop, not once per scheduler cycle. Transient cross-client lock-handoff peak remains UNKNOWN because L did not persist the per-handoff peak field.
