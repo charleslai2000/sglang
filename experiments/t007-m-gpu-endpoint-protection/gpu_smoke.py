@@ -153,7 +153,7 @@ def run_pair(condition: str) -> dict:
     return result
 
 
-def run_condition(condition: str) -> dict:
+def run_condition(condition: str, *, continue_after_divergence: bool = False) -> dict:
     fixture = load_condition(condition)
     if len(fixture) != 3:
         raise RuntimeError(f"{condition} mechanism fixture has {len(fixture)} requests")
@@ -179,7 +179,7 @@ def run_condition(condition: str) -> dict:
         "cold_seconds": cold["latency_seconds"],
         "warm_seconds": warm["latency_seconds"],
     }
-    if not correct:
+    if not correct and not continue_after_divergence:
         raise RuntimeError(f"{condition} cold/warm greedy output diverged")
 
     flush()
@@ -231,6 +231,11 @@ def run_condition(condition: str) -> dict:
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--pair-only", action="store_true")
+    parser.add_argument(
+        "--continue-after-divergence",
+        action="store_true",
+        help="record a cold/warm mismatch and continue the diagnostic history chain",
+    )
     parser.add_argument("--output", type=Path, default=OUT)
     args = parser.parse_args()
     args.output.parent.mkdir(parents=True, exist_ok=True)
@@ -241,7 +246,9 @@ def main() -> None:
         return
     result = {}
     for condition in ("E", "F"):
-        result[condition] = run_condition(condition)
+        result[condition] = run_condition(
+            condition, continue_after_divergence=args.continue_after_divergence
+        )
         args.output.write_text(json.dumps(result, indent=2) + "\n")
     print(json.dumps(result, indent=2))
 
