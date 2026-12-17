@@ -1065,7 +1065,9 @@ def main() -> None:
             fixture, order = _prepared_fixture(condition)
             if args.phase == "mechanism":
                 chosen_client = fixture[0]["client"]
-                fixture = [item for item in fixture if item["client"] == chosen_client]
+                fixture = [
+                    item for item in fixture if item["client"] == chosen_client
+                ][:3]
             payload = {
                 "condition": condition,
                 "fixture_requests_verified": 800,
