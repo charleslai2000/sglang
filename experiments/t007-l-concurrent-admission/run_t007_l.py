@@ -24,6 +24,81 @@ EXPECTED_LAST_ROUND = {"E": 962_560, "F": 972_760}
 EXPECTED_PRIOR = {"E": 8_570_887, "F": 8_754_487}
 
 
+class CapacitySummary:
+    """Bounded observer for native reclaim calls; retain only pressure evidence."""
+
+    def __init__(self):
+        self.calls = 0
+        self.fits_before_false = 0
+        self.fits_after_false = 0
+        self.fallbacks = 0
+        self.full_reclaimed = 0
+        self.swa_reclaimed = 0
+        self.max_demand_bytes = 0
+        self.max_resident_before = 0
+        self.max_resident_after = 0
+        self.pressure_event_count = 0
+        self.pressure_events = []
+
+    def append(self, event):
+        self.calls += 1
+        self.fits_before_false += int(not event["fits_before"])
+        self.fits_after_false += int(not event["fits_after"])
+        self.fallbacks += int(event["ordinary_component_fallback"])
+        self.full_reclaimed += int(event["full_reclaimed_tokens"])
+        self.swa_reclaimed += sum(int(v) for v in event["window_reclaimed_tokens"].values())
+        self.max_demand_bytes = max(self.max_demand_bytes, int(event["joint_demand_bytes"]))
+        self.max_resident_before = max(
+            self.max_resident_before, int(event["resident_before"]["resident_kv_bytes"])
+        )
+        self.max_resident_after = max(
+            self.max_resident_after, int(event["resident_after"]["resident_kv_bytes"])
+        )
+        if (
+            not event["fits_before"]
+            or not event["fits_after"]
+            or event["full_reclaimed_tokens"]
+            or any(event["window_reclaimed_tokens"].values())
+        ):
+            self.pressure_event_count += 1
+            if len(self.pressure_events) < 64:
+                self.pressure_events.append({
+                key: event[key]
+                for key in (
+                    "path", "demand", "joint_demand_bytes", "fits_before", "fits_after",
+                    "full_reclaimed_tokens", "window_reclaimed_tokens",
+                    "reclaimed_bytes_by_pool", "resident_before", "resident_after",
+                    "protected_before", "protected_after", "ordinary_component_fallback",
+                    )
+                })
+
+    def summary(self):
+        return {
+            "allocation_calls": self.calls,
+            "fits_before_false": self.fits_before_false,
+            "fits_after_false": self.fits_after_false,
+            "ordinary_component_fallbacks": self.fallbacks,
+            "full_reclaimed_tokens": self.full_reclaimed,
+            "swa_reclaimed_tokens": self.swa_reclaimed,
+            "max_joint_demand_bytes": self.max_demand_bytes,
+            "max_resident_before_reclaim_bytes": self.max_resident_before,
+            "max_resident_after_reclaim_bytes": self.max_resident_after,
+            "retained_pressure_event_count": len(self.pressure_events),
+            "total_pressure_event_count": self.pressure_event_count,
+            "pressure_events": self.pressure_events,
+        }
+
+
+def observe_resident(peak: dict, allocator):
+    resident = K._pool_residency(allocator)
+    peak["resident_kv_bytes"] = max(peak.get("resident_kv_bytes", 0), resident["resident_kv_bytes"])
+    for name, band in resident["bands"].items():
+        peak.setdefault("bands", {}).setdefault(name, {})["allocated_units"] = max(
+            peak.get("bands", {}).get(name, {}).get("allocated_units", 0), band["allocated_units"]
+        )
+    return resident
+
+
 def load_k():
     spec = importlib.util.spec_from_file_location("t007_k_for_l", K_PATH)
     if spec is None or spec.loader is None:
@@ -213,7 +288,7 @@ def _decode_one(cache, req, state):
 
 def _run_schedule(
     cache, allocator, manager, items, *, label: str, expected: dict | None,
-    capture_state: dict,
+    capture_state: dict, resident_peak: dict,
 ):
     """Use native PrefillAdder each pass; only the model forward is replaced by KV commits."""
     waiting = deque(items)
@@ -319,6 +394,7 @@ def _run_schedule(
                 item = req_items[req]
                 capture_state["item"] = item
                 chunk = _apply_prefill_chunk(cache, req, first=(req in new_rows))
+                observe_resident(resident_peak, allocator)
                 chunks.append({"rid": req.rid, **chunk})
                 if req.extend_end < len(req.full_untruncated_fill_ids):
                     if chunked_req is not None and chunked_req is not req:
@@ -348,6 +424,7 @@ def _run_schedule(
                 if adder.can_run_list and len(req.output_ids) > 0:
                     overlap_prefill_decode += 1
                 _decode_one(cache, req, req_decode[req])
+                observe_resident(resident_peak, allocator)
             finished = [req for req in active if req_decode[req]["decode_forwarded"] == len(req_items[req]["output"]) - 1]
             for req in finished:
                 item = req_items[req]
@@ -393,10 +470,11 @@ def _run_schedule(
     }
 
 
-def replay_prelude(cache, allocator, manager, fixture, condition, capacity_events, victim_events, capture_state):
+def replay_prelude(cache, allocator, manager, fixture, capacity_events, capture_state, resident_peak):
     for item in fixture[:760]:
         capture_state["item"] = item
         row = K._run_one(cache, allocator, item, capacity_events)
+        observe_resident(resident_peak, allocator)
         if row["full_hit_tokens"] != item["oracle_tokens"] or row["joint_prefix_tokens"] != item["oracle_tokens"]:
             raise AssertionError(f"prelude lost frozen K prefix at send {item['send_position']}: {row['full_hit_tokens']}/{row['joint_prefix_tokens']}/{item['oracle_tokens']}")
         manager.after_request(item, row, compact=True)
@@ -425,19 +503,22 @@ def run_cell(condition: str, phase: str):
 
     cache, allocator, runtime = build(condition)
     endpoint_manager = K.EndpointManager(cache, allocator)
-    capacity_events: list[dict] = []
+    capacity_events = CapacitySummary()
     K.attach_unified_capacity_accounting(cache, allocator, capacity_events, sink_bytes=runtime["sink_bytes"])
     victim_events: list[dict] = []
     capture_state = {"item": items[0]}
+    resident_peak = {}
     K.attach_joint_victim_capture(cache, capture_state, victim_events, detailed=False)
     prelude = None
     if phase == "full":
-        prelude = replay_prelude(cache, allocator, endpoint_manager, fixture, condition, capacity_events, victim_events, capture_state)
+        prelude = replay_prelude(
+            cache, allocator, endpoint_manager, fixture, capacity_events, capture_state, resident_peak
+        )
         # Use the unmodified final-round identities after the 760-send rebuild.
     result = _run_schedule(
         cache, allocator, endpoint_manager, items,
         label=f"{condition}-{phase}", expected=expected,
-        capture_state=capture_state,
+        capture_state=capture_state, resident_peak=resident_peak,
     )
     result["native_joint_victim_count"] = len(victim_events)
     pool_peak = K._pool_residency(allocator)
@@ -464,8 +545,9 @@ def run_cell(condition: str, phase: str):
         "schedule": result,
         "protected_before_cleanup": pre_cleanup,
         "resident_after_run": pool_peak,
+        "resident_peak_during_allocations": resident_peak,
         "native_joint_victims": victim_events,
-        "capacity_reclaims": capacity_events,
+        "capacity_reclaims": capacity_events.summary(),
         "conservation": conservation,
     }
 
