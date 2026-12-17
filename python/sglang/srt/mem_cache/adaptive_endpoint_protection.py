@@ -96,13 +96,29 @@ class AdaptiveEndpointProtection:
 
     def prompt_checkpoint(self, req) -> None:
         node_id = self._node_id(req.last_node)
-        if node_id is not None:
-            req._endpoint_prompt_node = {
-                "node_id": node_id,
-                "tokens": tuple(int(x) for x in req.origin_input_ids),
-                "extra_key": req.extra_key,
-                "cache_salt": req.cache_salt,
-            }
+        prompt = tuple(int(x) for x in req.origin_input_ids)
+        if node_id is None or len(prompt) == 0:
+            return
+        path = self._path_info(node_id)
+        if not path or path[-1].path_end < len(prompt):
+            raise RuntimeError("prompt checkpoint is not covered by the inserted path")
+        if len(prompt) not in {int(node.path_end) for node in path}:
+            # Retraction can make a resumed prefill checkpoint extend beyond the
+            # original prompt. Split at P's real token boundary before recording
+            # the endpoint; the helper only walks the already-inserted tree path.
+            self.cache.touch_prefix(
+                self._key(prompt, len(prompt), req.extra_key, req.cache_salt)
+            )
+            path = self._path_info(node_id)
+        prompt_nodes = [node for node in path if int(node.path_end) == len(prompt)]
+        if len(prompt_nodes) != 1:
+            raise RuntimeError("native prompt boundary did not resolve to one node")
+        req._endpoint_prompt_node = {
+            "node_id": int(prompt_nodes[0].node_id),
+            "tokens": prompt,
+            "extra_key": req.extra_key,
+            "cache_salt": req.cache_salt,
+        }
 
     def _path_info(self, node_id):
         return self.cache.tree_core.collect_path_info([node_id])[0]
@@ -251,7 +267,7 @@ class AdaptiveEndpointProtection:
             logger.error(
                 "Experimental endpoint finished missing node context rid=%s "
                 "committed_tokens=%d prompt_tokens=%d prompt_checkpoint=%s "
-                "last_node=%s admitted_match=%s finished=%s finished_reason=%s "
+                "last_node=%s admitted_match=%s finished=%s finish_reason_type=%s "
                 "prefix_len=%s extend_end=%s skip_insert=%s owned_kv_len=%s",
                 req.rid,
                 committed_tokens,
@@ -259,8 +275,8 @@ class AdaptiveEndpointProtection:
                 prompt_node is not None,
                 self._node_id(req.last_node),
                 match,
-                getattr(req, "finished", None),
-                getattr(req, "finished_reason", None),
+                bool(req.finished()),
+                type(getattr(req, "finished_reason", None)).__name__,
                 getattr(req, "prefix_len", None),
                 getattr(req, "extend_end", None),
                 getattr(req, "skip_radix_cache_insert", None),

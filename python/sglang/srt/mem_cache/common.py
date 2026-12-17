@@ -244,7 +244,7 @@ def checkpoint_kv_cache(req: Req, tree_cache: BasePrefixCache) -> None:
     if not req.skip_radix_cache_insert:
         tree_cache.checkpoint(req, up_to=req.extend_end)
         endpoint_protection = getattr(tree_cache, "endpoint_protection", None)
-        if endpoint_protection is not None and req.extend_end == len(req.origin_input_ids):
+        if endpoint_protection is not None and req.extend_end >= len(req.origin_input_ids):
             endpoint_protection.prompt_checkpoint(req)
     # The next extend resumes after this one, published or not.
     req.prefix_len = req.extend_end
