@@ -1,0 +1,21 @@
+{
+  "pair": {
+    "condition": "E",
+    "prompt_sha256": "f0d2218a6c614642",
+    "prompt_tokens": 1024,
+    "cold_cached_tokens": 0,
+    "warm_cached_tokens": 1023,
+    "cold_output_sha256": "7616c0f737bda9e165582c5b0c7451ada69d371583d3d5ef456c7502afac02f9",
+    "warm_output_sha256": "dacba1d6a228682bc61549564278634558448878bd2d118a87a9bc1fde37e3d4",
+    "greedy_output_ids_equal": false,
+    "different_output_tokens": 256,
+    "first_difference": {
+      "index": 0,
+      "cold_id": 236819,
+      "warm_id": 236881
+    },
+    "max_abs_output_token_logprob_delta": 1.7496123388409615,
+    "cold_seconds": 6.016347927972674,
+    "warm_seconds": 3.621062921010889
+  }
+}

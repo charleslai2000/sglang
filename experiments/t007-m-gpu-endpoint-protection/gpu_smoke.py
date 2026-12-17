@@ -96,6 +96,15 @@ def run_pair(condition: str) -> dict:
         abs(a - b)
         for a, b in zip(cold["output_token_logprobs"], warm["output_token_logprobs"])
     ]
+    flush()
+    cold_repeat = generate(fixture["prompt"])
+    cold_repeat_differences = [
+        i
+        for i, (left, right) in enumerate(
+            zip(cold["output_ids"], cold_repeat["output_ids"])
+        )
+        if left != right
+    ]
     result = {
         "condition": condition,
         "prompt_sha256": fixture["prompt_sha"],
@@ -118,8 +127,27 @@ def run_pair(condition: str) -> dict:
             else None
         ),
         "max_abs_output_token_logprob_delta": max(logprob_deltas, default=0.0),
+        "cold_first_token_logprob": cold["output_token_logprobs"][0],
+        "warm_first_token_logprob": warm["output_token_logprobs"][0],
+        "cold_repeat_output_sha256": cold_repeat["output_sha256"],
+        "cold_repeat_greedy_ids_equal": not cold_repeat_differences
+        and len(cold["output_ids"]) == len(cold_repeat["output_ids"]),
+        "cold_repeat_different_tokens": len(cold_repeat_differences)
+        + abs(len(cold["output_ids"]) - len(cold_repeat["output_ids"])),
+        "cold_repeat_max_abs_logprob_delta": max(
+            (
+                abs(a - b)
+                for a, b in zip(
+                    cold["output_token_logprobs"],
+                    cold_repeat["output_token_logprobs"],
+                )
+            ),
+            default=0.0,
+        ),
+        "cold_repeat_first_token_logprob": cold_repeat["output_token_logprobs"][0],
         "cold_seconds": cold["latency_seconds"],
         "warm_seconds": warm["latency_seconds"],
+        "cold_repeat_seconds": cold_repeat["latency_seconds"],
     }
     flush()
     return result

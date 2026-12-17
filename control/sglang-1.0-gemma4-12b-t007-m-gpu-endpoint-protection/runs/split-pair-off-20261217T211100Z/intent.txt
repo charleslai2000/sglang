@@ -1,0 +1,5 @@
+Goal: minimal control for cached-output divergence: same GPU/M06/KV byte cap with original fixed Full+SWA pools and endpoint adaptation OFF.
+Start UTC: 2026-12-17T21:11:00Z. RTX3090 TP1 GGUF Gemma4, FP8 E5M2, Triton, mem fraction .96, context32768, chunk2048, max-running32, decode full graph, prefill graph disabled.
+Fixed pools: max-total=1,123,829; SWA ratio=40,926/1,123,829=.03641657227211613; ordinary radix LRU. Sizing logged from actual pool capacities; hard byte ceiling 15,917,293,568 B including request table.
+Client: frozen E 1,024-token prompt cold, cached warm, then cold repeat, greedy 256 output IDs and logprob summary.
+Lock=/tmp/f1-r16b-gpu-exclusive.lock, port31802, server timeout1800s; no requests before capacity check.
