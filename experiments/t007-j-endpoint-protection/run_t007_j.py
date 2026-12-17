@@ -51,7 +51,8 @@ from sglang.srt.mem_cache.radix_cache import RadixKey
 def _ints(value) -> list[int]:
     if value is None:
         return []
-    return [int(x) for x in value.tolist()]
+    values = value.tolist() if hasattr(value, "tolist") else value
+    return [int(x) for x in values]
 
 
 def _hash(values) -> str:
@@ -294,58 +295,62 @@ class EndpointManager:
         )
         if full_lock is None:
             raise AssertionError("expected a Full TreeLock receipt")
-        after_full_path = route_to_exact_endpoint(self.cache, tokens, end)
-        if after_full_path is None:
-            self.cache.unlock(full_lock)
-            raise AssertionError("Full endpoint disappeared during lock")
-        for node in after_full_path["route"]:
-            before = before_full.get(node["node_id"], node["full_lock"])
-            now = self.cache.tree_core.get_component_device_lock_ref(
-                node["node_id"], d.ComponentType.FULL
-            )
-            if now != before + 1:
-                self.cache.unlock(full_lock)
-                raise AssertionError(
-                    f"Full lock did not cover path node {node['node_id']}: {before}->{now}"
+        swa_lock = None
+        try:
+            after_full_path = route_to_exact_endpoint(self.cache, tokens, end)
+            if after_full_path is None:
+                raise AssertionError("Full endpoint disappeared during lock")
+            for node in after_full_path["route"]:
+                before = before_full.get(node["node_id"], node["full_lock"])
+                now = self.cache.tree_core.get_component_device_lock_ref(
+                    node["node_id"], d.ComponentType.FULL
                 )
+                if now != before + 1:
+                    raise AssertionError(
+                        f"Full lock did not cover path node {node['node_id']}: {before}->{now}"
+                    )
 
-        target = window_route(self.cache, self.allocator, tokens, end)
-        before_swa = {
-            int(n["node_id"]): self.cache.tree_core.get_component_device_lock_ref(
-                n["node_id"], d.ComponentType.SWA
-            )
-            for n in after_full_path["route"]
-        }
-        swa_lock = self.cache.lock(
-            target["node_id"], skip_lock_components=(d.ComponentType.FULL,)
-        )
-        if swa_lock is None:
-            self.cache.unlock(full_lock)
-            raise AssertionError("expected an SWA TreeLock receipt")
-        target_ids = {n["node_id"] for n in target["route"]}
-        checked_path = route_to_exact_endpoint(self.cache, tokens, end)
-        for node in checked_path["route"]:
-            before = before_swa.get(node["node_id"], node["swa_lock"])
-            now = self.cache.tree_core.get_component_device_lock_ref(
-                node["node_id"], d.ComponentType.SWA
-            )
-            expected_delta = 1 if node["node_id"] in target_ids else 0
-            if now != before + expected_delta:
-                self.cache.unlock(swa_lock)
-                self.cache.unlock(full_lock)
-                raise AssertionError(
-                    f"SWA receipt coverage mismatch at node {node['node_id']}: "
-                    f"{before}->{now}, expected delta {expected_delta}"
+            target = window_route(self.cache, self.allocator, tokens, end)
+            before_swa = {
+                int(n["node_id"]): self.cache.tree_core.get_component_device_lock_ref(
+                    n["node_id"], d.ComponentType.SWA
                 )
-        return {
-            "kind": kind,
-            "tokens": list(tokens),
-            "node_id": checked_path["node_id"],
-            "full_lock": full_lock,
-            "swa_lock": swa_lock,
-            "window": target,
-            "cut": cuts,
-        }
+                for n in after_full_path["route"]
+            }
+            swa_lock = self.cache.lock(
+                target["node_id"], skip_lock_components=(d.ComponentType.FULL,)
+            )
+            if swa_lock is None:
+                raise AssertionError("expected an SWA TreeLock receipt")
+            target_ids = {n["node_id"] for n in target["route"]}
+            checked_path = route_to_exact_endpoint(self.cache, tokens, end)
+            if checked_path is None:
+                raise AssertionError("SWA endpoint disappeared during lock")
+            for node in checked_path["route"]:
+                before = before_swa.get(node["node_id"], node["swa_lock"])
+                now = self.cache.tree_core.get_component_device_lock_ref(
+                    node["node_id"], d.ComponentType.SWA
+                )
+                expected_delta = 1 if node["node_id"] in target_ids else 0
+                if now != before + expected_delta:
+                    raise AssertionError(
+                        f"SWA receipt coverage mismatch at node {node['node_id']}: "
+                        f"{before}->{now}, expected delta {expected_delta}"
+                    )
+            return {
+                "kind": kind,
+                "tokens": list(tokens),
+                "node_id": checked_path["node_id"],
+                "full_lock": full_lock,
+                "swa_lock": swa_lock,
+                "window": target,
+                "cut": cuts,
+            }
+        except BaseException:
+            if swa_lock is not None:
+                self.cache.unlock(swa_lock)
+            self.cache.unlock(full_lock)
+            raise
 
     def _unlock_endpoint(self, endpoint: dict) -> None:
         self.cache.unlock(endpoint["swa_lock"])
@@ -400,7 +405,14 @@ class EndpointManager:
         prompt = list(item["prompt"])
         finished = prompt + list(item["output"][:-1])
         candidates = {"P": prompt, "D": finished}
-        new_protection = [self._lock_endpoint(candidates[k], k) for k in selected]
+        new_protection = []
+        try:
+            for kind in selected:
+                new_protection.append(self._lock_endpoint(candidates[kind], kind))
+        except BaseException:
+            for endpoint in reversed(new_protection):
+                self._unlock_endpoint(endpoint)
+            raise
 
         old = self.records.get(previous_id) if previous_id is not None else None
         record_id = previous_id if old is not None else self.next_record
