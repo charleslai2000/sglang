@@ -101,7 +101,7 @@ def run_condition(condition: str, out: dict, output_path: Path, count: int) -> N
             or row["client"] != identity["client"]
             or len(row["prompt"]) != identity["len"]
             or row["prompt_sha"] != identity["sha"]
-            or token_hash(row["prompt"]) != row["prompt_sha"]
+            or token_hash(row["prompt"])[:16] != row["prompt_sha"]
         ):
             raise RuntimeError(f"frozen request identity/hash mismatch at {condition}:{pos}")
 
