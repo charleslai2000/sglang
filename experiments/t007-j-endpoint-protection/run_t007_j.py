@@ -1,0 +1,778 @@
+#!/usr/bin/env python3
+"""Small CPU mechanism replay for adaptive T007-J endpoint protection.
+
+The native cache builder, fixture, Oracle, Rust Inspector and request lifecycle
+are imported from the frozen T007-I/D experiments. This file only adds the
+online endpoint registry, native split/lock operations, and bounded replay.
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import importlib.util
+import json
+import os
+import sys
+from array import array
+from pathlib import Path
+from typing import Any
+
+ROOT = Path(__file__).resolve().parents[2]
+RUN_ROOT = Path("/data/tmp/T007/T007-J-20261217")
+BASELINE = "041c15e7080a15c8f454229c91590558c8ccb31c"
+WINDOW = 1023
+PAGE = 1
+CLIENTS = 40
+LIMIT = 120
+
+# Import I rather than copying its native cache setup or verification helpers.
+sys.path.insert(0, str(ROOT / "python"))
+os.environ["CUDA_VISIBLE_DEVICES"] = ""
+os.environ.pop("SGLANG_EXPERIMENTAL_SWA_MATCH_END_MRU_SUPPRESSION", None)
+
+
+def _load_module(name: str, path: Path):
+    spec = importlib.util.spec_from_file_location(name, path)
+    if spec is None or spec.loader is None:
+        raise RuntimeError(f"cannot load {path}")
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+i = _load_module("t007_i_driver_for_j", ROOT / "experiments/t007-i-joint-lru/run_t007_i.py")
+d = i.d
+import torch
+from sglang.srt.mem_cache.radix_cache import RadixKey
+
+
+def _ints(value) -> list[int]:
+    if value is None:
+        return []
+    return [int(x) for x in value.tolist()]
+
+
+def _hash(values) -> str:
+    return hashlib.sha256(",".join(map(str, values)).encode()).hexdigest()[:16]
+
+
+def _children(cache, parent) -> list[int]:
+    return [int(x) for x in cache.tree_core.get_child_node_ids(parent)]
+
+
+def route_to_exact_endpoint(cache, tokens: list[int], end: int | None = None):
+    """Read a token path without calling match_prefix or perturbing LRU."""
+    end = len(tokens) if end is None else end
+    if end < 0 or end > len(tokens):
+        raise ValueError(f"invalid endpoint {end} for {len(tokens)} tokens")
+    core = cache.tree_core
+    node = int(cache.root_node_handle())
+    offset = 0
+    route = []
+    while offset < end:
+        remaining = end - offset
+        candidates = []
+        for child in _children(cache, node):
+            edge = _ints(core.get_node_token_ids(child))
+            if len(edge) <= remaining and edge == tokens[offset : offset + len(edge)]:
+                candidates.append((child, edge))
+        if len(candidates) != 1:
+            return None
+        node, edge = candidates[0]
+        route.append(
+            {
+                "node_id": node,
+                "start": offset,
+                "end": offset + len(edge),
+                "edge": edge,
+                "full": i._component_values(core, node, d.ComponentType.FULL),
+                "swa_marker": i._component_values(core, node, d.ComponentType.SWA),
+                "full_lock": core.get_component_device_lock_ref(
+                    node, d.ComponentType.FULL
+                ),
+                "swa_lock": core.get_component_device_lock_ref(
+                    node, d.ComponentType.SWA
+                ),
+            }
+        )
+        offset += len(edge)
+    return {"node_id": node, "route": route, "tokens": tokens[:end]}
+
+
+def _lru_digest(cache, component) -> dict:
+    ids = [int(x) for x in cache.tree_core.get_component_device_lru_node_ids(component)]
+    return {"length": len(ids), "sha256": _hash(ids), "head": ids[:4], "tail": ids[-4:]}
+
+
+def _path_owner_ids(path: dict) -> list[int]:
+    return [owner for node in path["route"] for owner in node["full"]]
+
+
+def _verify_owner_mapping(cache, allocator, owner_ids: list[int]) -> dict:
+    if not owner_ids:
+        raise AssertionError("endpoint path has no Full owner IDs")
+    owner = allocator.full_attn_allocator
+    virtual_to_physical = owner.ids.virtual_to_physical.to(torch.int64)
+    units = torch.tensor(owner_ids, dtype=torch.int64) // owner.ids.unit_tokens
+    if bool((units <= 0).any()) or bool((units >= virtual_to_physical.numel() - 1).any()):
+        raise AssertionError("endpoint contains an out-of-range Full owner ID")
+    physical = virtual_to_physical[units]
+    if bool((physical <= 0).any()):
+        raise AssertionError("endpoint contains a Full owner without a current mapping")
+
+    window_name = allocator.swa_attn_allocator.sub_pool_name
+    rows = allocator.storage.window_ids(
+        window_name, torch.tensor(owner_ids, dtype=torch.int64)
+    ).to(torch.int64)
+    read_map = allocator.id_spaces()[window_name].read_mapping()
+    runtime_rows = (
+        torch.tensor(owner_ids, dtype=torch.int64)
+        if read_map is None
+        else read_map[torch.tensor(owner_ids, dtype=torch.int64)]
+    )
+    p2v = allocator.swa_attn_allocator.ids.physical_to_virtual.to(torch.int64)
+    if bool((rows <= 0).any()) or bool((rows >= p2v.numel() - 1).any()):
+        raise AssertionError("endpoint maps to a sink/out-of-range SWA physical row")
+    if not torch.equal(runtime_rows, rows):
+        raise AssertionError("owner read mapping disagrees with current SWA row mapping")
+    row_owners = p2v[rows]
+    if not torch.equal(row_owners, units):
+        raise AssertionError("current SWA physical row is not owned by the Full path")
+    return {
+        "owner_tokens": len(owner_ids),
+        "owner_ids_sha256": _hash(owner_ids),
+        "current_swa_rows_sha256": _hash(rows.tolist()),
+        "unique_current_swa_rows": len(set(int(x) for x in rows.tolist())),
+        "read_map_matches_owner": True,
+    }
+
+
+def _path_signature(path: dict) -> dict:
+    return {
+        "node_ids": [n["node_id"] for n in path["route"]],
+        "edge_lengths": [len(n["edge"]) for n in path["route"]],
+        "token_sha256": _hash(path["tokens"]),
+        "full_owner_ids": _path_owner_ids(path),
+        "full_owner_sha256": _hash(_path_owner_ids(path)),
+    }
+
+
+def ensure_window_boundary(cache, allocator, tokens: list[int], end: int) -> dict:
+    """Establish [end-window,end) by the public touch_prefix/Rust split path."""
+    boundary = max(0, end - WINDOW)
+    before = route_to_exact_endpoint(cache, tokens, boundary)
+    if before is not None:
+        return {
+            "boundary": boundary,
+            "split_called": False,
+            "reason": "already a radix-node boundary",
+            "path_node_ids": [n["node_id"] for n in before["route"]],
+        }
+
+    whole_before = route_to_exact_endpoint(cache, tokens, end)
+    if whole_before is None:
+        raise AssertionError(f"endpoint {end} is not a present exact Full path")
+    signature_before = _path_signature(whole_before)
+    full_lru_before = _lru_digest(cache, d.ComponentType.FULL)
+    swa_lru_before = _lru_digest(cache, d.ComponentType.SWA)
+    key = RadixKey(array("q", tokens[:boundary]), extra_key=None, cache_salt=None)
+    cache.touch_prefix(key)
+    after = route_to_exact_endpoint(cache, tokens, end)
+    boundary_path = route_to_exact_endpoint(cache, tokens, boundary)
+    if after is None or boundary_path is None:
+        raise AssertionError("native touch_prefix did not leave the exact split boundary")
+    signature_after = _path_signature(after)
+    if signature_before["full_owner_ids"] != signature_after["full_owner_ids"]:
+        raise AssertionError("native split changed Full owner virtual-ID sequence")
+    if signature_before["token_sha256"] != signature_after["token_sha256"]:
+        raise AssertionError("native split changed endpoint token path")
+    mapping = _verify_owner_mapping(cache, allocator, signature_after["full_owner_ids"])
+    return {
+        "boundary": boundary,
+        "split_called": True,
+        "split_api": "UnifiedRadixCache.touch_prefix -> Rust match_prefix_helper_ -> split_node_",
+        "before": {
+            "node_ids": signature_before["node_ids"],
+            "edge_lengths": signature_before["edge_lengths"],
+        },
+        "after": {
+            "node_ids": signature_after["node_ids"],
+            "edge_lengths": signature_after["edge_lengths"],
+        },
+        "token_path_preserved": True,
+        "full_owner_ids_preserved": True,
+        "current_mapping": mapping,
+        "lru_side_effect": {
+            "full_before": full_lru_before,
+            "full_after": _lru_digest(cache, d.ComponentType.FULL),
+            "swa_before": swa_lru_before,
+            "swa_after": _lru_digest(cache, d.ComponentType.SWA),
+        },
+    }
+
+
+def window_route(cache, allocator, tokens: list[int], end: int) -> dict:
+    boundary = max(0, end - WINDOW)
+    path = route_to_exact_endpoint(cache, tokens, end)
+    if path is None or route_to_exact_endpoint(cache, tokens, boundary) is None:
+        raise AssertionError(f"missing endpoint or exact SWA boundary {boundary}:{end}")
+    selected = [n for n in path["route"] if n["start"] >= boundary]
+    if any(n["end"] > end for n in selected):
+        raise AssertionError("SWA boundary splitting left a node extending past endpoint")
+    covered = sum(len(n["edge"]) for n in selected)
+    expected = end - boundary
+    if covered != expected:
+        raise AssertionError(f"window path covers {covered} tokens, expected {expected}")
+    valid_tokens = sum(len(n["swa_marker"]) for n in selected)
+    if valid_tokens != expected:
+        raise AssertionError(
+            f"SWA data on endpoint window is {valid_tokens}, expected {expected} tokens"
+        )
+    owners = [owner for n in selected for owner in n["full"]]
+    if len(owners) != expected:
+        raise AssertionError(f"Full owners on window={len(owners)}, expected {expected}")
+    mapping = _verify_owner_mapping(cache, allocator, owners)
+    rows = allocator.storage.window_ids(
+        allocator.swa_attn_allocator.sub_pool_name,
+        torch.tensor(owners, dtype=torch.int64),
+    ).to(torch.int64)
+    return {
+        "node_id": path["node_id"],
+        "boundary": boundary,
+        "end": end,
+        "route": selected,
+        "owner_ids": owners,
+        "mapping_rows": [int(x) for x in rows.tolist()],
+        "mapping": mapping,
+    }
+
+
+class EndpointManager:
+    """Content/path-keyed endpoint protection; client IDs never enter policy."""
+
+    def __init__(self, cache, allocator):
+        self.cache = cache
+        self.allocator = allocator
+        self.records: dict[int, dict[str, Any]] = {}
+        self.next_record = 1
+        self.events: list[dict] = []
+
+    def _matching_endpoint_records(self, item: dict, row: dict) -> list[tuple[int, str]]:
+        hit = int(row["joint_prefix_tokens"])
+        if hit <= 0 or hit != int(row["full_hit_tokens"]):
+            return []
+        query = item["prompt"][:hit]
+        matched_node = row["match_node"].get("node_id")
+        found = []
+        for record_id, record in self.records.items():
+            for kind in ("P", "D"):
+                endpoint = record["endpoints"][kind]
+                tokens = endpoint["tokens"]
+                if len(tokens) != hit or tokens != query:
+                    continue
+                path = route_to_exact_endpoint(self.cache, tokens)
+                if path is not None and path["node_id"] == matched_node:
+                    found.append((record_id, kind))
+        return found
+
+    def _lock_endpoint(self, tokens: list[int], kind: str) -> dict:
+        end = len(tokens)
+        cuts = ensure_window_boundary(self.cache, self.allocator, tokens, end)
+        path = route_to_exact_endpoint(self.cache, tokens, end)
+        if path is None:
+            raise AssertionError(f"cannot resolve {kind} endpoint after native split")
+        before_full = {
+            int(n["node_id"]): self.cache.tree_core.get_component_device_lock_ref(
+                n["node_id"], d.ComponentType.FULL
+            )
+            for n in path["route"]
+        }
+        full_lock = self.cache.lock(
+            path["node_id"], skip_lock_components=(d.ComponentType.SWA,)
+        )
+        if full_lock is None:
+            raise AssertionError("expected a Full TreeLock receipt")
+        after_full_path = route_to_exact_endpoint(self.cache, tokens, end)
+        if after_full_path is None:
+            self.cache.unlock(full_lock)
+            raise AssertionError("Full endpoint disappeared during lock")
+        for node in after_full_path["route"]:
+            before = before_full.get(node["node_id"], node["full_lock"])
+            now = self.cache.tree_core.get_component_device_lock_ref(
+                node["node_id"], d.ComponentType.FULL
+            )
+            if now != before + 1:
+                self.cache.unlock(full_lock)
+                raise AssertionError(
+                    f"Full lock did not cover path node {node['node_id']}: {before}->{now}"
+                )
+
+        target = window_route(self.cache, self.allocator, tokens, end)
+        before_swa = {
+            int(n["node_id"]): self.cache.tree_core.get_component_device_lock_ref(
+                n["node_id"], d.ComponentType.SWA
+            )
+            for n in after_full_path["route"]
+        }
+        swa_lock = self.cache.lock(
+            target["node_id"], skip_lock_components=(d.ComponentType.FULL,)
+        )
+        if swa_lock is None:
+            self.cache.unlock(full_lock)
+            raise AssertionError("expected an SWA TreeLock receipt")
+        target_ids = {n["node_id"] for n in target["route"]}
+        checked_path = route_to_exact_endpoint(self.cache, tokens, end)
+        for node in checked_path["route"]:
+            before = before_swa.get(node["node_id"], node["swa_lock"])
+            now = self.cache.tree_core.get_component_device_lock_ref(
+                node["node_id"], d.ComponentType.SWA
+            )
+            expected_delta = 1 if node["node_id"] in target_ids else 0
+            if now != before + expected_delta:
+                self.cache.unlock(swa_lock)
+                self.cache.unlock(full_lock)
+                raise AssertionError(
+                    f"SWA receipt coverage mismatch at node {node['node_id']}: "
+                    f"{before}->{now}, expected delta {expected_delta}"
+                )
+        return {
+            "kind": kind,
+            "tokens": list(tokens),
+            "node_id": checked_path["node_id"],
+            "full_lock": full_lock,
+            "swa_lock": swa_lock,
+            "window": target,
+            "cut": cuts,
+        }
+
+    def _unlock_endpoint(self, endpoint: dict) -> None:
+        self.cache.unlock(endpoint["swa_lock"])
+        self.cache.unlock(endpoint["full_lock"])
+
+    def protected_ledger_check(self) -> dict:
+        """Compare TreeCore's protected accounting with physically resolved IDs."""
+        core = self.cache.tree_core
+        full_ids: set[int] = set()
+        swa_rows: set[int] = set()
+        for record in self.records.values():
+            for endpoint in record["protected"]:
+                tokens = endpoint["tokens"]
+                path = route_to_exact_endpoint(self.cache, tokens)
+                if path is None:
+                    raise AssertionError("protected endpoint path was evicted")
+                full_ids.update(_path_owner_ids(path))
+                target = window_route(self.cache, self.allocator, tokens, len(tokens))
+                rows = self.allocator.storage.window_ids(
+                    self.allocator.swa_attn_allocator.sub_pool_name,
+                    torch.tensor(target["owner_ids"], dtype=torch.int64),
+                ).tolist()
+                swa_rows.update(int(x) for x in rows)
+        full_protected = core.component_protected_size(d.ComponentType.FULL)
+        swa_protected = core.component_protected_size(d.ComponentType.SWA)
+        if full_protected != len(full_ids):
+            raise AssertionError(
+                f"Full protected ledger {full_protected} != unique owners {len(full_ids)}"
+            )
+        if swa_protected != len(swa_rows):
+            raise AssertionError(
+                f"SWA protected ledger {swa_protected} != unique current rows {len(swa_rows)}"
+            )
+        return {
+            "full_protected_tokens": full_protected,
+            "full_unique_owner_ids": len(full_ids),
+            "swa_protected_tokens": swa_protected,
+            "swa_unique_current_rows": len(swa_rows),
+        }
+
+    def after_request(self, item: dict, row: dict) -> dict:
+        matches = self._matching_endpoint_records(item, row)
+        if len(matches) == 1:
+            previous_id, endpoint_kind = matches[0]
+            selected = [endpoint_kind]
+            decision = "exact-previous-" + endpoint_kind
+        else:
+            previous_id = None
+            selected = ["P", "D"]
+            decision = "conservative-dual" if not matches else "ambiguous-dual"
+
+        prompt = list(item["prompt"])
+        finished = prompt + list(item["output"][:-1])
+        candidates = {"P": prompt, "D": finished}
+        new_protection = [self._lock_endpoint(candidates[k], k) for k in selected]
+
+        old = self.records.get(previous_id) if previous_id is not None else None
+        record_id = previous_id if old is not None else self.next_record
+        if old is None:
+            self.next_record += 1
+        # The new lock set is live before any old receipt is released.
+        self.records[record_id] = {
+            "endpoints": {
+                k: {"tokens": candidates[k], "node_id": new_protection[0]["node_id"] if k == selected[0] else None}
+                for k in ("P", "D")
+            },
+            "protected": new_protection,
+        }
+        if old is not None:
+            for endpoint in old["protected"]:
+                self._unlock_endpoint(endpoint)
+
+        ledger = self.protected_ledger_check()
+        event = {
+            "send_position": item["send_position"],
+            "round": item["round"],
+            "decision": decision,
+            "matched_endpoint_records": matches,
+            "match_full_tokens": row["full_hit_tokens"],
+            "match_joint_tokens": row["joint_prefix_tokens"],
+            "oracle_tokens_offline_only": row["oracle_tokens"],
+            "selected_endpoints": selected,
+            "previous_record_replaced": previous_id,
+            "selected_windows": [
+                {
+                    "kind": e["kind"],
+                    "start": e["window"]["boundary"],
+                    "end": e["window"]["end"],
+                    "unique_current_swa_rows": e["window"]["mapping"]["unique_current_swa_rows"],
+                    "cut": e["cut"],
+                }
+                for e in new_protection
+            ],
+            "treecore_protected": ledger,
+            "allocator_byte_accounting_errors": self.allocator.verify_byte_accounting(),
+        }
+        self.events.append(event)
+        if event["allocator_byte_accounting_errors"]:
+            raise AssertionError(event["allocator_byte_accounting_errors"])
+        return event
+
+    def release_record(self, record_id: int) -> None:
+        record = self.records.pop(record_id)
+        for endpoint in record["protected"]:
+            self._unlock_endpoint(endpoint)
+
+    def cleanup(self) -> dict:
+        for record_id in list(self.records):
+            self.release_record(record_id)
+        core = self.cache.tree_core
+        result = {
+            "remaining_records": len(self.records),
+            "full_protected_after_cleanup": core.component_protected_size(
+                d.ComponentType.FULL
+            ),
+            "swa_protected_after_cleanup": core.component_protected_size(
+                d.ComponentType.SWA
+            ),
+            "allocator_byte_accounting_errors": self.allocator.verify_byte_accounting(),
+        }
+        if any(result[k] for k in (
+            "remaining_records",
+            "full_protected_after_cleanup",
+            "swa_protected_after_cleanup",
+            "allocator_byte_accounting_errors",
+        )):
+            raise AssertionError(f"endpoint lock cleanup leaked ownership: {result}")
+        return result
+
+
+def _prepared_fixtures():
+    raw, order = d.build_fixture()
+    if len(raw) != 800 or len(order) != 800:
+        raise AssertionError(f"fixture cardinality is {len(raw)}/{len(order)}, expected 800")
+    return {
+        "E": d.prepare_history_fixture(
+            raw, continuous_history=False, checkpoint_on_finish=True
+        ),
+        "F": d.prepare_history_fixture(
+            raw, continuous_history=True, checkpoint_on_finish=True
+        ),
+    }, order
+
+
+def _run_one(cache, allocator, item, evictions):
+    return i.run_request_interval128(
+        cache,
+        allocator,
+        item,
+        evictions,
+        checkpoint_on_finish=True,
+    )
+
+
+def attach_joint_victim_capture(cache, state: dict, events: list[dict]) -> None:
+    """Record the Rust-selected joint victim and its actual component delta."""
+    core = cache.tree_core
+    original_pick = core.next_joint_eviction_victim
+    original_step = cache._evict_device_next_node
+    original_walk = cache._evict_by_joint_lru
+    active = {"walk": False, "selected": None}
+
+    def component_name(component):
+        return "full" if int(component) == int(d.ComponentType.FULL) else "swa"
+
+    def pick():
+        result = original_pick()
+        if result is None:
+            active["selected"] = None
+            return None
+        component, node_id = result
+        record = {
+            "send_position": state["item"]["send_position"],
+            "component": component_name(component),
+            "node_id": int(node_id),
+            "selected_by": "Rust next_joint_eviction_victim",
+            "before": i._node_digest(core, node_id),
+        }
+        events.append(record)
+        active["selected"] = record
+        return result
+
+    def step(component, tracker):
+        selected = active["selected"]
+        before = (
+            i._node_digest(core, selected["node_id"])
+            if selected is not None and selected["component"] == component_name(component)
+            else None
+        )
+        tracker_before = {str(k): int(v) for k, v in tracker.items()}
+        result = original_step(component, tracker)
+        if before is not None:
+            after = i._node_digest(core, selected["node_id"])
+            delta = {
+                str(k): int(v) - tracker_before.get(str(k), 0)
+                for k, v in tracker.items()
+            }
+            selected["execution"] = {
+                "before": before,
+                "after": after,
+                "changed_components": [
+                    name
+                    for name in ("full", "swa")
+                    if before.get(f"{name}_value_sha256")
+                    != after.get(f"{name}_value_sha256")
+                ],
+                "tracker_delta": delta,
+                "returned_node_id": None if result[0] is None else int(result[0]),
+                "made_progress": bool(result[1]),
+            }
+        return result
+
+    def walk(params, tracker, **kwargs):
+        active["walk"] = True
+        try:
+            return original_walk(params, tracker, **kwargs)
+        finally:
+            active["walk"] = False
+            active["selected"] = None
+
+    core.next_joint_eviction_victim = pick
+    cache._evict_device_next_node = step
+    cache._evict_by_joint_lru = walk
+
+
+def _mechanism_cell(condition: str, rows: list[dict], out_dir: Path) -> dict:
+    cache, allocator, runtime = i.build_native_cache()
+    manager = EndpointManager(cache, allocator)
+    evictions: list[dict] = []
+    accounting_context = {"item": rows[0], "prior_items": []}
+    i._attach_accounting(cache, allocator, evictions, accounting_context)
+    victim_events = []
+    capture_state = {"item": rows[0]}
+    attach_joint_victim_capture(cache, capture_state, victim_events)
+    chosen_client = rows[0]["client"]  # only selects a fixture chain for offline mechanism coverage
+    chain = [r for r in rows if r["client"] == chosen_client][:3]
+    observed = []
+    for index, item in enumerate(chain):
+        accounting_context["item"] = item
+        accounting_context["prior_items"] = chain[:index]
+        capture_state["item"] = item
+        row = _run_one(cache, allocator, item, evictions)
+        if row["prefix_len_after_req_init"] != row["joint_prefix_tokens"]:
+            raise AssertionError("Req prefix did not use the production joint match")
+        event = manager.after_request(item, row)
+        observed.append({
+            "send_position": item["send_position"],
+            "round": item["round"],
+            "prompt_sha": item["prompt_sha"],
+            "oracle_tokens": row["oracle_tokens"],
+            "full_hit_tokens": row["full_hit_tokens"],
+            "joint_hit_tokens": row["joint_prefix_tokens"],
+            "finish_node_id": row["finish_node_id"],
+            "prompt_node_id": row["prompt_node_id"],
+            "oracle_exact": (
+                row["full_hit_tokens"] == row["oracle_tokens"]
+                and row["joint_prefix_tokens"] == row["oracle_tokens"]
+            ),
+            "endpoint_decision": event,
+        })
+    first = observed[0]["endpoint_decision"]
+    if first["selected_endpoints"] != ["P", "D"]:
+        raise AssertionError("cold start did not protect both endpoints")
+    unique_initial_swa = first["treecore_protected"]["swa_protected_tokens"]
+    # P=1024 and D=1279; the exact two 1,023-token windows overlap in 768 slots.
+    expected_initial_union = min(1024, WINDOW) + min(1279, WINDOW) - max(
+        0, WINDOW - (1279 - 1024)
+    )
+    if unique_initial_swa != expected_initial_union:
+        raise AssertionError(
+            f"initial dual endpoint protected {unique_initial_swa} SWA slots; "
+            f"logical interval union expects {expected_initial_union}"
+        )
+    cleanup = manager.cleanup()
+    mapping = i._actual_swa_mapping_audit(cache, allocator)
+    if not mapping["all_pairable_live_tree_refs_have_current_owner_mapping"]:
+        raise AssertionError("endpoint mechanism left an invalid owner read mapping")
+    if allocator.verify_byte_accounting():
+        raise AssertionError(allocator.verify_byte_accounting())
+    return {
+        "condition": condition,
+        "runtime": runtime,
+        "fixture_chain_client_for_offline_selection": chosen_client,
+        "requests": observed,
+        "initial_dual_endpoint_swa_union": unique_initial_swa,
+        "initial_dual_endpoint_expected_union": expected_initial_union,
+        "cleanup": cleanup,
+        "final_mapping_audit": mapping,
+        "capacity_events": evictions,
+        "native_joint_victims": victim_events,
+    }
+
+
+def _short_cell(condition: str, rows: list[dict], expected_order: list[dict], out_dir: Path) -> dict:
+    cache, allocator, runtime = i.build_native_cache()
+    manager = EndpointManager(cache, allocator)
+    evictions: list[dict] = []
+    accounting_context = {"item": rows[0], "prior_items": []}
+    i._attach_accounting(cache, allocator, evictions, accounting_context)
+    victim_events = []
+    capture_state = {"item": rows[0]}
+    attach_joint_victim_capture(cache, capture_state, victim_events)
+    results = []
+    first_failure = None
+    for index, item in enumerate(rows[:LIMIT]):
+        accounting_context["item"] = item
+        accounting_context["prior_items"] = rows[:index]
+        capture_state["item"] = item
+        reclaim_start = len(evictions)
+        victim_start = len(victim_events)
+        expected = expected_order[item["send_position"]]
+        if (
+            int(expected["client"]) != item["client"]
+            or int(expected["len"]) != len(item["prompt"])
+            or expected["sha"] != item["prompt_sha"]
+        ):
+            raise AssertionError(f"frozen M06 identity mismatch at send {item['send_position']}")
+        row = _run_one(cache, allocator, item, evictions)
+        event = manager.after_request(item, row)
+        result = {
+            "send_position": item["send_position"],
+            "client": item["client"],
+            "round": item["round"],
+            "prompt_len": len(item["prompt"]),
+            "prompt_sha": item["prompt_sha"],
+            "oracle_tokens": row["oracle_tokens"],
+            "full_hit_tokens": row["full_hit_tokens"],
+            "joint_hit_tokens": row["joint_prefix_tokens"],
+            "joint_over_input": row["joint_prefix_tokens"] / len(item["prompt"]),
+            "joint_over_oracle": (
+                row["joint_prefix_tokens"] / row["oracle_tokens"]
+                if row["oracle_tokens"]
+                else 1.0
+            ),
+            "prompt_node_id": row["prompt_node_id"],
+            "finish_node_id": row["finish_node_id"],
+            "endpoint_decision": event,
+            "request_peak_kv_bytes": row["request_peak_kv_bytes"],
+            "request_reclaims": evictions[reclaim_start:],
+            "native_joint_victims": victim_events[victim_start:],
+        }
+        results.append(result)
+        if (
+            row["full_hit_tokens"] != row["oracle_tokens"]
+            or row["joint_prefix_tokens"] != row["oracle_tokens"]
+        ):
+            first_failure = {
+                "send_position": item["send_position"],
+                "client": item["client"],
+                "round": item["round"],
+                "oracle": row["oracle_tokens"],
+                "full": row["full_hit_tokens"],
+                "joint": row["joint_prefix_tokens"],
+                "decision": event["decision"],
+            }
+            break
+    cleanup = manager.cleanup()
+    mapping = i._actual_swa_mapping_audit(cache, allocator)
+    conservation = {
+        "allocator_byte_accounting_errors": allocator.verify_byte_accounting(),
+        "full_protected_after_cleanup": cache.tree_core.component_protected_size(
+            d.ComponentType.FULL
+        ),
+        "swa_protected_after_cleanup": cache.tree_core.component_protected_size(
+            d.ComponentType.SWA
+        ),
+        "request_rows_available": cache.req_to_token_pool.available_size(),
+        "expected_request_rows": CLIENTS,
+        "mapping": mapping,
+    }
+    return {
+        "condition": condition,
+        "runtime": runtime,
+        "requested_limit": LIMIT,
+        "completed_requests": len(results),
+        "first_failure": first_failure,
+        "all_requests_exact": len(results) == LIMIT and first_failure is None,
+        "rows": results,
+        "endpoint_events": manager.events,
+        "native_joint_victims": victim_events,
+        "reclaims": evictions,
+        "cleanup": cleanup,
+        "conservation": conservation,
+    }
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--phase", choices=("mechanism", "short"), required=True)
+    parser.add_argument("--condition", choices=("E", "F", "both"), default="both")
+    parser.add_argument("--out", type=Path, default=RUN_ROOT)
+    args = parser.parse_args()
+    args.out.mkdir(parents=True, exist_ok=True)
+    fixtures, m06_order = _prepared_fixtures()
+    conditions = ("E", "F") if args.condition == "both" else (args.condition,)
+    output = {
+        "goal": "T007-J",
+        "baseline": BASELINE,
+        "phase": args.phase,
+        "request_limit_per_condition": 3 if args.phase == "mechanism" else LIMIT,
+        "fixture_requests": len(m06_order),
+        "fixture_order_and_prompt_hashes_verified": True,
+        "conditions": {},
+    }
+    for condition in conditions:
+        if args.phase == "mechanism":
+            output["conditions"][condition] = _mechanism_cell(
+                condition, fixtures[condition], args.out
+            )
+        else:
+            output["conditions"][condition] = _short_cell(
+                condition, fixtures[condition], m06_order, args.out
+            )
+    path = args.out / f"{args.phase}-{args.condition}.json"
+    path.write_text(json.dumps(output, indent=2, sort_keys=True) + "\n")
+    print(json.dumps({
+        "output": str(path),
+        "conditions": {
+            k: {
+                "completed_requests": v.get("completed_requests", len(v.get("requests", []))),
+                "first_failure": v.get("first_failure"),
+                "cleanup": v.get("cleanup"),
+            }
+            for k, v in output["conditions"].items()
+        },
+    }, sort_keys=True))
+
+
+if __name__ == "__main__":
+    main()
