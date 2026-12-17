@@ -18,4 +18,6 @@ The real-request mode-switch checks passed using the E fixture's first client: P
 
 Offline review of J's existing send72 artifacts confirmed its demand map uses `window_1023` (E=1,280, F=1,025); the inherited `.get("swa", 0)` reports zero SWA shortfall and cannot describe shared-arena pressure. The old E event also records 820 Full-side estimated shortfall, but that is not used as a joint capacity verdict. K's observer uses actual named-pool demands and `ensure_capacity`; J was not rerun.
 
-E full run is active from the frozen 800-row fixture at `/data/tmp/T007/T007-K-20261217/E/`; it uses original byte geometry and native cache path. Do not repeat J's 120-request runs or any earlier matrix. After E completes, inspect its process and artifacts before starting F.
+E completed 800/800 with every Full and joint hit equal to Oracle (9,533,447 tokens); all 20 round audits and final cleanup passed. Peak request KV bytes were 15,911,755,776, below the 15,911,919,616-byte arena. Stable final protection was Full 1,013,753 / SWA 40,920; no fallback reclaim. At send72 the native joint demand was 220,200,960 B against 3,932,160 B available; the actual joint walk reclaimed Full and `window_1023` 1,275 tokens each, after which native `ensure_capacity` returned true. E artifact: `/data/tmp/T007/T007-K-20261217/E/full-E.json`.
+
+F is now running as a separate cold start from the frozen 800-row fixture at `/data/tmp/T007/T007-K-20261217/F/`. Do not repeat J's 120-request runs or any earlier matrix.

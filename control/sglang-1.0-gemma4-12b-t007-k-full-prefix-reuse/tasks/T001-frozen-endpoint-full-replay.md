@@ -17,7 +17,7 @@ Both mode-switch checks; E/F 800-request identity and Oracle checks; all-round c
 
 ## Result
 
-The joint-capacity observer and per-round audit cadence are implemented in the reused J runner. The real-request P→D and D→P mode-switch cases passed with exact Oracle, Full and joint lengths and complete lock cleanup. The E full cell is running; no 800-request result is claimed yet.
+The joint-capacity observer and per-round audit cadence are implemented in the reused J runner. The real-request P→D and D→P mode-switch cases passed with exact Oracle, Full and joint lengths and complete lock cleanup. E completed 800/800 with exact Oracle, Full and joint totals of 9,533,447; its send72 actual shared-capacity reclaim is recorded. F is running as an independent cold start.
 
 ## Remaining
 
