@@ -5,6 +5,16 @@
   - task: `control/sglang-1.0-gemma4-12b-t007-e-swa-window-reclamation/tasks/T001-swa-retention-mechanism.md`
   - evidence: `/data/tmp/T007/T007-E-20261216/`; review files `/cache/tmp/sglang-1.0/`.
 
+## sglang-1.0-gemma4-12b-t007-b-r1-admission-lock
+- T007-B-R1 production admission lock and capacity revalidation — ACTIVE: WIP `0da5a3c963` pushed; lock/oracle targeted check passed and full tests passed 3/3. The revised four-cell CPU matrix is running; first-SWA-reclaim shortfall and retained-branch Inspector accounting remain to be verified.
+  - task: `control/sglang-1.0-gemma4-12b-t007-b-r1-admission-lock/tasks/T007-B-R1-lock-capacity.md`
+  - run: `/data/tmp/T007/T007-B-R1-20261216T0604Z/`
+
+## sglang-1.0-gemma4-12b-l1-l2-full-capacity-baseline
+- T001 Full-capacity L1+L2 C-8 baseline — BLOCKED (2026-12-15): one fixed 40×20 run completed 800/800, zero failures, but L2 covered only 72.1% of Full-prefix trie and 65.0% of one active SWA window; repeated KV retractions and mlock failures make it non-qualifying partial-coverage evidence. Reopen only with a revised host/memlock capacity plan and explicit authorization for further serving runs; no L3 follow-on.
+  - task: `control/sglang-1.0-gemma4-12b-l1-l2-full-capacity-baseline/tasks/T001-full-capacity-c8.md`
+  - evidence: `control/sglang-1.0-gemma4-12b-l1-l2-full-capacity-baseline/runs/T001-L1-L2-C8-20261215.md`; raw `/data/tmp/l3-async-prefetch-overlap-20261212/t003-c8-concurrency-20261214T224700Z/l1-l2-full-capacity-c8-20261215/`
+
 ## sglang-1.0-gemma4-12b-l3-async-prefetch-overlap
 - T001 L3 asynchronous prefetch and GPU-compute overlap — COMPLETE WITH LIMITATIONS (2026-12-14; baseline `7c7f706755065262922cf0f34d2c1aec943ce03b`).
   - result: the six fixed-ID pairs remain descriptive source/latency evidence; one bounded trace shows Runtime-correlation-linked GPU activity during the software-observed L3 read. Hidden wait/dependent-kernel critical path, causal benefit and trace perturbation remain NOT VERIFIED; incomplete graph-node mapping and unmatched Runtime launches are documented. No physical-media inference.
@@ -36,3 +46,8 @@
   - evidence: control/sglang-1.0-gemma4-12b-l3-extent-migration/runs/RC2-CLOSEOUT-20261212.md; run artifacts in `/data/sglang-hicache/gemma4-12b/runs/rc2-extent-recovery-20261212T173000Z/`.
   - remaining: no per-page checksum; physical-media cold IO/fresh-prime matched pair remain unmeasured; E052 refs unresolved.
   - task: control/sglang-1.0-gemma4-12b-l3-extent-migration/tasks/T001-l3-extent-migration.md
+
+## sglang-1.0-gemma4-12b-t007-m-gpu-endpoint-protection
+- T007-M real GPU endpoint protection integration — BLOCKED: native Unified + joint_lru and ordinary fixed pools both produce different greedy outputs on a 1,023-token hit versus cold execution; cold repeats are stable. Endpoint-ON matches the same divergence. E/F chains and pressure were not run after the correctness gate failed.
+  - task: `control/sglang-1.0-gemma4-12b-t007-m-gpu-endpoint-protection/tasks/T001-gpu-endpoint-lifecycle.md`
+  - evidence: `control/sglang-1.0-gemma4-12b-t007-m-gpu-endpoint-protection/runs/`; review files `/cache/tmp/sglang-1.0/`.

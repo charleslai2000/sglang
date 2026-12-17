@@ -1,6 +1,6 @@
 # T001 — GPU endpoint protection and native lifecycle
 
-Status: ACTIVE
+Status: BLOCKED
 
 ## Work area
 
@@ -29,27 +29,25 @@ remote/worktree status are recorded.
 
 ## Result
 
-In progress. Native GPU startup proved Rust `joint_lru`; the first run exceeded
-the byte ceiling by 77,467,648 B. A first opt-in adapter run loaded the feature
-but allocated an arena equal to the full byte ceiling before accounting for the
-separate request table, so it was stopped before requests. No over-budget request
-was sent. Startup now records the actual fixed terms and request-table shape;
-the corrected run measured total sizing below the cap. Its first real Prefill
-and Decode exposed an Inspector-only lock-ref method unavailable in the
-production adapter, causing a Scheduler exception before request completion.
-The next run showed that Full device-lock receipts legitimately omit UUIDs
-because they lock to root, while the SWA receipt carries the window-boundary
-UUID. Validation now follows those native receipt semantics, and the next
-request reached a successful endpoint handoff. Repeating the same frozen
-1,024-token input cached 1,023 tokens but produced different greedy output IDs;
-the smoke stopped before E/F chains. Endpoint-off native Unified and ordinary
-fixed-pool controls both reproduce the divergence; two cold executions match
-each other exactly. The first warm token differs and all 256 outputs then
-diverge, so cache-hit Prefill behavior is the current blocker. Endpoint-ON
-match/receipt logs remain to distinguish an added adapter effect. Multi-round
-and pressure validation will stop if the adapter pair retains this failure.
+The native GPU path loaded and stayed below the byte cap. The default-off
+endpoint adapter reached real Scheduler Prefill/Decode, checkpoint, endpoint
+handoff, and flush/reset. The repeated 1,024-token prompt matched 1,023 tokens;
+the exact frozen endpoint rule classified that as partial and conservatively
+retained both P and D. The native Full/SWA TreeLock receipts and protected
+counts were recorded.
+
+Correctness is BLOCKED: endpoint-off Unified Memory, endpoint-off ordinary
+Full/SWA pools, and endpoint-on Unified Memory all reproduce the same cold/warm
+greedy divergence. Cold execution repeated exactly. The cached path differs at
+the first generated token and across all 256 output IDs; therefore the blocker
+is shared cache-hit Prefill/FP8 behavior, not evidence of an endpoint adapter
+regression. E/F chains, interleaved clients, and pressure were not run because
+this minimal required output-correctness gate failed. No production algorithm
+or default changed.
 
 ## Remaining
 
-Correct sizing, execute GPU validation, review observed lifecycle failures,
-finalize evidence and version identity.
+Remaining: upstream/model-stack resolution or an explicitly authorized
+correctness criterion for the cache-hit divergence, then E/F and pressure
+validation. The present negative result is frozen with review evidence; it is
+not PASS or production GO.

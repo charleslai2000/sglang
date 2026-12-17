@@ -1,0 +1,29 @@
+{
+  "pair": {
+    "condition": "E",
+    "prompt_sha256": "f0d2218a6c614642",
+    "prompt_tokens": 1024,
+    "cold_cached_tokens": 0,
+    "warm_cached_tokens": 1023,
+    "cold_output_sha256": "7616c0f737bda9e165582c5b0c7451ada69d371583d3d5ef456c7502afac02f9",
+    "warm_output_sha256": "dacba1d6a228682bc61549564278634558448878bd2d118a87a9bc1fde37e3d4",
+    "greedy_output_ids_equal": false,
+    "different_output_tokens": 256,
+    "first_difference": {
+      "index": 0,
+      "cold_id": 236819,
+      "warm_id": 236881
+    },
+    "max_abs_output_token_logprob_delta": 1.7496123388409615,
+    "cold_first_token_logprob": -1.614781379699707,
+    "warm_first_token_logprob": -1.6590375900268555,
+    "cold_repeat_output_sha256": "7616c0f737bda9e165582c5b0c7451ada69d371583d3d5ef456c7502afac02f9",
+    "cold_repeat_greedy_ids_equal": true,
+    "cold_repeat_different_tokens": 0,
+    "cold_repeat_max_abs_logprob_delta": 0.0,
+    "cold_repeat_first_token_logprob": -1.614781379699707,
+    "cold_seconds": 6.025056948070414,
+    "warm_seconds": 3.613061662996188,
+    "cold_repeat_seconds": 5.987784825032577
+  }
+}
