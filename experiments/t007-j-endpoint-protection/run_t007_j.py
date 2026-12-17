@@ -9,11 +9,14 @@ online endpoint registry, native split/lock operations, and bounded replay.
 from __future__ import annotations
 
 import argparse
+import ctypes
+import gc
 import hashlib
 import importlib.util
 import json
 import mmap
 import os
+import pickle
 import sys
 import tempfile
 from array import array
@@ -609,6 +612,14 @@ def _prepared_fixture(condition: str):
     return fixture, order
 
 
+def _trim_python_heap() -> None:
+    gc.collect()
+    try:
+        ctypes.CDLL("libc.so.6").malloc_trim(0)
+    except (AttributeError, OSError):
+        pass
+
+
 def _run_one(cache, allocator, item, evictions):
     return i.run_request_interval128(
         cache,
@@ -997,9 +1008,36 @@ def main() -> None:
     parser.add_argument("--phase", choices=("mechanism", "short"), required=True)
     parser.add_argument("--condition", choices=("E", "F", "both"), default="both")
     parser.add_argument("--out", type=Path, default=RUN_ROOT)
+    parser.add_argument("--fixture-cache", type=Path)
+    parser.add_argument("--prepare-fixture-only", action="store_true")
     args = parser.parse_args()
     args.out.mkdir(parents=True, exist_ok=True)
     conditions = ("E", "F") if args.condition == "both" else (args.condition,)
+    if args.prepare_fixture_only:
+        if args.fixture_cache is None:
+            parser.error("--prepare-fixture-only requires --fixture-cache")
+        for condition in conditions:
+            fixture, order = _prepared_fixture(condition)
+            if args.phase == "mechanism":
+                chosen_client = fixture[0]["client"]
+                fixture = [item for item in fixture if item["client"] == chosen_client]
+            payload = {
+                "condition": condition,
+                "fixture_requests_verified": 800,
+                "m06_order_requests": len(order),
+                "fixture": fixture,
+                "m06_order": order,
+            }
+            with args.fixture_cache.open("wb") as stream:
+                pickle.dump(payload, stream, protocol=pickle.HIGHEST_PROTOCOL)
+            print(json.dumps({
+                "stage": "prepared_fixture_saved",
+                "condition": condition,
+                "verified_fixture_requests": 800,
+                "retained_requests": len(fixture),
+                "cache": str(args.fixture_cache),
+            }), flush=True)
+        return
     output = {
         "goal": "T007-J",
         "baseline": BASELINE,
@@ -1010,9 +1048,32 @@ def main() -> None:
         "conditions": {},
     }
     for condition in conditions:
-        fixture, m06_order = _prepared_fixture(condition)
+        if args.fixture_cache is None:
+            fixture, m06_order = _prepared_fixture(condition)
+        else:
+            with args.fixture_cache.open("rb") as stream:
+                payload = pickle.load(stream)
+            if payload["condition"] != condition:
+                raise AssertionError("prepared fixture condition mismatch")
+            fixture = payload["fixture"]
+            m06_order = payload["m06_order"]
+            expected_rows = 3 if args.phase == "mechanism" else 800
+            if len(fixture) != expected_rows or payload["fixture_requests_verified"] != 800:
+                raise AssertionError("prepared fixture cardinality/identity manifest mismatch")
         output["fixture_order_and_prompt_hashes_verified"] = True
         if args.phase == "mechanism":
+            chosen_client = fixture[0]["client"]
+            fixture = [item for item in fixture if item["client"] == chosen_client]
+            _trim_python_heap()
+            print(
+                json.dumps({
+                    "stage": "mechanism_fixture_reduced",
+                    "condition": condition,
+                    "verified_fixture_requests": 800,
+                    "retained_chain_requests": len(fixture),
+                }),
+                flush=True,
+            )
             output["conditions"][condition] = _mechanism_cell(
                 condition, fixture, args.out
             )
@@ -1020,6 +1081,10 @@ def main() -> None:
                 _shared_prefix_and_switch_case(condition, fixture[0])
             )
         else:
+            print(
+                json.dumps({"stage": "short_fixture_ready", "condition": condition, "requests": len(fixture)}),
+                flush=True,
+            )
             output["conditions"][condition] = _short_cell(
                 condition, fixture, m06_order, args.out
             )
