@@ -809,7 +809,7 @@ def attach_joint_victim_capture(cache, state: dict, events: list[dict]) -> None:
 
 
 def _mechanism_cell(condition: str, rows: list[dict], out_dir: Path) -> dict:
-    cache, allocator, runtime = i.build_native_cache()
+    cache, allocator, runtime = build_native_cache()
     print(json.dumps({"stage": "native_cache_ready", "condition": condition, "rss_kib": _rss_kib()}), flush=True)
     zero_events: list[dict] = []
     restore_zero_guard = _guard_cpu_arena_zeroing(zero_events)
@@ -940,7 +940,7 @@ def _mechanism_cell(condition: str, rows: list[dict], out_dir: Path) -> dict:
 
 def _shared_prefix_and_switch_case(condition: str, first_item: dict) -> dict:
     """A partial continuation must fall back safely without stealing shared locks."""
-    cache, allocator, runtime = i.build_native_cache()
+    cache, allocator, runtime = build_native_cache()
     manager = EndpointManager(cache, allocator)
     evictions: list[dict] = []
     accounting_context = {"item": first_item, "prior_items": []}
@@ -1037,7 +1037,7 @@ def _shared_prefix_and_switch_case(condition: str, first_item: dict) -> dict:
 
 
 def _short_cell(condition: str, rows: list[dict], expected_order: list[dict], out_dir: Path) -> dict:
-    cache, allocator, runtime = i.build_native_cache()
+    cache, allocator, runtime = build_native_cache()
     manager = EndpointManager(cache, allocator)
     evictions: list[dict] = []
     accounting_context = {"item": rows[0], "prior_items": []}
