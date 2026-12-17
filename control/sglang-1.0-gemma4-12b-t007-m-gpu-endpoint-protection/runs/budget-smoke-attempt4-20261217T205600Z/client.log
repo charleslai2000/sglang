@@ -1,0 +1,9 @@
+Traceback (most recent call last):
+  File "/home/ubuntu/workspaces/3rdparty/sglang-1.0/experiments/t007-m-gpu-endpoint-protection/gpu_smoke.py", line 168, in <module>
+    main()
+  File "/home/ubuntu/workspaces/3rdparty/sglang-1.0/experiments/t007-m-gpu-endpoint-protection/gpu_smoke.py", line 162, in main
+    result[condition] = run_condition(condition)
+                        ^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/ubuntu/workspaces/3rdparty/sglang-1.0/experiments/t007-m-gpu-endpoint-protection/gpu_smoke.py", line 110, in run_condition
+    raise RuntimeError(f"{condition} cold/warm greedy output diverged")
+RuntimeError: E cold/warm greedy output diverged

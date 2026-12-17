@@ -1,0 +1,5 @@
+Goal: isolate cached-vs-cold greedy divergence under native Unified Memory without endpoint adapter.
+Start UTC: 2026-12-17T21:03:00Z. RTX3090 M06 C8-L1 GGUF, TP1, FP8 E5M2, Triton, .96 mem fraction, context32768, max-running32, chunk2048, decode full graph, prefill graph disabled.
+Unified Memory + joint_lru; endpoint protection explicitly OFF; MRU suppression OFF.
+Budget params: max-total=1,123,829; SWA ratio=40,926/1,123,829=.03641657227211613. Recheck real arena + request table <=15,917,293,568 B before requests. Lock=/tmp/f1-r16b-gpu-exclusive.lock, port31802, bounded server timeout1800s.
+Client: one frozen E mechanism prompt cold then repeated warm, 256-token greedy output, record output-ID differences and logprob delta; flush before and after.

@@ -32,14 +32,20 @@ through the GPU Scheduler and real model outputs.
   adapter now validates the actual native semantics (anchor, skipped component,
   and SWA UUID), not an Inspector-only method or a nonexistent Full UUID. This
   fix is not yet GPU-verified.
+- A subsequent request completed with endpoint handoff; repeating the same
+  frozen 1,024-token prompt reached 1,023 cached tokens, but cold/warm greedy
+  outputs differed. The smoke stopped before the E/F chains. A matched native
+  Unified + joint_lru pair with endpoint protection OFF is being run first, with
+  difference count/index and logprob delta persisted, to separate backend
+  numeric behavior from endpoint integration.
 - The last server and GPU lock were stopped/reaped; GPU is idle.
 
 ## Next
 
-1. Verify the receipt-based handoff on a new budget-compliant GPU process.
-2. Run cold/repeat and real-output E/F short chains within the byte ceiling.
-3. Then run the bounded pressure sequence and capture joint reclaim/retraction
-   evidence.
+1. Compare the same frozen cold/warm prompt with endpoint adaptation OFF.
+2. Re-run that pair with adaptation ON; explain any output divergence before
+   continuing the multi-round chain.
+3. Run real-output E/F short chains, then bounded pressure if correctness holds.
 
 ## Remaining
 

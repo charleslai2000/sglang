@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import argparse
 import hashlib
 import json
 import pickle
@@ -78,6 +79,50 @@ def generate(prompt: list[int]) -> dict:
 def load_condition(condition: str) -> list[dict]:
     path = BASE / f"{condition}-mechanism.pkl"
     return pickle.loads(path.read_bytes())["fixture"]
+
+
+def run_pair(condition: str) -> dict:
+    """Compare identical cold and cached inputs before testing round chains."""
+    fixture = load_condition(condition)[0]
+    flush()
+    cold = generate(fixture["prompt"])
+    warm = generate(fixture["prompt"])
+    different = [
+        i
+        for i, (left, right) in enumerate(zip(cold["output_ids"], warm["output_ids"]))
+        if left != right
+    ]
+    logprob_deltas = [
+        abs(a - b)
+        for a, b in zip(cold["output_token_logprobs"], warm["output_token_logprobs"])
+    ]
+    result = {
+        "condition": condition,
+        "prompt_sha256": fixture["prompt_sha"],
+        "prompt_tokens": len(fixture["prompt"]),
+        "cold_cached_tokens": cold["cached_tokens"],
+        "warm_cached_tokens": warm["cached_tokens"],
+        "cold_output_sha256": cold["output_sha256"],
+        "warm_output_sha256": warm["output_sha256"],
+        "greedy_output_ids_equal": not different
+        and len(cold["output_ids"]) == len(warm["output_ids"]),
+        "different_output_tokens": len(different)
+        + abs(len(cold["output_ids"]) - len(warm["output_ids"])),
+        "first_difference": (
+            {
+                "index": different[0],
+                "cold_id": cold["output_ids"][different[0]],
+                "warm_id": warm["output_ids"][different[0]],
+            }
+            if different
+            else None
+        ),
+        "max_abs_output_token_logprob_delta": max(logprob_deltas, default=0.0),
+        "cold_seconds": cold["latency_seconds"],
+        "warm_seconds": warm["latency_seconds"],
+    }
+    flush()
+    return result
 
 
 def run_condition(condition: str) -> dict:
@@ -156,11 +201,20 @@ def run_condition(condition: str) -> dict:
 
 
 def main() -> None:
-    OUT.parent.mkdir(parents=True, exist_ok=True)
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--pair-only", action="store_true")
+    parser.add_argument("--output", type=Path, default=OUT)
+    args = parser.parse_args()
+    args.output.parent.mkdir(parents=True, exist_ok=True)
+    if args.pair_only:
+        result = {"pair": run_pair("E")}
+        args.output.write_text(json.dumps(result, indent=2) + "\n")
+        print(json.dumps(result, indent=2))
+        return
     result = {}
     for condition in ("E", "F"):
         result[condition] = run_condition(condition)
-        OUT.write_text(json.dumps(result, indent=2) + "\n")
+        args.output.write_text(json.dumps(result, indent=2) + "\n")
     print(json.dumps(result, indent=2))
 
 

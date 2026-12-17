@@ -39,8 +39,12 @@ and Decode exposed an Inspector-only lock-ref method unavailable in the
 production adapter, causing a Scheduler exception before request completion.
 The next run showed that Full device-lock receipts legitimately omit UUIDs
 because they lock to root, while the SWA receipt carries the window-boundary
-UUID. Validation now follows those native receipt semantics; this repair still
-needs GPU verification. No qualifying request has completed yet.
+UUID. Validation now follows those native receipt semantics, and the next
+request reached a successful endpoint handoff. Repeating the same frozen
+1,024-token input cached 1,023 tokens but produced different greedy output IDs;
+the smoke stopped before E/F chains. A matched endpoint-off native cache pair
+is the next discriminator. Multi-round and pressure validation remain blocked
+on resolving the output discrepancy.
 
 ## Remaining
 
