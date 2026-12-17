@@ -16,4 +16,6 @@ Runner changes are committed and pushed in `16659ce3dd`. Full-run allocation obs
 
 The real-request mode-switch checks passed using the E fixture's first client: P→D decisions were `conservative-dual`, `exact-previous-P`, `exact-previous-D`; D→P decisions were `conservative-dual`, `exact-previous-D`, `exact-previous-P`. All six requests had Full=joint=Oracle, owner mapping failures were zero, and cleanup returned records/protected counts to zero. Evidence: `/data/tmp/T007/T007-K-20261217/switches/switches-E.json`.
 
+Offline review of J's existing send72 artifacts confirmed its demand map uses `window_1023` (E=1,280, F=1,025); the inherited `.get("swa", 0)` reports zero SWA shortfall and cannot describe shared-arena pressure. The old E event also records 820 Full-side estimated shortfall, but that is not used as a joint capacity verdict. K's observer uses actual named-pool demands and `ensure_capacity`; J was not rerun.
+
 E full run is active from the frozen 800-row fixture at `/data/tmp/T007/T007-K-20261217/E/`; it uses original byte geometry and native cache path. Do not repeat J's 120-request runs or any earlier matrix. After E completes, inspect its process and artifacts before starting F.
