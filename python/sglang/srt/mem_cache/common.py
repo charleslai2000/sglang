@@ -229,6 +229,9 @@ def match_kv_cache(
         req.mamba_branching_seqlen = match_result.mamba_branching_seqlen
     if match_result.cache_protected_len is not None:
         req.kv.protect_prefix(match_result.cache_protected_len)
+    endpoint_protection = getattr(tree_cache, "endpoint_protection", None)
+    if endpoint_protection is not None:
+        endpoint_protection.capture_match(req, match_result)
     return match_result
 
 
@@ -240,6 +243,9 @@ def checkpoint_kv_cache(req: Req, tree_cache: BasePrefixCache) -> None:
     assert not req.finished(), f"checkpointing finished request {req.rid}"
     if not req.skip_radix_cache_insert:
         tree_cache.checkpoint(req, up_to=req.extend_end)
+        endpoint_protection = getattr(tree_cache, "endpoint_protection", None)
+        if endpoint_protection is not None and req.extend_end == len(req.origin_input_ids):
+            endpoint_protection.prompt_checkpoint(req)
     # The next extend resumes after this one, published or not.
     req.prefix_len = req.extend_end
 
@@ -417,6 +423,18 @@ def release_kv_cache(req: Req, tree_cache: BasePrefixCache, *, checkpoint: bool)
         # The fill-id array lags output_ids until the next prepare_for_decode.
         req.refresh_fill_ids()
         tree_cache.checkpoint(req, up_to=owned_kv_len)
+        endpoint_protection = getattr(tree_cache, "endpoint_protection", None)
+        if endpoint_protection is not None and req.finished():
+            from sglang.srt.managers.req_types import FINISH_ABORT
+
+            if not isinstance(req.finished_reason, FINISH_ABORT):
+                endpoint_protection.finished(req, owned_kv_len)
+            else:
+                endpoint_protection.clear_request(req)
+    else:
+        endpoint_protection = getattr(tree_cache, "endpoint_protection", None)
+        if endpoint_protection is not None:
+            endpoint_protection.clear_request(req)
     # The protected prefix is not this req's to free.
     tree_cache.free_kv_row(req.kv, [(req.kv.cache_protected_len, owned_kv_len)])
     tree_cache.unlock(req.lock)

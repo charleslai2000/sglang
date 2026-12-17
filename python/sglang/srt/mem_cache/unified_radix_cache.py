@@ -366,6 +366,35 @@ class UnifiedRadixCache(BasePrefixCache):
                 "has none."
             )
 
+        # T007-M's experimental endpoint protection is deliberately opt-in and
+        # scoped to this cache instance. Fail closed outside the validated
+        # native Full+single-window Rust joint-LRU path.
+        self.endpoint_protection = None
+        if envs.SGLANG_EXPERIMENTAL_GPU_ENDPOINT_PROTECTION.get():
+            if not self.evicts_by_joint_lru or self._tree_core_backend != "rust":
+                raise ValueError(
+                    "experimental endpoint protection requires Rust joint_lru"
+                )
+            windows = tuple(self.window_slots())
+            if (
+                len(windows) != 1
+                or set(self.components) != {ComponentType.FULL, *windows}
+                or self.sliding_window_size is None
+            ):
+                raise ValueError(
+                    "experimental endpoint protection requires one Full and one SWA component"
+                )
+            from sglang.srt.mem_cache.adaptive_endpoint_protection import (
+                AdaptiveEndpointProtection,
+            )
+
+            self.endpoint_protection = AdaptiveEndpointProtection(self)
+            logger.warning(
+                "Experimental GPU endpoint protection enabled: window=%d TreeCore=%s policy=joint_lru",
+                self.endpoint_protection.window,
+                type(self.tree_core).__name__,
+            )
+
         # Session ref tracking (--enable-session-radix-cache).
         self.session_refs = UnifiedSessionRefTracker(
             components=self._components_tuple,
@@ -524,6 +553,8 @@ class UnifiedRadixCache(BasePrefixCache):
         self.linker = UnifiedCacheLinkerWrapper(self, cache_linker)
 
     def reset(self) -> None:
+        if self.endpoint_protection is not None:
+            self.endpoint_protection.reset()
         if self.linker is not None:
             self.linker.reset()
         self._reset_full()

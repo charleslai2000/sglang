@@ -4909,6 +4909,13 @@ class Scheduler(
                 truncation_align_size=self.truncation_align_size,
             )
             added = len(adder.can_run_list) > 0 and req is adder.can_run_list[-1]
+            if added and (
+                manager := getattr(self.tree_cache, "endpoint_protection", None)
+            ):
+                # Only an actual PrefillAdder admission can associate a real
+                # business match with an older endpoint. Match attempts that
+                # are deferred or rejected never publish endpoint protection.
+                manager.admitted(req)
 
             if envs.SGLANG_DEBUG_HICACHE_TRANSFER_TRACE.get() and (
                 req.storage_hit_length > 0 or req.host_hit_length > 0

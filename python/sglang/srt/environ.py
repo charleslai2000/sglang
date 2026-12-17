@@ -804,6 +804,9 @@ class Envs:
     # Radix and sparse KV caches
     # ===================================================================
     SGLANG_RADIX_FORCE_MISS = EnvBool(False)
+    # Default-off T007-M opt-in: protect the most recently matched Full/SWA
+    # endpoint pair on a Unified Memory joint_lru cache instance.
+    SGLANG_EXPERIMENTAL_GPU_ENDPOINT_PROTECTION = EnvBool(False)
     SGLANG_CHUNKED_PREFIX_CACHE_THRESHOLD = EnvInt(8192)
     SGLANG_MAX_KV_CHUNK_CAPACITY = EnvInt(128 * 1024)
     # Kill-switch for the shared-index (IndexShare) swap-in prefetch
