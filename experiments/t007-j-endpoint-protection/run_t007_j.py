@@ -12,8 +12,10 @@ import argparse
 import hashlib
 import importlib.util
 import json
+import mmap
 import os
 import sys
+import tempfile
 from array import array
 from pathlib import Path
 from typing import Any
@@ -25,6 +27,9 @@ WINDOW = 1023
 PAGE = 1
 CLIENTS = 40
 LIMIT = 120
+ARENA_TMPDIR = Path("/data/tmp/T007/T007-J-20261217/arena")
+_SPARSE_ARENA_POINTERS: set[int] = set()
+_SPARSE_ARENA_BACKINGS: list[tuple[Any, mmap.mmap, torch.Tensor]] = []
 
 # Import I rather than copying its native cache setup or verification helpers.
 sys.path.insert(0, str(ROOT / "python"))
@@ -46,6 +51,7 @@ i = _load_module("t007_i_driver_for_j", ROOT / "experiments/t007-i-joint-lru/run
 d = i.d
 import torch
 from sglang.srt.mem_cache.radix_cache import RadixKey
+from sglang.srt.mem_cache.kv.memory.arena import KVArena
 
 
 def _ints(value) -> list[int]:
@@ -57,6 +63,78 @@ def _ints(value) -> list[int]:
 
 def _hash(values) -> str:
     return hashlib.sha256(",".join(map(str, values)).encode()).hexdigest()[:16]
+
+
+def build_native_cache():
+    """Use the production KVArena/ChainAllocator over an exact-size sparse mmap.
+
+    T007-I's 15.9 GB anonymous CPU arena plus fixture/tokenizer RSS exceeds this
+    worker's physical RAM. A fresh truncated file is zero-filled by filesystem
+    semantics, so this local backing preserves KVArena's zero-initialized byte
+    tensor without touching every page. Allocated pages remain ordinary writable
+    CPU memory; allocator, sizing, views, Rust TreeCore, and byte geometry are
+    unchanged. The mapping/backing references live through cache teardown.
+    """
+    ARENA_TMPDIR.mkdir(parents=True, exist_ok=True)
+    original_empty = torch.empty
+    original_initialize = KVArena._initialize
+    backing_records = []
+
+    def sparse_aware_empty(*args, **kwargs):
+        size = args[0] if args else kwargs.get("size")
+        dtype = kwargs.get("dtype", args[1] if len(args) > 1 else None)
+        device = kwargs.get("device", args[2] if len(args) > 2 else "cpu")
+        if (
+            isinstance(size, int)
+            and size == i.BYTE_BUDGET - 5_373_952
+            and dtype == torch.uint8
+            and str(device) == "cpu"
+        ):
+            backing = tempfile.TemporaryFile(dir=ARENA_TMPDIR)
+            backing.truncate(size)
+            mapped = mmap.mmap(backing.fileno(), size, access=mmap.ACCESS_WRITE)
+            tensor = torch.frombuffer(mapped, dtype=torch.uint8, count=size)
+            _SPARSE_ARENA_POINTERS.add(tensor.data_ptr())
+            _SPARSE_ARENA_BACKINGS.append((backing, mapped, tensor))
+            backing_records.append({"bytes": size, "mode": "fresh sparse mmap"})
+            return tensor
+        return original_empty(*args, **kwargs)
+
+    def sparse_aware_initialize(arena, raw):
+        if raw.data_ptr() not in _SPARSE_ARENA_POINTERS:
+            return original_initialize(arena, raw)
+        # A newly truncated sparse file reads as zero. Probe the low, middle,
+        # and high bytes before any request allocation; then verify writability.
+        positions = torch.tensor([0, raw.numel() // 2, raw.numel() - 1], dtype=torch.int64)
+        zeros = raw[positions].tolist()
+        if zeros != [0, 0, 0]:
+            raise AssertionError(f"fresh sparse arena was not zero-filled: {zeros}")
+        sentinels = torch.tensor([19, 37, 73], dtype=torch.uint8)
+        raw[positions] = sentinels
+        wrote = raw[positions].tolist()
+        raw[positions] = 0
+        reset = raw[positions].tolist()
+        if wrote != sentinels.tolist() or reset != [0, 0, 0]:
+            raise AssertionError("sparse arena byte write/read/reset probe failed")
+
+    torch.empty = sparse_aware_empty
+    KVArena._initialize = sparse_aware_initialize
+    try:
+        cache, allocator, runtime = i.build_native_cache()
+    finally:
+        torch.empty = original_empty
+        KVArena._initialize = original_initialize
+    if len(backing_records) != 1:
+        raise AssertionError(f"expected one native sparse KVArena backing, got {backing_records}")
+    runtime["cpu_arena_backing"] = {
+        "mode": "fresh sparse temporary-file mmap",
+        "bytes": backing_records[0]["bytes"],
+        "zero_initialization_equivalence": "fresh truncated file holes read as zero; sampled low/middle/high bytes were zero",
+        "write_read_reset_probe": "passed at low/middle/high arena offsets",
+        "production_kv_geometry_and_arena_size_unchanged": True,
+        "native_kvarena_and_chain_allocator_unchanged": True,
+    }
+    return cache, allocator, runtime
 
 
 def _children(cache, parent) -> list[int]:
