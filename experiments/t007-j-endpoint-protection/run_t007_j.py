@@ -543,7 +543,17 @@ class EndpointManager:
         prompt = list(item["prompt"])
         finished = prompt + list(item["output"][:-1])
         candidates = {"P": prompt, "D": finished}
-        before_handoff = self.protected_counts()
+        if compact:
+            before_handoff = self.protected_counts()
+        elif self.records:
+            before_handoff = self.protected_ledger_check()
+        else:
+            before_handoff = {
+                "full_protected_tokens": 0,
+                "full_unique_owner_ids": 0,
+                "swa_protected_tokens": 0,
+                "swa_unique_current_rows": 0,
+            }
         new_protection = []
         try:
             for kind in selected:
@@ -577,7 +587,9 @@ class EndpointManager:
             for endpoint in old["protected"]:
                 self._unlock_endpoint(endpoint)
 
-        after_handoff = self.protected_counts()
+        after_handoff = (
+            self.protected_counts() if compact else self.protected_ledger_check()
+        )
         event = {
             "send_position": item["send_position"],
             "round": item["round"],
@@ -592,6 +604,7 @@ class EndpointManager:
             "protected_before_handoff": before_handoff,
             "protected_peak_after_new_acquire_before_old_release": handoff_peak,
             "protected_after_handoff": after_handoff,
+            "treecore_protected": after_handoff,
             "selected_windows": [
                 {
                     "kind": e["kind"],
