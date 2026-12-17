@@ -37,6 +37,7 @@ class CapacitySummary:
         self.max_demand_bytes = 0
         self.max_resident_before = 0
         self.max_resident_after = 0
+        self.max_resident_plus_demand = 0
         self.pressure_event_count = 0
         self.pressure_events = []
 
@@ -53,6 +54,11 @@ class CapacitySummary:
         )
         self.max_resident_after = max(
             self.max_resident_after, int(event["resident_after"]["resident_kv_bytes"])
+        )
+        self.max_resident_plus_demand = max(
+            self.max_resident_plus_demand,
+            int(event["resident_after"]["resident_kv_bytes"])
+            + int(event["joint_demand_bytes"]),
         )
         if (
             not event["fits_before"]
@@ -88,6 +94,7 @@ class CapacitySummary:
             "max_joint_demand_bytes": self.max_demand_bytes,
             "max_resident_before_reclaim_bytes": self.max_resident_before,
             "max_resident_after_reclaim_bytes": self.max_resident_after,
+            "max_post_reclaim_plus_demand_bytes": self.max_resident_plus_demand,
             "retained_pressure_event_count": len(self.pressure_events),
             "total_pressure_event_count": self.pressure_event_count,
             "pressure_events": self.pressure_events,
@@ -102,6 +109,22 @@ def observe_resident(peak: dict, allocator):
             peak.get("bands", {}).get(name, {}).get("allocated_units", 0), band["allocated_units"]
         )
     return resident
+
+
+def observe_request_peak(peak: dict, row: dict, allocator):
+    if "request_peak_band_bytes" not in row:
+        raise AssertionError("frozen lifecycle omitted measured per-request allocation peak")
+    bands = {band.sub_pool_name: band for band in allocator.members}
+    for name, live_bytes in row["request_peak_band_bytes"].items():
+        band = bands[name]
+        entry_bytes = int(band.entry_bytes)
+        units = int(live_bytes) // entry_bytes
+        snapshot = peak.setdefault("bands", {}).setdefault(name, {})
+        snapshot["allocated_units"] = max(snapshot.get("allocated_units", 0), units)
+        snapshot["live_bytes"] = max(snapshot.get("live_bytes", 0), int(live_bytes))
+    peak["resident_kv_bytes"] = max(
+        peak.get("resident_kv_bytes", 0), int(row["request_peak_kv_bytes"])
+    )
 
 
 def load_k():
@@ -500,6 +523,7 @@ def replay_prelude(cache, allocator, manager, fixture, capacity_events, capture_
         capture_state["item"] = item
         row = K._run_one(cache, allocator, item, capacity_events)
         observe_resident(resident_peak, allocator)
+        observe_request_peak(resident_peak, row, allocator)
         if row["full_hit_tokens"] != item["oracle_tokens"] or row["joint_prefix_tokens"] != item["oracle_tokens"]:
             raise AssertionError(f"prelude lost frozen K prefix at send {item['send_position']}: {row['full_hit_tokens']}/{row['joint_prefix_tokens']}/{item['oracle_tokens']}")
         manager.after_request(item, row, compact=True)
