@@ -122,6 +122,7 @@ from sglang.srt.managers.schedule_batch import Req, ScheduleBatch
 from sglang.srt.managers.schedule_policy import AddReqResult, PrefillAdder
 from sglang.srt.mem_cache.allocation import alloc_token_slots, retire_window
 from sglang.srt.mem_cache.common import checkpoint_kv_cache, release_kv_cache
+from sglang.srt.mem_cache.prefill_budget import ChainPrefillBudget
 from sglang.srt.speculative.spec_info import SpeculativeAlgorithm
 
 
@@ -311,6 +312,11 @@ def _run_schedule(
     max_batch = 0
     overlap_prefill_decode = 0
     per_req_attempts: dict[str, int] = {}
+    prefill_budget_passes = Counter()
+    prefill_budget_questions = 0
+    prefill_budget_demands = 0
+    peak_pending_request_rows = 0
+    peak_pending_state_slots = 0
 
     def match_and_record(req, item):
         matched = _match_once(cache, req)
@@ -329,6 +335,10 @@ def _run_schedule(
             raise RuntimeError(f"scheduler made no bounded completion: {label}; active={len(active)} waiting={len(waiting)} chunked={chunked_req is not None}")
         running = _running_batch(cache, allocator, active)
         adder = _adder(cache, allocator, running)
+        budget = adder.memory_budget
+        if not isinstance(budget, ChainPrefillBudget):
+            raise AssertionError(f"native chain prefill budget missing: {type(budget).__name__}")
+        prefill_budget_passes[type(budget).__name__] += 1
         pass_matches = {}
         if chunked_req is not None:
             chunked_req.init_next_round_input()
@@ -412,6 +422,11 @@ def _run_schedule(
             if adder.new_chunked_req is not None:
                 chunked_req = adder.new_chunked_req
 
+        prefill_budget_questions += len(budget._answers)
+        prefill_budget_demands += len(budget._demands)
+        peak_pending_request_rows = max(peak_pending_request_rows, budget.pending_request_rows)
+        peak_pending_state_slots = max(peak_pending_state_slots, budget.pending_state_slots)
+
         max_active = max(max_active, len(active) + int(chunked_req is not None))
         if len(active) + int(chunked_req is not None) > MAX_RUNNING:
             raise AssertionError("max-running-requests=32 exceeded")
@@ -471,6 +486,11 @@ def _run_schedule(
         "active_peak_including_chunked": max_active,
         "prefill_decode_overlap_ticks": overlap_prefill_decode,
         "repeat_admission_match_attempts": sum(max(0, n - 1) for n in per_req_attempts.values()),
+        "prefill_budget_classes": dict(prefill_budget_passes),
+        "prefill_budget_allocator_questions": prefill_budget_questions,
+        "prefill_budget_demand_shapes": prefill_budget_demands,
+        "peak_pending_request_rows_per_schedule_pass": peak_pending_request_rows,
+        "peak_pending_state_slots_per_schedule_pass": peak_pending_state_slots,
         "native_joint_victim_count": None,
     }
 
