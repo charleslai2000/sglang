@@ -1,0 +1,474 @@
+#!/usr/bin/env python3
+"""CPU-only native admission/lifecycle pressure using the frozen T007-K cache."""
+
+from __future__ import annotations
+
+import argparse
+import importlib.util
+import json
+import pickle
+import sys
+from array import array
+from collections import deque
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+OUT_ROOT = Path("/data/tmp/T007/T007-L-20261217")
+K_PATH = ROOT / "experiments/t007-j-endpoint-protection/run_t007_j.py"
+FIXTURE_ROOT = Path("/data/tmp/T007/T007-J-20261217/fixtures")
+MAX_RUNNING = 32
+CHUNK = 2048
+RETIREMENT_INTERVAL = 128
+EXPECTED_LAST_ROUND = {"E": 962_560, "F": 972_760}
+EXPECTED_PRIOR = {"E": 8_570_887, "F": 8_754_487}
+
+
+def load_k():
+    spec = importlib.util.spec_from_file_location("t007_k_for_l", K_PATH)
+    if spec is None or spec.loader is None:
+        raise RuntimeError(f"cannot load frozen K runner {K_PATH}")
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+K = load_k()
+D = K.d
+I = K.i
+import torch
+from sglang.srt.managers.schedule_batch import Req, ScheduleBatch
+from sglang.srt.managers.schedule_policy import AddReqResult, PrefillAdder
+from sglang.srt.mem_cache.allocation import alloc_token_slots, retire_window
+from sglang.srt.mem_cache.common import checkpoint_kv_cache, release_kv_cache
+from sglang.srt.speculative.spec_info import SpeculativeAlgorithm
+
+
+def read_fixture(condition: str) -> tuple[list[dict], list[dict]]:
+    path = FIXTURE_ROOT / f"{condition}-short.pkl"
+    with path.open("rb") as stream:
+        payload = pickle.load(stream)
+    if payload.get("condition") != condition or payload.get("fixture_requests_verified") != 800:
+        raise AssertionError(f"unexpected frozen fixture manifest: {path}")
+    fixture, order = payload["fixture"], payload["m06_order"]
+    if len(fixture) != 800 or len(order) != 800:
+        raise AssertionError(f"frozen fixture/order is incomplete: {len(fixture)}/{len(order)}")
+    K._fixture_identity_check(fixture, order)
+    return fixture, order
+
+
+def build(condition: str):
+    K.ARENA_TMPDIR = OUT_ROOT / condition / "arena"
+    cache, allocator, runtime = K.build_native_cache()
+    if not runtime["supports_joint_eviction"] or not runtime["evicts_by_joint_lru"]:
+        raise AssertionError("native joint_lru is not active")
+    if runtime["arena_bytes"] != 15_911_919_616 or runtime["sink_bytes"] != 163_840:
+        raise AssertionError(f"K native arena/sink differs from contract: {runtime}")
+    return cache, allocator, runtime
+
+
+def _new_req(item: dict, *, rid: str | None = None):
+    return Req(
+        rid=rid or f"t007-l-c{item['client']:02d}-r{item['round']:02d}",
+        origin_input_text="",
+        origin_input_ids=array("q", item["prompt"]),
+        sampling_params=D.SamplingParams(
+            temperature=0, max_new_tokens=len(item["output"])
+        ),
+    )
+
+
+def _match_once(cache, req: Req) -> dict:
+    matches = []
+    original = cache.match_prefix
+
+    def capture(params):
+        result = original(params)
+        matches.append(result)
+        return result
+
+    cache.match_prefix = capture
+    try:
+        req.init_next_round_input(cache, cow_mamba=False, defer_cow_slot=True)
+    finally:
+        cache.match_prefix = original
+    if len(matches) != 1:
+        raise AssertionError(f"one business match expected, got {len(matches)}")
+    result = matches[0]
+    return {
+        "full": int(result.full_kv_hit_length),
+        "joint": int(result.device_prefix_len),
+        "matched_node": int(req.last_node),
+        "prefix_len": int(req.prefix_len),
+        "best_match_node": int(result.best_match_node),
+    }
+
+
+def _running_batch(cache, allocator, reqs):
+    return ScheduleBatch(
+        reqs=list(reqs),
+        req_to_token_pool=cache.req_to_token_pool,
+        token_to_kv_pool_allocator=allocator,
+        tree_cache=cache,
+        device="cpu",
+        spec_algorithm=SpeculativeAlgorithm.NONE,
+    )
+
+
+def _adder(cache, allocator, running):
+    return PrefillAdder(
+        page_size=cache.page_size,
+        tree_cache=cache,
+        token_to_kv_pool_allocator=allocator,
+        running_batch=running,
+        new_token_ratio=1.0,
+        rem_input_tokens=CHUNK,
+        rem_chunk_tokens=CHUNK,
+        num_mixed_decode_tokens=0,
+        max_running_requests=MAX_RUNNING,
+        prefill_max_requests=None,
+        request_retirer=None,
+    )
+
+
+def _apply_prefill_chunk(cache, req: Req, *, first: bool) -> dict:
+    if first:
+        rows = cache.req_to_token_pool.alloc([req])
+        if rows is None:
+            raise RuntimeError("admitted request could not acquire its native request row")
+        prefix = int(req.prefix_len)
+        prefix_ids = cache.prefix_device_indices(req)
+        if len(prefix_ids) != prefix:
+            raise AssertionError(f"prefix index length {len(prefix_ids)} != {prefix}")
+        if prefix:
+            cache.req_to_token_pool.write(
+                (req.kv.req_pool_idx, slice(0, prefix)), prefix_ids.to(torch.int32)
+            )
+        req.kv.set_row_len(prefix)
+    start, end = int(req.prefix_len), int(req.extend_end)
+    if end <= start:
+        raise AssertionError(f"PrefillAdder admitted empty chunk for {req.rid}: {start}..{end}")
+    slots = alloc_token_slots(cache, end - start)
+    cache.req_to_token_pool.write(
+        (req.kv.req_pool_idx, slice(start, end)), slots.to(torch.int32)
+    )
+    req.kv.allocate_prealloc(end)
+    req.kv.commit_prealloc(end)
+    req.full_untruncated_fill_ids = array("q", req.origin_input_ids) + req.output_ids
+    checkpoint_kv_cache(req, cache)
+    if req.prefix_len != end:
+        raise AssertionError(f"checkpoint did not commit chunk end for {req.rid}")
+    return {"start": start, "end": end, "tokens": end - start, "complete": end >= len(req.full_untruncated_fill_ids)}
+
+
+def _finish_req(cache, manager, item, req, match, endpoint_rows):
+    prompt_node = int(req.last_node)
+    output = item["output"]
+    req.output_ids.append(output[-1])  # final sampled token has no KV forward
+    req.full_untruncated_fill_ids = array("q", item["prompt"]) + req.output_ids
+    req.finished_reason = D.FINISH_LENGTH(1)
+    req.finished_len = len(output)
+    req.finished_output = True
+    release_kv_cache(req, cache, checkpoint=True)
+    if req.lock is not None or req.kv.holds_kv:
+        raise AssertionError(f"request release leaked lock/row: {req.rid}")
+    row = {
+        "oracle_tokens": int(item["oracle_tokens"]),
+        "full_hit_tokens": int(match["full"]),
+        "joint_prefix_tokens": int(match["joint"]),
+        "match_node": {"node_id": int(match["matched_node"])},
+        "prompt_node_id": prompt_node,
+        "finish_node_id": int(req.last_node),
+    }
+    event = manager.after_request(item, row, compact=True)
+    endpoint_rows.append({
+        "send_position": item.get("send_position"),
+        "client": item.get("client"),
+        "round": item.get("round"),
+        "oracle": row["oracle_tokens"],
+        "full": row["full_hit_tokens"],
+        "joint": row["joint_prefix_tokens"],
+        "decision": event["decision"],
+    })
+    return event
+
+
+def _decode_one(cache, req, state):
+    item = state["item"]
+    frontier = len(item["prompt"]) + len(req.output_ids)
+    retire_window(req, frontier, cache, eviction_interval=RETIREMENT_INTERVAL)
+    loc = alloc_token_slots(cache, 1)
+    pos = len(item["prompt"]) + len(req.output_ids)
+    cache.req_to_token_pool.write(
+        (req.kv.req_pool_idx, pos), loc[0].to(torch.int32)
+    )
+    req.kv.allocate_decode(1)
+    req.output_ids.append(item["output"][len(req.output_ids)])
+    req.full_untruncated_fill_ids = array("q", item["prompt"]) + req.output_ids
+    req.extend_end = pos + 1
+    state["decode_forwarded"] += 1
+
+
+def _run_schedule(
+    cache, allocator, manager, items, *, label: str, expected: dict | None,
+    capture_state: dict,
+):
+    """Use native PrefillAdder each pass; only the model forward is replaced by KV commits."""
+    waiting = deque(items)
+    req_items: dict[Req, dict] = {}
+    req_matches: dict[Req, dict] = {}
+    first_matches: dict[Req, dict] = {}
+    req_decode: dict[Req, dict] = {}
+    active: list[Req] = []
+    chunked_req = None
+    endpoint_rows: list[dict] = []
+    admits, defers, chunks, decode_batches = [], [], [], []
+    progress_cycles = 0
+    max_active = 0
+    max_batch = 0
+    overlap_prefill_decode = 0
+    per_req_attempts: dict[str, int] = {}
+
+    def match_and_record(req, item):
+        matched = _match_once(cache, req)
+        key = req.rid
+        per_req_attempts[key] = per_req_attempts.get(key, 0) + 1
+        first_matches.setdefault(req, matched)
+        if expected is not None and per_req_attempts[key] == 1:
+            if matched["full"] != item["oracle_tokens"] or matched["joint"] != item["oracle_tokens"]:
+                raise AssertionError(f"first match mismatch {label}/{item['send_position']}: {matched} oracle={item['oracle_tokens']}")
+        return matched
+
+    max_cycles = 20000
+    while waiting or active or chunked_req is not None:
+        progress_cycles += 1
+        if progress_cycles > max_cycles:
+            raise RuntimeError(f"scheduler made no bounded completion: {label}; active={len(active)} waiting={len(waiting)} chunked={chunked_req is not None}")
+        running = _running_batch(cache, allocator, active)
+        adder = _adder(cache, allocator, running)
+        pass_matches = {}
+        if chunked_req is not None:
+            chunked_req.init_next_round_input()
+            resumed = chunked_req
+            result = adder.add_chunked_req(resumed)
+            if result is None:
+                chunked_req = None
+            elif resumed not in adder.can_run_list:
+                defers.append({"rid": resumed.rid, "reason": "chunk-continuation-no-budget"})
+                result = None
+            else:
+                pass_matches[resumed] = req_matches[resumed]
+
+        scheduler_result = AddReqResult.CONTINUE
+        candidate_count = 0
+        while waiting and scheduler_result is AddReqResult.CONTINUE:
+            held_rows = sum(req.kv.holds_kv for req in adder.can_run_list)
+            row_budget = cache.req_to_token_pool.available_size() + held_rows
+            active_running = len(active) + int(chunked_req is not None)
+            num_allocatable = min(MAX_RUNNING - active_running, row_budget)
+            if len(adder.can_run_list) >= max(0, num_allocatable):
+                break
+            item = waiting[0]
+            capture_state["item"] = item
+            req = next((r for r, ri in req_items.items() if ri is item), None)
+            if req is None:
+                req = _new_req(item)
+                req_items[req] = item
+                match = match_and_record(req, item)
+                req_matches[req] = match
+            else:
+                match = match_and_record(req, item)
+                req_matches[req] = match
+            result = adder.add_one_req(
+                req, has_chunked_req=(chunked_req is not None), truncation_align_size=None
+            )
+            added = bool(adder.can_run_list and req is adder.can_run_list[-1])
+            candidate_count += 1
+            if added:
+                waiting.popleft()
+                pass_matches[req] = match
+                admits.append({"rid": req.rid, "send_position": item.get("send_position"), "decision": result.name, "added": True})
+            else:
+                scheduler_result = result
+                defers.append({"rid": req.rid, "send_position": item.get("send_position"), "reason": result.name})
+                if result is AddReqResult.UNSCHEDULABLE:
+                    raise RuntimeError(f"native PrefillAdder marked request unschedulable: {label}/{item.get('send_position')}")
+            if result is not AddReqResult.CONTINUE:
+                scheduler_result = result
+                break
+
+        if not adder.can_run_list:
+            # Existing decodes release resources; a no-progress pass with no owner is a deadlock.
+            if not active:
+                head = waiting[0] if waiting else None
+                raise RuntimeError(f"unschedulable/no-owner wait in {label}: result={scheduler_result}, head={None if head is None else head.get('send_position')}")
+        else:
+            extents = [int(req.extend_len) for req in adder.can_run_list]
+            if sum(extents) > CHUNK:
+                raise AssertionError(f"native PrefillAdder exceeded shared {CHUNK}-token input budget: {extents}")
+            max_batch = max(max_batch, len(adder.can_run_list))
+            new_rows = [req for req in adder.can_run_list if not req.kv.holds_kv]
+            # This is the same fail-loud request-row acquisition as alloc_for_extend.
+            if new_rows and cache.req_to_token_pool.alloc(new_rows) is None:
+                raise RuntimeError("admitted PrefillAdder batch could not acquire request rows")
+            for req in adder.can_run_list:
+                item = req_items[req]
+                capture_state["item"] = item
+                chunk = _apply_prefill_chunk(cache, req, first=(req in new_rows))
+                chunks.append({"rid": req.rid, **chunk})
+                if req.extend_end < len(req.full_untruncated_fill_ids):
+                    if chunked_req is not None and chunked_req is not req:
+                        raise AssertionError("upstream single chunked_req invariant violated")
+                    chunked_req = req
+                else:
+                    if req not in active:
+                        active.append(req)
+                        req_decode[req] = {"item": item, "decode_forwarded": 0}
+            if adder.new_chunked_req is not None:
+                chunked_req = adder.new_chunked_req
+
+        max_active = max(max_active, len(active) + int(chunked_req is not None))
+        if len(active) + int(chunked_req is not None) > MAX_RUNNING:
+            raise AssertionError("max-running-requests=32 exceeded")
+        # Production's ScheduleBatch capacity gate: no synthetic available-size verdict.
+        if active:
+            decode_batch = _running_batch(cache, allocator, active)
+            decode_fits = decode_batch.check_decode_mem()
+            decode_batches.append({"active": len(active), "fits": bool(decode_fits)})
+            if not decode_fits:
+                raise RuntimeError(f"running Decode batch lost capacity in {label}; active={len(active)}")
+            for req in list(active):
+                item = req_items[req]
+                if adder.can_run_list and len(req.output_ids) > 0:
+                    overlap_prefill_decode += 1
+                _decode_one(cache, req, req_decode[req])
+            finished = [req for req in active if req_decode[req]["decode_forwarded"] == len(req_items[req]["output"]) - 1]
+            for req in finished:
+                item = req_items[req]
+                _finish_req(cache, manager, item, req, req_matches[req], endpoint_rows)
+                active.remove(req)
+                del req_decode[req]
+
+        if not waiting and chunked_req is None and not active:
+            break
+        if candidate_count == 0 and not adder.can_run_list and not active and waiting:
+            raise RuntimeError(f"no scheduler progress in {label}")
+
+    if waiting or active or chunked_req is not None:
+        raise AssertionError(f"unfinished scheduler state: {label}")
+    if expected is not None:
+        if len(endpoint_rows) != 40 or sum(x["oracle"] for x in endpoint_rows) != expected["oracle"]:
+            raise AssertionError(f"last-round request/oracle total mismatch: {label}")
+        if any(x["oracle"] != x["full"] or x["oracle"] != x["joint"] for x in endpoint_rows):
+            raise AssertionError(f"last-round hit mismatch: {label}")
+    return {
+        "label": label,
+        "completed": len(endpoint_rows),
+        "oracle": sum(x["oracle"] for x in endpoint_rows),
+        "full": sum(x["full"] for x in endpoint_rows),
+        "joint": sum(x["joint"] for x in endpoint_rows),
+        "matches": endpoint_rows,
+        "admissions": len(admits),
+        "deferrals": defers,
+        "prefill_chunks": chunks,
+        "prefill_batch_max_reqs": max_batch,
+        "decode_batches": len(decode_batches),
+        "decode_batch_min_max": [min((x["active"] for x in decode_batches), default=0), max((x["active"] for x in decode_batches), default=0)],
+        "active_peak_including_chunked": max_active,
+        "prefill_decode_overlap_ticks": overlap_prefill_decode,
+        "repeat_admission_match_attempts": sum(max(0, n - 1) for n in per_req_attempts.values()),
+        "native_joint_victim_count": None,
+    }
+
+
+def replay_prelude(cache, allocator, manager, fixture, condition, capacity_events, victim_events, capture_state):
+    for item in fixture[:760]:
+        capture_state["item"] = item
+        row = K._run_one(cache, allocator, item, capacity_events)
+        if row["full_hit_tokens"] != item["oracle_tokens"] or row["joint_prefix_tokens"] != item["oracle_tokens"]:
+            raise AssertionError(f"prelude lost frozen K prefix at send {item['send_position']}: {row['full_hit_tokens']}/{row['joint_prefix_tokens']}/{item['oracle_tokens']}")
+        manager.after_request(item, row, compact=True)
+    ledger = manager.protected_ledger_check()
+    expected_full = {"E": 962_553, "F": 972_753}[condition]
+    if ledger["full_protected_tokens"] != expected_full or ledger["swa_protected_tokens"] != 40_920:
+        raise AssertionError(f"prelude does not reproduce K round-18 protected state: {ledger}")
+    return {"requests": 760, "oracle": EXPECTED_PRIOR[condition], "protected": ledger}
+
+
+def run_cell(condition: str, phase: str):
+    fixture, order = read_fixture(condition)
+    if phase == "smoke":
+        # A deterministic 5,000-token cold prompt forces 2048/2048/904 native chunks.
+        base = fixture[0]
+        prompt = [1_600_000_000 + i for i in range(5_000)]
+        output = [1_700_000_000 + i for i in range(256)]
+        item = {"send_position": -1, "client": 0, "round": 0, "prompt": prompt, "output": output, "oracle_tokens": 0, "prompt_sha": K.d._token_hash(prompt)}
+        second_prompt = [1_800_000_000 + i for i in range(1024)]
+        item2 = {"send_position": -2, "client": 1, "round": 0, "prompt": second_prompt, "output": output, "oracle_tokens": 0, "prompt_sha": K.d._token_hash(second_prompt)}
+        items = [item, item2]
+        expected = None
+    else:
+        items = fixture[760:800]
+        expected = {"oracle": EXPECTED_LAST_ROUND[condition]}
+
+    cache, allocator, runtime = build(condition)
+    endpoint_manager = K.EndpointManager(cache, allocator)
+    capacity_events: list[dict] = []
+    K.attach_unified_capacity_accounting(cache, allocator, capacity_events, sink_bytes=runtime["sink_bytes"])
+    victim_events: list[dict] = []
+    capture_state = {"item": items[0]}
+    K.attach_joint_victim_capture(cache, capture_state, victim_events, detailed=False)
+    prelude = None
+    if phase == "full":
+        prelude = replay_prelude(cache, allocator, endpoint_manager, fixture, condition, capacity_events, victim_events, capture_state)
+        # Use the unmodified final-round identities after the 760-send rebuild.
+    result = _run_schedule(
+        cache, allocator, endpoint_manager, items,
+        label=f"{condition}-{phase}", expected=expected,
+        capture_state=capture_state,
+    )
+    pool_peak = K._pool_residency(allocator)
+    pre_cleanup = endpoint_manager.protected_ledger_check()
+    cleanup = endpoint_manager.cleanup()
+    conservation = {
+        "allocator_errors": allocator.verify_byte_accounting(),
+        "request_rows_available": cache.req_to_token_pool.available_size(),
+        "expected_request_rows": K.CLIENTS,
+        "protected_full": int(cache.tree_core.component_protected_size(D.ComponentType.FULL)),
+        "protected_swa": int(cache.tree_core.component_protected_size(D.ComponentType.SWA)),
+        "cleanup_records": cleanup["remaining_records"],
+        "cleanup_protected_full": cleanup["full_protected_after_cleanup"],
+        "cleanup_protected_swa": cleanup["swa_protected_after_cleanup"],
+        "mapping": I._actual_swa_mapping_audit(cache, allocator),
+    }
+    if conservation["allocator_errors"] or conservation["request_rows_available"] != K.CLIENTS or conservation["cleanup_records"] or conservation["cleanup_protected_full"] or conservation["cleanup_protected_swa"]:
+        raise AssertionError(f"final ownership conservation failed: {conservation}")
+    return {
+        "condition": condition,
+        "phase": phase,
+        "runtime": runtime,
+        "prelude": prelude,
+        "schedule": result,
+        "protected_before_cleanup": pre_cleanup,
+        "resident_after_run": pool_peak,
+        "native_joint_victims": victim_events,
+        "capacity_reclaims": capacity_events,
+        "conservation": conservation,
+    }
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--phase", choices=("smoke", "full"), required=True)
+    parser.add_argument("--condition", choices=("E", "F"), required=True)
+    parser.add_argument("--out", type=Path, required=True)
+    args = parser.parse_args()
+    args.out.mkdir(parents=True, exist_ok=True)
+    result = run_cell(args.condition, args.phase)
+    output_path = args.out / f"{args.phase}-{args.condition}.json"
+    output_path.write_text(json.dumps(result, indent=2, sort_keys=True) + "\n")
+    print(json.dumps({"output": str(output_path), "completed": result["schedule"]["completed"], "oracle": result["schedule"]["oracle"], "active_peak": result["schedule"]["active_peak_including_chunked"]}), flush=True)
+
+
+if __name__ == "__main__":
+    main()

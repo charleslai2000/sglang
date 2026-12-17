@@ -843,13 +843,15 @@ def attach_unified_capacity_accounting(
         }
         full_reclaimed = int(getattr(result, "num_tokens_evicted", 0))
         window_reclaimed = dict(getattr(result, "window_num_tokens_evicted", {}))
-        if after["resident_kv_bytes"] > allocator.arena.total_bytes:
-            raise AssertionError("native allocated KV bytes exceeded shared arena")
+        if after["resident_kv_bytes"] + sink_bytes > allocator.arena.total_bytes:
+            raise AssertionError("native KV bytes plus padding sink exceeded shared arena")
         events.append({
             "path": path,
             "demand": {"full_tokens": full_tokens, "window_tokens": window_tokens},
             "joint_demand_bytes": demand_bytes,
-            "joint_available_bytes_before": allocator.arena.total_bytes - before["resident_kv_bytes"],
+            "joint_available_bytes_before": max(
+                0, allocator.arena.total_bytes - sink_bytes - before["resident_kv_bytes"]
+            ),
             "sink_bytes": sink_bytes,
             "direct_allocatable_bytes_before": max(
                 0, allocator.arena.total_bytes - sink_bytes - before["resident_kv_bytes"]
@@ -862,7 +864,9 @@ def attach_unified_capacity_accounting(
             "reclaimed_bytes_by_pool": delta_bytes,
             "resident_after": after,
             "protected_after": protected_after,
-            "joint_available_bytes_after": allocator.arena.total_bytes - after["resident_kv_bytes"],
+            "joint_available_bytes_after": max(
+                0, allocator.arena.total_bytes - sink_bytes - after["resident_kv_bytes"]
+            ),
             "direct_allocatable_bytes_after": max(
                 0, allocator.arena.total_bytes - sink_bytes - after["resident_kv_bytes"]
             ),
@@ -1592,6 +1596,22 @@ def _fixture_identity_check(fixture: list[dict], order: list[dict]) -> None:
             raise AssertionError(f"frozen M06 identity/hash mismatch at send {position}")
 
 
+def _phase_rows(phase: str, fixture: list[dict]) -> list[dict]:
+    if phase == "mechanism":
+        if len(fixture) != 3:
+            raise AssertionError(f"mechanism phase requires its reduced 3-row chain, got {len(fixture)}")
+        return fixture
+    if phase == "short":
+        if len(fixture) != FULL_LIMIT:
+            raise AssertionError(f"short phase requires the verified 800-row fixture, got {len(fixture)}")
+        return fixture[:LIMIT]
+    if phase == "full":
+        if len(fixture) != FULL_LIMIT:
+            raise AssertionError(f"full phase requires 800 rows, got {len(fixture)}")
+        return fixture
+    raise ValueError(f"phase {phase!r} has no business request rows")
+
+
 def _lcp(left: list[int], right: list[int]) -> int:
     i = 0
     while i < min(len(left), len(right)) and left[i] == right[i]:
@@ -1789,9 +1809,10 @@ def main() -> None:
                 flush=True,
             )
             limit = FULL_LIMIT if args.phase == "full" else LIMIT
+            execution_rows = _phase_rows(args.phase, fixture)
             output["conditions"][condition] = _short_cell(
                 condition,
-                fixture[:limit],
+                execution_rows,
                 m06_order,
                 args.out,
                 limit=limit,
