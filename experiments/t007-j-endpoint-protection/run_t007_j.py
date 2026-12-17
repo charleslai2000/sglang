@@ -745,6 +745,7 @@ def _mechanism_cell(condition: str, rows: list[dict], out_dir: Path) -> dict:
     chosen_client = rows[0]["client"]  # only selects a fixture chain for offline mechanism coverage
     chain = [r for r in rows if r["client"] == chosen_client][:3]
     observed = []
+    coarse_finished_lock_probe = None
     for index, item in enumerate(chain):
         accounting_context["item"] = item
         accounting_context["prior_items"] = chain[:index]
@@ -752,6 +753,49 @@ def _mechanism_cell(condition: str, rows: list[dict], out_dir: Path) -> dict:
         row = _run_one(cache, allocator, item, evictions)
         if row["prefix_len_after_req_init"] != row["joint_prefix_tokens"]:
             raise AssertionError("Req prefix did not use the production joint match")
+        if condition == "F" and index == 0:
+            finished = list(item["prompt"]) + list(item["output"][:-1])
+            coarse_path = route_to_exact_endpoint(cache, finished)
+            if coarse_path is None:
+                raise AssertionError("cannot resolve F finished endpoint before window split")
+            core = cache.tree_core
+            before = core.component_protected_size(d.ComponentType.SWA)
+            receipt = cache.lock(
+                coarse_path["node_id"],
+                skip_lock_components=(d.ComponentType.FULL,),
+            )
+            if receipt is None:
+                raise AssertionError("native coarse F SWA lock returned no receipt")
+            try:
+                after = core.component_protected_size(d.ComponentType.SWA)
+                coarse_finished_lock_probe = {
+                    "description": "native SWA lock before experimental endpoint boundary split",
+                    "endpoint_tokens": len(finished),
+                    "sliding_window": WINDOW,
+                    "actual_protected_delta": after - before,
+                    "path_nodes": [
+                        {
+                            "node_id": n["node_id"],
+                            "start": n["start"],
+                            "end": n["end"],
+                            "key_tokens": n["end"] - n["start"],
+                            "swa_value_tokens": len(n["swa_marker"]),
+                        }
+                        for n in coarse_path["route"]
+                    ],
+                    "receipt_anchor_node_id": coarse_path["node_id"],
+                }
+            finally:
+                cache.unlock(receipt)
+            restored = core.component_protected_size(d.ComponentType.SWA)
+            coarse_finished_lock_probe["protected_after_receipt_release"] = restored
+            if restored != before:
+                raise AssertionError("coarse F SWA lock receipt did not restore its baseline")
+            if coarse_finished_lock_probe["actual_protected_delta"] != 1278:
+                raise AssertionError(
+                    "expected native F coarse lock to cover 255+1023 SWA tokens, got "
+                    f"{coarse_finished_lock_probe['actual_protected_delta']}"
+                )
         event = manager.after_request(item, row)
         observed.append({
             "send_position": item["send_position"],
@@ -804,6 +848,7 @@ def _mechanism_cell(condition: str, rows: list[dict], out_dir: Path) -> dict:
         "requests": observed,
         "initial_dual_endpoint_swa_union": unique_initial_swa,
         "initial_dual_endpoint_expected_union": expected_initial_union,
+        "coarse_finished_lock_probe": coarse_finished_lock_probe,
         "cleanup": cleanup,
         "final_mapping_audit": mapping,
         "capacity_events": evictions,
@@ -1028,6 +1073,7 @@ def main() -> None:
                 "fixture": fixture,
                 "m06_order": order,
             }
+            args.fixture_cache.parent.mkdir(parents=True, exist_ok=True)
             with args.fixture_cache.open("wb") as stream:
                 pickle.dump(payload, stream, protocol=pickle.HIGHEST_PROTOCOL)
             print(json.dumps({
