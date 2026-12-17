@@ -46,8 +46,3 @@
   - evidence: control/sglang-1.0-gemma4-12b-l3-extent-migration/runs/RC2-CLOSEOUT-20261212.md; run artifacts in `/data/sglang-hicache/gemma4-12b/runs/rc2-extent-recovery-20261212T173000Z/`.
   - remaining: no per-page checksum; physical-media cold IO/fresh-prime matched pair remain unmeasured; E052 refs unresolved.
   - task: control/sglang-1.0-gemma4-12b-l3-extent-migration/tasks/T001-l3-extent-migration.md
-
-## sglang-1.0-gemma4-12b-t007-m-gpu-endpoint-protection
-- T007-M real GPU endpoint protection integration — ACTIVE: cache-hit output divergence was isolated to Prefill shape by a 1,023+1 cold control; real E/F three-round endpoint chains pass path association. Two-client overlap and an E/F concurrent 800-request GPU replay are running under the original byte budget; capture capacity/reclaim, correctness, and lifecycle evidence before freezing.
-  - task: `control/sglang-1.0-gemma4-12b-t007-m-gpu-endpoint-protection/tasks/T001-gpu-endpoint-lifecycle.md`
-  - evidence: `control/sglang-1.0-gemma4-12b-t007-m-gpu-endpoint-protection/runs/`; review files `/cache/tmp/sglang-1.0/`.

@@ -1,0 +1,185 @@
+{
+  "request_id_joined": 164,
+  "handoff_records_joined": 164,
+  "native_joint_victims": 210,
+  "victims_by_component": {
+    "WINDOW_1023": 172,
+    "FULL": 38
+  },
+  "victim_reclaimed_bytes": 16068820992,
+  "representative_victims": [
+    {
+      "component": "FULL",
+      "node": 263,
+      "path": [
+        1536,
+        2304
+      ],
+      "full_value_len": "768",
+      "children": "0",
+      "reclaimed_tokens": {
+        "0": 768,
+        "4": 768
+      },
+      "reclaimed_bytes": 133267456,
+      "target_bytes": 221347840
+    },
+    {
+      "component": "WINDOW_1023",
+      "node": 178,
+      "path": [
+        1280,
+        1281
+      ],
+      "full_value_len": "1",
+      "children": "1",
+      "reclaimed_tokens": {
+        "4": 1
+      },
+      "reclaimed_bytes": 163840,
+      "target_bytes": 177274880
+    },
+    {
+      "component": "WINDOW_1023",
+      "node": 374,
+      "path": [
+        256,
+        1024
+      ],
+      "full_value_len": "768",
+      "children": "1",
+      "reclaimed_tokens": {
+        "4": 768
+      },
+      "reclaimed_bytes": 461045760,
+      "target_bytes": 7413596160
+    }
+  ],
+  "active_peak_from_scheduler_logs": 32,
+  "queue_peak_from_scheduler_logs": 37,
+  "prefill_logged_batch_counts": {
+    "seq=1,new=1": 2,
+    "seq=1,new=1024": 4,
+    "seq=2,new=2048": 32,
+    "seq=3,new=2048": 49,
+    "seq=1,new=1021": 1,
+    "seq=2,new=2047": 1,
+    "seq=1,new=1280": 1,
+    "seq=1,new=768": 1,
+    "seq=1,new=375": 1,
+    "seq=1,new=1020": 1,
+    "seq=2,new=2046": 1,
+    "seq=1,new=1025": 1,
+    "seq=2,new=1055": 1,
+    "seq=1,new=8": 1
+  },
+  "decode_logged_batch_counts_by_active_size": {
+    "2": 1,
+    "1": 2,
+    "32": 23,
+    "8": 22,
+    "31": 2,
+    "30": 1,
+    "10": 1,
+    "9": 1
+  },
+  "peak_decode_resident_full_swa_bytes": 15903080448,
+  "conditions": {
+    "E": {
+      "requests": 80,
+      "rounds": [
+        {
+          "round": 0,
+          "requests": 40,
+          "oracle_tokens": 7,
+          "api_cached_tokens": 4,
+          "full_tokens": 4,
+          "joint_tokens": 4,
+          "joined_matches": 40,
+          "accepted_match_attempts": 40,
+          "reaccepted_requests": 0,
+          "rejected_match_candidates": 0,
+          "requests_with_rejected_matches": 0,
+          "rejections_by_reason": {},
+          "final_full_tokens": 4,
+          "final_joint_tokens": 4,
+          "oracle_full_joint_equal_requests": 36,
+          "final_oracle_full_joint_equal_requests": 36,
+          "handoff_records_peak": 40,
+          "full_protected_handoff_peak": 51153,
+          "swa_protected_handoff_peak": 51119
+        },
+        {
+          "round": 1,
+          "requests": 40,
+          "oracle_tokens": 40960,
+          "api_cached_tokens": 40960,
+          "full_tokens": 40960,
+          "joint_tokens": 40960,
+          "joined_matches": 40,
+          "accepted_match_attempts": 43,
+          "reaccepted_requests": 3,
+          "rejected_match_candidates": 90,
+          "requests_with_rejected_matches": 1,
+          "rejections_by_reason": {
+            "NO_TOKEN": 90
+          },
+          "final_full_tokens": 40961,
+          "final_joint_tokens": 40960,
+          "oracle_full_joint_equal_requests": 40,
+          "final_oracle_full_joint_equal_requests": 39,
+          "handoff_records_peak": 41,
+          "full_protected_handoff_peak": 95590,
+          "swa_protected_handoff_peak": 82330
+        }
+      ]
+    },
+    "F": {
+      "requests": 80,
+      "rounds": [
+        {
+          "round": 0,
+          "requests": 40,
+          "oracle_tokens": 7,
+          "api_cached_tokens": 6,
+          "full_tokens": 6,
+          "joint_tokens": 6,
+          "joined_matches": 40,
+          "accepted_match_attempts": 40,
+          "reaccepted_requests": 0,
+          "rejected_match_candidates": 0,
+          "requests_with_rejected_matches": 0,
+          "rejections_by_reason": {},
+          "final_full_tokens": 6,
+          "final_joint_tokens": 6,
+          "oracle_full_joint_equal_requests": 35,
+          "final_oracle_full_joint_equal_requests": 35,
+          "handoff_records_peak": 40,
+          "full_protected_handoff_peak": 51153,
+          "swa_protected_handoff_peak": 51119
+        },
+        {
+          "round": 1,
+          "requests": 40,
+          "oracle_tokens": 51160,
+          "api_cached_tokens": 51160,
+          "full_tokens": 51160,
+          "joint_tokens": 51160,
+          "joined_matches": 40,
+          "accepted_match_attempts": 40,
+          "reaccepted_requests": 0,
+          "rejected_match_candidates": 0,
+          "requests_with_rejected_matches": 0,
+          "rejections_by_reason": {},
+          "final_full_tokens": 51160,
+          "final_joint_tokens": 51160,
+          "oracle_full_joint_equal_requests": 40,
+          "final_oracle_full_joint_equal_requests": 40,
+          "handoff_records_peak": 40,
+          "full_protected_handoff_peak": 102353,
+          "swa_protected_handoff_peak": 82862
+        }
+      ]
+    }
+  }
+}

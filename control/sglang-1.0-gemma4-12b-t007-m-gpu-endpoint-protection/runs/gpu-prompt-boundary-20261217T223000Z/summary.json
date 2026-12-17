@@ -1,0 +1,1808 @@
+{
+  "request_id_joined": 84,
+  "handoff_records_joined": 84,
+  "native_joint_victims": 115,
+  "victims_by_component": {
+    "WINDOW_1023": 77,
+    "FULL": 38
+  },
+  "victim_reclaimed_bytes": 8278392832,
+  "victims": [
+    {
+      "component": "WINDOW_1023",
+      "node": 160,
+      "path": [
+        0,
+        1
+      ],
+      "full_value_len": "1",
+      "children": "1",
+      "reclaimed_tokens": {
+        "4": 1
+      },
+      "reclaimed_bytes": 163840,
+      "target_bytes": 177274880
+    },
+    {
+      "component": "WINDOW_1023",
+      "node": 181,
+      "path": [
+        1280,
+        1281
+      ],
+      "full_value_len": "1",
+      "children": "1",
+      "reclaimed_tokens": {
+        "4": 1
+      },
+      "reclaimed_bytes": 327680,
+      "target_bytes": 177274880
+    },
+    {
+      "component": "WINDOW_1023",
+      "node": 17,
+      "path": [
+        0,
+        1
+      ],
+      "full_value_len": "1",
+      "children": "1",
+      "reclaimed_tokens": {
+        "4": 1
+      },
+      "reclaimed_bytes": 491520,
+      "target_bytes": 177274880
+    },
+    {
+      "component": "WINDOW_1023",
+      "node": 68,
+      "path": [
+        0,
+        1
+      ],
+      "full_value_len": "1",
+      "children": "1",
+      "reclaimed_tokens": {
+        "4": 1
+      },
+      "reclaimed_bytes": 655360,
+      "target_bytes": 177274880
+    },
+    {
+      "component": "WINDOW_1023",
+      "node": 185,
+      "path": [
+        1280,
+        1281
+      ],
+      "full_value_len": "1",
+      "children": "1",
+      "reclaimed_tokens": {
+        "4": 1
+      },
+      "reclaimed_bytes": 819200,
+      "target_bytes": 177274880
+    },
+    {
+      "component": "WINDOW_1023",
+      "node": 186,
+      "path": [
+        1024,
+        1280
+      ],
+      "full_value_len": "256",
+      "children": "1",
+      "reclaimed_tokens": {
+        "4": 256
+      },
+      "reclaimed_bytes": 42762240,
+      "target_bytes": 177274880
+    },
+    {
+      "component": "WINDOW_1023",
+      "node": 154,
+      "path": [
+        0,
+        1
+      ],
+      "full_value_len": "1",
+      "children": "1",
+      "reclaimed_tokens": {
+        "4": 1
+      },
+      "reclaimed_bytes": 163840,
+      "target_bytes": 134512640
+    },
+    {
+      "component": "WINDOW_1023",
+      "node": 190,
+      "path": [
+        1280,
+        1281
+      ],
+      "full_value_len": "1",
+      "children": "1",
+      "reclaimed_tokens": {
+        "4": 1
+      },
+      "reclaimed_bytes": 327680,
+      "target_bytes": 134512640
+    },
+    {
+      "component": "WINDOW_1023",
+      "node": 192,
+      "path": [
+        1024,
+        1025
+      ],
+      "full_value_len": "1",
+      "children": "1",
+      "reclaimed_tokens": {
+        "4": 1
+      },
+      "reclaimed_bytes": 491520,
+      "target_bytes": 134512640
+    },
+    {
+      "component": "WINDOW_1023",
+      "node": 56,
+      "path": [
+        0,
+        1
+      ],
+      "full_value_len": "1",
+      "children": "1",
+      "reclaimed_tokens": {
+        "4": 1
+      },
+      "reclaimed_bytes": 655360,
+      "target_bytes": 134512640
+    },
+    {
+      "component": "WINDOW_1023",
+      "node": 194,
+      "path": [
+        1280,
+        1281
+      ],
+      "full_value_len": "1",
+      "children": "1",
+      "reclaimed_tokens": {
+        "4": 1
+      },
+      "reclaimed_bytes": 819200,
+      "target_bytes": 134512640
+    },
+    {
+      "component": "WINDOW_1023",
+      "node": 29,
+      "path": [
+        0,
+        1
+      ],
+      "full_value_len": "1",
+      "children": "1",
+      "reclaimed_tokens": {
+        "4": 1
+      },
+      "reclaimed_bytes": 983040,
+      "target_bytes": 134512640
+    },
+    {
+      "component": "WINDOW_1023",
+      "node": 199,
+      "path": [
+        1280,
+        1281
+      ],
+      "full_value_len": "1",
+      "children": "1",
+      "reclaimed_tokens": {
+        "4": 1
+      },
+      "reclaimed_bytes": 1146880,
+      "target_bytes": 134512640
+    },
+    {
+      "component": "WINDOW_1023",
+      "node": 152,
+      "path": [
+        0,
+        1
+      ],
+      "full_value_len": "1",
+      "children": "1",
+      "reclaimed_tokens": {
+        "4": 1
+      },
+      "reclaimed_bytes": 1310720,
+      "target_bytes": 134512640
+    },
+    {
+      "component": "WINDOW_1023",
+      "node": 203,
+      "path": [
+        1280,
+        1281
+      ],
+      "full_value_len": "1",
+      "children": "1",
+      "reclaimed_tokens": {
+        "4": 1
+      },
+      "reclaimed_bytes": 1474560,
+      "target_bytes": 134512640
+    },
+    {
+      "component": "WINDOW_1023",
+      "node": 158,
+      "path": [
+        0,
+        1
+      ],
+      "full_value_len": "1",
+      "children": "1",
+      "reclaimed_tokens": {
+        "4": 1
+      },
+      "reclaimed_bytes": 1638400,
+      "target_bytes": 134512640
+    },
+    {
+      "component": "WINDOW_1023",
+      "node": 41,
+      "path": [
+        0,
+        1
+      ],
+      "full_value_len": "1",
+      "children": "1",
+      "reclaimed_tokens": {
+        "4": 1
+      },
+      "reclaimed_bytes": 1802240,
+      "target_bytes": 134512640
+    },
+    {
+      "component": "WINDOW_1023",
+      "node": 145,
+      "path": [
+        0,
+        1
+      ],
+      "full_value_len": "1",
+      "children": "1",
+      "reclaimed_tokens": {
+        "4": 1
+      },
+      "reclaimed_bytes": 1966080,
+      "target_bytes": 134512640
+    },
+    {
+      "component": "WINDOW_1023",
+      "node": 126,
+      "path": [
+        0,
+        1
+      ],
+      "full_value_len": "1",
+      "children": "1",
+      "reclaimed_tokens": {
+        "4": 1
+      },
+      "reclaimed_bytes": 2129920,
+      "target_bytes": 134512640
+    },
+    {
+      "component": "WINDOW_1023",
+      "node": 64,
+      "path": [
+        0,
+        1
+      ],
+      "full_value_len": "1",
+      "children": "1",
+      "reclaimed_tokens": {
+        "4": 1
+      },
+      "reclaimed_bytes": 2293760,
+      "target_bytes": 134512640
+    },
+    {
+      "component": "WINDOW_1023",
+      "node": 131,
+      "path": [
+        0,
+        1
+      ],
+      "full_value_len": "1",
+      "children": "1",
+      "reclaimed_tokens": {
+        "4": 1
+      },
+      "reclaimed_bytes": 2457600,
+      "target_bytes": 134512640
+    },
+    {
+      "component": "WINDOW_1023",
+      "node": 72,
+      "path": [
+        0,
+        1
+      ],
+      "full_value_len": "1",
+      "children": "1",
+      "reclaimed_tokens": {
+        "4": 1
+      },
+      "reclaimed_bytes": 2621440,
+      "target_bytes": 134512640
+    },
+    {
+      "component": "WINDOW_1023",
+      "node": 112,
+      "path": [
+        0,
+        1
+      ],
+      "full_value_len": "1",
+      "children": "1",
+      "reclaimed_tokens": {
+        "4": 1
+      },
+      "reclaimed_bytes": 163840,
+      "target_bytes": 131891200
+    },
+    {
+      "component": "WINDOW_1023",
+      "node": 107,
+      "path": [
+        0,
+        1
+      ],
+      "full_value_len": "1",
+      "children": "1",
+      "reclaimed_tokens": {
+        "4": 1
+      },
+      "reclaimed_bytes": 327680,
+      "target_bytes": 131891200
+    },
+    {
+      "component": "WINDOW_1023",
+      "node": 156,
+      "path": [
+        0,
+        1
+      ],
+      "full_value_len": "1",
+      "children": "1",
+      "reclaimed_tokens": {
+        "4": 1
+      },
+      "reclaimed_bytes": 491520,
+      "target_bytes": 131891200
+    },
+    {
+      "component": "WINDOW_1023",
+      "node": 207,
+      "path": [
+        1280,
+        1281
+      ],
+      "full_value_len": "1",
+      "children": "1",
+      "reclaimed_tokens": {
+        "4": 1
+      },
+      "reclaimed_bytes": 655360,
+      "target_bytes": 131891200
+    },
+    {
+      "component": "WINDOW_1023",
+      "node": 208,
+      "path": [
+        1024,
+        1280
+      ],
+      "full_value_len": "256",
+      "children": "1",
+      "reclaimed_tokens": {
+        "4": 256
+      },
+      "reclaimed_bytes": 42598400,
+      "target_bytes": 131891200
+    },
+    {
+      "component": "WINDOW_1023",
+      "node": 162,
+      "path": [
+        0,
+        1
+      ],
+      "full_value_len": "1",
+      "children": "1",
+      "reclaimed_tokens": {
+        "4": 1
+      },
+      "reclaimed_bytes": 163840,
+      "target_bytes": 89292800
+    },
+    {
+      "component": "WINDOW_1023",
+      "node": 212,
+      "path": [
+        1280,
+        1281
+      ],
+      "full_value_len": "1",
+      "children": "1",
+      "reclaimed_tokens": {
+        "4": 1
+      },
+      "reclaimed_bytes": 327680,
+      "target_bytes": 89292800
+    },
+    {
+      "component": "WINDOW_1023",
+      "node": 214,
+      "path": [
+        1024,
+        1025
+      ],
+      "full_value_len": "1",
+      "children": "1",
+      "reclaimed_tokens": {
+        "4": 1
+      },
+      "reclaimed_bytes": 491520,
+      "target_bytes": 89292800
+    },
+    {
+      "component": "WINDOW_1023",
+      "node": 26,
+      "path": [
+        0,
+        1
+      ],
+      "full_value_len": "1",
+      "children": "3",
+      "reclaimed_tokens": {
+        "4": 1
+      },
+      "reclaimed_bytes": 655360,
+      "target_bytes": 89292800
+    },
+    {
+      "component": "WINDOW_1023",
+      "node": 97,
+      "path": [
+        0,
+        1
+      ],
+      "full_value_len": "1",
+      "children": "1",
+      "reclaimed_tokens": {
+        "4": 1
+      },
+      "reclaimed_bytes": 819200,
+      "target_bytes": 89292800
+    },
+    {
+      "component": "WINDOW_1023",
+      "node": 216,
+      "path": [
+        1280,
+        1281
+      ],
+      "full_value_len": "1",
+      "children": "1",
+      "reclaimed_tokens": {
+        "4": 1
+      },
+      "reclaimed_bytes": 983040,
+      "target_bytes": 89292800
+    },
+    {
+      "component": "WINDOW_1023",
+      "node": 221,
+      "path": [
+        1280,
+        1281
+      ],
+      "full_value_len": "1",
+      "children": "1",
+      "reclaimed_tokens": {
+        "4": 1
+      },
+      "reclaimed_bytes": 1146880,
+      "target_bytes": 89292800
+    },
+    {
+      "component": "WINDOW_1023",
+      "node": 102,
+      "path": [
+        0,
+        1
+      ],
+      "full_value_len": "1",
+      "children": "1",
+      "reclaimed_tokens": {
+        "4": 1
+      },
+      "reclaimed_bytes": 1310720,
+      "target_bytes": 89292800
+    },
+    {
+      "component": "WINDOW_1023",
+      "node": 19,
+      "path": [
+        0,
+        1
+      ],
+      "full_value_len": "1",
+      "children": "1",
+      "reclaimed_tokens": {
+        "4": 1
+      },
+      "reclaimed_bytes": 1474560,
+      "target_bytes": 89292800
+    },
+    {
+      "component": "WINDOW_1023",
+      "node": 225,
+      "path": [
+        1280,
+        1281
+      ],
+      "full_value_len": "1",
+      "children": "1",
+      "reclaimed_tokens": {
+        "4": 1
+      },
+      "reclaimed_bytes": 163840,
+      "target_bytes": 87818240
+    },
+    {
+      "component": "WINDOW_1023",
+      "node": 60,
+      "path": [
+        0,
+        1
+      ],
+      "full_value_len": "1",
+      "children": "1",
+      "reclaimed_tokens": {
+        "4": 1
+      },
+      "reclaimed_bytes": 327680,
+      "target_bytes": 87818240
+    },
+    {
+      "component": "WINDOW_1023",
+      "node": 140,
+      "path": [
+        0,
+        1
+      ],
+      "full_value_len": "1",
+      "children": "1",
+      "reclaimed_tokens": {
+        "4": 1
+      },
+      "reclaimed_bytes": 491520,
+      "target_bytes": 87818240
+    },
+    {
+      "component": "WINDOW_1023",
+      "node": 229,
+      "path": [
+        1280,
+        1281
+      ],
+      "full_value_len": "1",
+      "children": "1",
+      "reclaimed_tokens": {
+        "4": 1
+      },
+      "reclaimed_bytes": 655360,
+      "target_bytes": 87818240
+    },
+    {
+      "component": "WINDOW_1023",
+      "node": 230,
+      "path": [
+        1024,
+        1280
+      ],
+      "full_value_len": "256",
+      "children": "1",
+      "reclaimed_tokens": {
+        "4": 256
+      },
+      "reclaimed_bytes": 42598400,
+      "target_bytes": 87818240
+    },
+    {
+      "component": "WINDOW_1023",
+      "node": 234,
+      "path": [
+        1280,
+        1281
+      ],
+      "full_value_len": "1",
+      "children": "1",
+      "reclaimed_tokens": {
+        "4": 1
+      },
+      "reclaimed_bytes": 163840,
+      "target_bytes": 45219840
+    },
+    {
+      "component": "WINDOW_1023",
+      "node": 236,
+      "path": [
+        1024,
+        1025
+      ],
+      "full_value_len": "1",
+      "children": "1",
+      "reclaimed_tokens": {
+        "4": 1
+      },
+      "reclaimed_bytes": 327680,
+      "target_bytes": 45219840
+    },
+    {
+      "component": "WINDOW_1023",
+      "node": 49,
+      "path": [
+        0,
+        1
+      ],
+      "full_value_len": "1",
+      "children": "2",
+      "reclaimed_tokens": {
+        "4": 1
+      },
+      "reclaimed_bytes": 491520,
+      "target_bytes": 45219840
+    },
+    {
+      "component": "WINDOW_1023",
+      "node": 150,
+      "path": [
+        0,
+        1
+      ],
+      "full_value_len": "1",
+      "children": "1",
+      "reclaimed_tokens": {
+        "4": 1
+      },
+      "reclaimed_bytes": 655360,
+      "target_bytes": 45219840
+    },
+    {
+      "component": "WINDOW_1023",
+      "node": 238,
+      "path": [
+        1280,
+        1281
+      ],
+      "full_value_len": "1",
+      "children": "1",
+      "reclaimed_tokens": {
+        "4": 1
+      },
+      "reclaimed_bytes": 819200,
+      "target_bytes": 45219840
+    },
+    {
+      "component": "WINDOW_1023",
+      "node": 24,
+      "path": [
+        0,
+        1
+      ],
+      "full_value_len": "1",
+      "children": "1",
+      "reclaimed_tokens": {
+        "4": 1
+      },
+      "reclaimed_bytes": 983040,
+      "target_bytes": 45219840
+    },
+    {
+      "component": "WINDOW_1023",
+      "node": 243,
+      "path": [
+        1280,
+        1281
+      ],
+      "full_value_len": "1",
+      "children": "1",
+      "reclaimed_tokens": {
+        "4": 1
+      },
+      "reclaimed_bytes": 1146880,
+      "target_bytes": 45219840
+    },
+    {
+      "component": "WINDOW_1023",
+      "node": 21,
+      "path": [
+        0,
+        1
+      ],
+      "full_value_len": "1",
+      "children": "1",
+      "reclaimed_tokens": {
+        "4": 1
+      },
+      "reclaimed_bytes": 1310720,
+      "target_bytes": 45219840
+    },
+    {
+      "component": "WINDOW_1023",
+      "node": 45,
+      "path": [
+        0,
+        1
+      ],
+      "full_value_len": "1",
+      "children": "2",
+      "reclaimed_tokens": {
+        "4": 1
+      },
+      "reclaimed_bytes": 163840,
+      "target_bytes": 43909120
+    },
+    {
+      "component": "WINDOW_1023",
+      "node": 247,
+      "path": [
+        1280,
+        1281
+      ],
+      "full_value_len": "1",
+      "children": "1",
+      "reclaimed_tokens": {
+        "4": 1
+      },
+      "reclaimed_bytes": 327680,
+      "target_bytes": 43909120
+    },
+    {
+      "component": "WINDOW_1023",
+      "node": 15,
+      "path": [
+        0,
+        1
+      ],
+      "full_value_len": "1",
+      "children": "1",
+      "reclaimed_tokens": {
+        "4": 1
+      },
+      "reclaimed_bytes": 491520,
+      "target_bytes": 43909120
+    },
+    {
+      "component": "WINDOW_1023",
+      "node": 13,
+      "path": [
+        0,
+        1
+      ],
+      "full_value_len": "1",
+      "children": "2",
+      "reclaimed_tokens": {
+        "4": 1
+      },
+      "reclaimed_bytes": 655360,
+      "target_bytes": 43909120
+    },
+    {
+      "component": "WINDOW_1023",
+      "node": 251,
+      "path": [
+        1280,
+        1281
+      ],
+      "full_value_len": "1",
+      "children": "1",
+      "reclaimed_tokens": {
+        "4": 1
+      },
+      "reclaimed_bytes": 819200,
+      "target_bytes": 43909120
+    },
+    {
+      "component": "WINDOW_1023",
+      "node": 252,
+      "path": [
+        1024,
+        1280
+      ],
+      "full_value_len": "256",
+      "children": "1",
+      "reclaimed_tokens": {
+        "4": 256
+      },
+      "reclaimed_bytes": 42762240,
+      "target_bytes": 43909120
+    },
+    {
+      "component": "WINDOW_1023",
+      "node": 37,
+      "path": [
+        0,
+        1
+      ],
+      "full_value_len": "1",
+      "children": "1",
+      "reclaimed_tokens": {
+        "4": 1
+      },
+      "reclaimed_bytes": 163840,
+      "target_bytes": 221347840
+    },
+    {
+      "component": "WINDOW_1023",
+      "node": 256,
+      "path": [
+        1280,
+        1281
+      ],
+      "full_value_len": "1",
+      "children": "1",
+      "reclaimed_tokens": {
+        "4": 1
+      },
+      "reclaimed_bytes": 327680,
+      "target_bytes": 221347840
+    },
+    {
+      "component": "WINDOW_1023",
+      "node": 258,
+      "path": [
+        1024,
+        1025
+      ],
+      "full_value_len": "1",
+      "children": "1",
+      "reclaimed_tokens": {
+        "4": 1
+      },
+      "reclaimed_bytes": 491520,
+      "target_bytes": 221347840
+    },
+    {
+      "component": "WINDOW_1023",
+      "node": 148,
+      "path": [
+        0,
+        1
+      ],
+      "full_value_len": "1",
+      "children": "1",
+      "reclaimed_tokens": {
+        "4": 1
+      },
+      "reclaimed_bytes": 655360,
+      "target_bytes": 221347840
+    },
+    {
+      "component": "WINDOW_1023",
+      "node": 117,
+      "path": [
+        0,
+        1
+      ],
+      "full_value_len": "1",
+      "children": "1",
+      "reclaimed_tokens": {
+        "4": 1
+      },
+      "reclaimed_bytes": 819200,
+      "target_bytes": 221347840
+    },
+    {
+      "component": "WINDOW_1023",
+      "node": 260,
+      "path": [
+        1280,
+        1281
+      ],
+      "full_value_len": "1",
+      "children": "1",
+      "reclaimed_tokens": {
+        "4": 1
+      },
+      "reclaimed_bytes": 983040,
+      "target_bytes": 221347840
+    },
+    {
+      "component": "WINDOW_1023",
+      "node": 265,
+      "path": [
+        1280,
+        1281
+      ],
+      "full_value_len": "1",
+      "children": "1",
+      "reclaimed_tokens": {
+        "4": 1
+      },
+      "reclaimed_bytes": 1146880,
+      "target_bytes": 221347840
+    },
+    {
+      "component": "FULL",
+      "node": 266,
+      "path": [
+        1536,
+        2304
+      ],
+      "full_value_len": "768",
+      "children": "0",
+      "reclaimed_tokens": {
+        "0": 768,
+        "4": 768
+      },
+      "reclaimed_bytes": 133267456,
+      "target_bytes": 221347840
+    },
+    {
+      "component": "WINDOW_1023",
+      "node": 261,
+      "path": [
+        1024,
+        1536
+      ],
+      "full_value_len": "512",
+      "children": "0",
+      "reclaimed_tokens": {
+        "4": 512
+      },
+      "reclaimed_bytes": 83886080,
+      "target_bytes": 88080384
+    },
+    {
+      "component": "FULL",
+      "node": 261,
+      "path": [
+        1024,
+        1536
+      ],
+      "full_value_len": "512",
+      "children": "0",
+      "reclaimed_tokens": {
+        "0": 512
+      },
+      "reclaimed_bytes": 4194304,
+      "target_bytes": 4194304
+    },
+    {
+      "component": "FULL",
+      "node": 263,
+      "path": [
+        1281,
+        2304
+      ],
+      "full_value_len": "1023",
+      "children": "0",
+      "reclaimed_tokens": {
+        "0": 1023,
+        "4": 1023
+      },
+      "reclaimed_bytes": 175988736,
+      "target_bytes": 178094080
+    },
+    {
+      "component": "FULL",
+      "node": 265,
+      "path": [
+        1280,
+        1281
+      ],
+      "full_value_len": "1",
+      "children": "0",
+      "reclaimed_tokens": {
+        "0": 1
+      },
+      "reclaimed_bytes": 8192,
+      "target_bytes": 2105344
+    },
+    {
+      "component": "FULL",
+      "node": 264,
+      "path": [
+        1024,
+        1280
+      ],
+      "full_value_len": "256",
+      "children": "0",
+      "reclaimed_tokens": {
+        "0": 256
+      },
+      "reclaimed_bytes": 2105344,
+      "target_bytes": 2105344
+    },
+    {
+      "component": "FULL",
+      "node": 262,
+      "path": [
+        2048,
+        2304
+      ],
+      "full_value_len": "256",
+      "children": "0",
+      "reclaimed_tokens": {
+        "0": 256,
+        "4": 256
+      },
+      "reclaimed_bytes": 44040192,
+      "target_bytes": 220037120
+    },
+    {
+      "component": "FULL",
+      "node": 257,
+      "path": [
+        1025,
+        2048
+      ],
+      "full_value_len": "1023",
+      "children": "0",
+      "reclaimed_tokens": {
+        "0": 1023,
+        "4": 1023
+      },
+      "reclaimed_bytes": 220028928,
+      "target_bytes": 220037120
+    },
+    {
+      "component": "FULL",
+      "node": 74,
+      "path": [
+        1024,
+        1279
+      ],
+      "full_value_len": "255",
+      "children": "0",
+      "reclaimed_tokens": {
+        "0": 255,
+        "4": 255
+      },
+      "reclaimed_bytes": 43868160,
+      "target_bytes": 7825416192
+    },
+    {
+      "component": "FULL",
+      "node": 76,
+      "path": [
+        1024,
+        1279
+      ],
+      "full_value_len": "255",
+      "children": "0",
+      "reclaimed_tokens": {
+        "0": 255,
+        "4": 255
+      },
+      "reclaimed_bytes": 87736320,
+      "target_bytes": 7825416192
+    },
+    {
+      "component": "FULL",
+      "node": 78,
+      "path": [
+        1024,
+        1279
+      ],
+      "full_value_len": "255",
+      "children": "0",
+      "reclaimed_tokens": {
+        "0": 255,
+        "4": 255
+      },
+      "reclaimed_bytes": 131604480,
+      "target_bytes": 7825416192
+    },
+    {
+      "component": "FULL",
+      "node": 80,
+      "path": [
+        1024,
+        1279
+      ],
+      "full_value_len": "255",
+      "children": "0",
+      "reclaimed_tokens": {
+        "0": 255,
+        "4": 255
+      },
+      "reclaimed_bytes": 43868160,
+      "target_bytes": 7693811712
+    },
+    {
+      "component": "FULL",
+      "node": 82,
+      "path": [
+        1024,
+        1279
+      ],
+      "full_value_len": "255",
+      "children": "0",
+      "reclaimed_tokens": {
+        "0": 255,
+        "4": 255
+      },
+      "reclaimed_bytes": 87736320,
+      "target_bytes": 7693811712
+    },
+    {
+      "component": "FULL",
+      "node": 84,
+      "path": [
+        1024,
+        1279
+      ],
+      "full_value_len": "255",
+      "children": "0",
+      "reclaimed_tokens": {
+        "0": 255,
+        "4": 255
+      },
+      "reclaimed_bytes": 131604480,
+      "target_bytes": 7693811712
+    },
+    {
+      "component": "FULL",
+      "node": 86,
+      "path": [
+        1024,
+        1279
+      ],
+      "full_value_len": "255",
+      "children": "0",
+      "reclaimed_tokens": {
+        "0": 255,
+        "4": 255
+      },
+      "reclaimed_bytes": 175472640,
+      "target_bytes": 7693811712
+    },
+    {
+      "component": "FULL",
+      "node": 88,
+      "path": [
+        1024,
+        1279
+      ],
+      "full_value_len": "255",
+      "children": "0",
+      "reclaimed_tokens": {
+        "0": 255,
+        "4": 255
+      },
+      "reclaimed_bytes": 219340800,
+      "target_bytes": 7693811712
+    },
+    {
+      "component": "FULL",
+      "node": 90,
+      "path": [
+        1024,
+        1279
+      ],
+      "full_value_len": "255",
+      "children": "0",
+      "reclaimed_tokens": {
+        "0": 255,
+        "4": 255
+      },
+      "reclaimed_bytes": 263208960,
+      "target_bytes": 7693811712
+    },
+    {
+      "component": "FULL",
+      "node": 92,
+      "path": [
+        1024,
+        1279
+      ],
+      "full_value_len": "255",
+      "children": "0",
+      "reclaimed_tokens": {
+        "0": 255,
+        "4": 255
+      },
+      "reclaimed_bytes": 307077120,
+      "target_bytes": 7693811712
+    },
+    {
+      "component": "FULL",
+      "node": 94,
+      "path": [
+        1024,
+        1279
+      ],
+      "full_value_len": "255",
+      "children": "0",
+      "reclaimed_tokens": {
+        "0": 255,
+        "4": 255
+      },
+      "reclaimed_bytes": 350945280,
+      "target_bytes": 7693811712
+    },
+    {
+      "component": "FULL",
+      "node": 96,
+      "path": [
+        1024,
+        1279
+      ],
+      "full_value_len": "255",
+      "children": "0",
+      "reclaimed_tokens": {
+        "0": 255,
+        "4": 255
+      },
+      "reclaimed_bytes": 43868160,
+      "target_bytes": 7343030272
+    },
+    {
+      "component": "FULL",
+      "node": 101,
+      "path": [
+        1024,
+        1279
+      ],
+      "full_value_len": "255",
+      "children": "0",
+      "reclaimed_tokens": {
+        "0": 255,
+        "4": 255
+      },
+      "reclaimed_bytes": 87736320,
+      "target_bytes": 7343030272
+    },
+    {
+      "component": "FULL",
+      "node": 106,
+      "path": [
+        1024,
+        1279
+      ],
+      "full_value_len": "255",
+      "children": "0",
+      "reclaimed_tokens": {
+        "0": 255,
+        "4": 255
+      },
+      "reclaimed_bytes": 131604480,
+      "target_bytes": 7343030272
+    },
+    {
+      "component": "FULL",
+      "node": 109,
+      "path": [
+        1024,
+        1279
+      ],
+      "full_value_len": "255",
+      "children": "0",
+      "reclaimed_tokens": {
+        "0": 255,
+        "4": 255
+      },
+      "reclaimed_bytes": 175472640,
+      "target_bytes": 7343030272
+    },
+    {
+      "component": "FULL",
+      "node": 114,
+      "path": [
+        1024,
+        1279
+      ],
+      "full_value_len": "255",
+      "children": "0",
+      "reclaimed_tokens": {
+        "0": 255,
+        "4": 255
+      },
+      "reclaimed_bytes": 219340800,
+      "target_bytes": 7343030272
+    },
+    {
+      "component": "FULL",
+      "node": 119,
+      "path": [
+        1024,
+        1279
+      ],
+      "full_value_len": "255",
+      "children": "0",
+      "reclaimed_tokens": {
+        "0": 255,
+        "4": 255
+      },
+      "reclaimed_bytes": 263208960,
+      "target_bytes": 7343030272
+    },
+    {
+      "component": "FULL",
+      "node": 121,
+      "path": [
+        1024,
+        1279
+      ],
+      "full_value_len": "255",
+      "children": "0",
+      "reclaimed_tokens": {
+        "0": 255,
+        "4": 255
+      },
+      "reclaimed_bytes": 307077120,
+      "target_bytes": 7343030272
+    },
+    {
+      "component": "FULL",
+      "node": 123,
+      "path": [
+        1024,
+        1279
+      ],
+      "full_value_len": "255",
+      "children": "0",
+      "reclaimed_tokens": {
+        "0": 255,
+        "4": 255
+      },
+      "reclaimed_bytes": 43868160,
+      "target_bytes": 7036280832
+    },
+    {
+      "component": "FULL",
+      "node": 128,
+      "path": [
+        1024,
+        1279
+      ],
+      "full_value_len": "255",
+      "children": "0",
+      "reclaimed_tokens": {
+        "0": 255,
+        "4": 255
+      },
+      "reclaimed_bytes": 87736320,
+      "target_bytes": 7036280832
+    },
+    {
+      "component": "FULL",
+      "node": 135,
+      "path": [
+        1024,
+        1279
+      ],
+      "full_value_len": "255",
+      "children": "0",
+      "reclaimed_tokens": {
+        "0": 255,
+        "4": 255
+      },
+      "reclaimed_bytes": 131604480,
+      "target_bytes": 7036280832
+    },
+    {
+      "component": "FULL",
+      "node": 137,
+      "path": [
+        1024,
+        1279
+      ],
+      "full_value_len": "255",
+      "children": "0",
+      "reclaimed_tokens": {
+        "0": 255,
+        "4": 255
+      },
+      "reclaimed_bytes": 175472640,
+      "target_bytes": 7036280832
+    },
+    {
+      "component": "FULL",
+      "node": 139,
+      "path": [
+        1024,
+        1279
+      ],
+      "full_value_len": "255",
+      "children": "0",
+      "reclaimed_tokens": {
+        "0": 255,
+        "4": 255
+      },
+      "reclaimed_bytes": 219340800,
+      "target_bytes": 7036280832
+    },
+    {
+      "component": "FULL",
+      "node": 165,
+      "path": [
+        1024,
+        1279
+      ],
+      "full_value_len": "255",
+      "children": "0",
+      "reclaimed_tokens": {
+        "0": 255,
+        "4": 255
+      },
+      "reclaimed_bytes": 263208960,
+      "target_bytes": 7036280832
+    },
+    {
+      "component": "FULL",
+      "node": 167,
+      "path": [
+        1024,
+        1279
+      ],
+      "full_value_len": "255",
+      "children": "0",
+      "reclaimed_tokens": {
+        "0": 255,
+        "4": 255
+      },
+      "reclaimed_bytes": 307077120,
+      "target_bytes": 7036280832
+    },
+    {
+      "component": "FULL",
+      "node": 169,
+      "path": [
+        1024,
+        1279
+      ],
+      "full_value_len": "255",
+      "children": "0",
+      "reclaimed_tokens": {
+        "0": 255,
+        "4": 255
+      },
+      "reclaimed_bytes": 43868160,
+      "target_bytes": 6771310592
+    },
+    {
+      "component": "FULL",
+      "node": 171,
+      "path": [
+        1024,
+        1279
+      ],
+      "full_value_len": "255",
+      "children": "0",
+      "reclaimed_tokens": {
+        "0": 255,
+        "4": 255
+      },
+      "reclaimed_bytes": 87736320,
+      "target_bytes": 6771310592
+    },
+    {
+      "component": "FULL",
+      "node": 175,
+      "path": [
+        1024,
+        1279
+      ],
+      "full_value_len": "255",
+      "children": "0",
+      "reclaimed_tokens": {
+        "0": 255,
+        "4": 255
+      },
+      "reclaimed_bytes": 131604480,
+      "target_bytes": 6771310592
+    },
+    {
+      "component": "FULL",
+      "node": 177,
+      "path": [
+        1024,
+        1279
+      ],
+      "full_value_len": "255",
+      "children": "0",
+      "reclaimed_tokens": {
+        "0": 255,
+        "4": 255
+      },
+      "reclaimed_bytes": 175472640,
+      "target_bytes": 6771310592
+    },
+    {
+      "component": "WINDOW_1023",
+      "node": 176,
+      "path": [
+        1,
+        256
+      ],
+      "full_value_len": "255",
+      "children": "1",
+      "reclaimed_tokens": {
+        "4": 255
+      },
+      "reclaimed_bytes": 217251840,
+      "target_bytes": 6771310592
+    },
+    {
+      "component": "WINDOW_1023",
+      "node": 159,
+      "path": [
+        256,
+        1024
+      ],
+      "full_value_len": "768",
+      "children": "1",
+      "reclaimed_tokens": {
+        "4": 768
+      },
+      "reclaimed_bytes": 343080960,
+      "target_bytes": 6771310592
+    },
+    {
+      "component": "WINDOW_1023",
+      "node": 87,
+      "path": [
+        1,
+        256
+      ],
+      "full_value_len": "255",
+      "children": "1",
+      "reclaimed_tokens": {
+        "4": 255
+      },
+      "reclaimed_bytes": 41779200,
+      "target_bytes": 6428393472
+    },
+    {
+      "component": "WINDOW_1023",
+      "node": 25,
+      "path": [
+        256,
+        1024
+      ],
+      "full_value_len": "768",
+      "children": "1",
+      "reclaimed_tokens": {
+        "4": 768
+      },
+      "reclaimed_bytes": 167608320,
+      "target_bytes": 6428393472
+    },
+    {
+      "component": "WINDOW_1023",
+      "node": 95,
+      "path": [
+        1,
+        256
+      ],
+      "full_value_len": "255",
+      "children": "1",
+      "reclaimed_tokens": {
+        "4": 255
+      },
+      "reclaimed_bytes": 209387520,
+      "target_bytes": 6428393472
+    },
+    {
+      "component": "WINDOW_1023",
+      "node": 79,
+      "path": [
+        1,
+        256
+      ],
+      "full_value_len": "255",
+      "children": "1",
+      "reclaimed_tokens": {
+        "4": 255
+      },
+      "reclaimed_bytes": 251166720,
+      "target_bytes": 6428393472
+    },
+    {
+      "component": "WINDOW_1023",
+      "node": 16,
+      "path": [
+        256,
+        1024
+      ],
+      "full_value_len": "768",
+      "children": "1",
+      "reclaimed_tokens": {
+        "4": 768
+      },
+      "reclaimed_bytes": 376995840,
+      "target_bytes": 6428393472
+    },
+    {
+      "component": "WINDOW_1023",
+      "node": 138,
+      "path": [
+        1,
+        256
+      ],
+      "full_value_len": "255",
+      "children": "1",
+      "reclaimed_tokens": {
+        "4": 255
+      },
+      "reclaimed_bytes": 41779200,
+      "target_bytes": 6051561472
+    },
+    {
+      "component": "WINDOW_1023",
+      "node": 67,
+      "path": [
+        256,
+        1024
+      ],
+      "full_value_len": "768",
+      "children": "1",
+      "reclaimed_tokens": {
+        "4": 768
+      },
+      "reclaimed_bytes": 167608320,
+      "target_bytes": 6051561472
+    },
+    {
+      "component": "WINDOW_1023",
+      "node": 91,
+      "path": [
+        2,
+        256
+      ],
+      "full_value_len": "254",
+      "children": "1",
+      "reclaimed_tokens": {
+        "4": 254
+      },
+      "reclaimed_bytes": 209223680,
+      "target_bytes": 6051561472
+    },
+    {
+      "component": "WINDOW_1023",
+      "node": 30,
+      "path": [
+        256,
+        1024
+      ],
+      "full_value_len": "768",
+      "children": "1",
+      "reclaimed_tokens": {
+        "4": 768
+      },
+      "reclaimed_bytes": 335052800,
+      "target_bytes": 6051561472
+    },
+    {
+      "component": "FULL",
+      "node": 116,
+      "path": [
+        1024,
+        1279
+      ],
+      "full_value_len": "255",
+      "children": "0",
+      "reclaimed_tokens": {
+        "0": 255,
+        "4": 255
+      },
+      "reclaimed_bytes": 43868160,
+      "target_bytes": 6269460480
+    },
+    {
+      "component": "FULL",
+      "node": 163,
+      "path": [
+        1024,
+        1279
+      ],
+      "full_value_len": "255",
+      "children": "0",
+      "reclaimed_tokens": {
+        "0": 255,
+        "4": 255
+      },
+      "reclaimed_bytes": 43868160,
+      "target_bytes": 6225592320
+    },
+    {
+      "component": "WINDOW_1023",
+      "node": 124,
+      "path": [
+        1,
+        256
+      ],
+      "full_value_len": "255",
+      "children": "1",
+      "reclaimed_tokens": {
+        "4": 255
+      },
+      "reclaimed_bytes": 41779200,
+      "target_bytes": 6181724160
+    },
+    {
+      "component": "WINDOW_1023",
+      "node": 89,
+      "path": [
+        1,
+        256
+      ],
+      "full_value_len": "255",
+      "children": "1",
+      "reclaimed_tokens": {
+        "4": 255
+      },
+      "reclaimed_bytes": 41779200,
+      "target_bytes": 6139944960
+    },
+    {
+      "component": "WINDOW_1023",
+      "node": 28,
+      "path": [
+        256,
+        1024
+      ],
+      "full_value_len": "768",
+      "children": "1",
+      "reclaimed_tokens": {
+        "4": 768
+      },
+      "reclaimed_bytes": 125829120,
+      "target_bytes": 6098165760
+    }
+  ],
+  "active_peak_from_scheduler_logs": 31,
+  "queue_peak_from_scheduler_logs": 37,
+  "peak_decode_resident_full_swa_bytes": 15903080448,
+  "conditions": {
+    "E": {
+      "requests": 80,
+      "rounds": [
+        {
+          "round": 0,
+          "requests": 40,
+          "oracle_tokens": 7,
+          "api_cached_tokens": 5,
+          "full_tokens": 5,
+          "joint_tokens": 5,
+          "joined_matches": 40,
+          "oracle_full_joint_equal_requests": 38,
+          "handoff_records_peak": 40,
+          "full_protected_handoff_peak": 51153,
+          "swa_protected_handoff_peak": 51119
+        },
+        {
+          "round": 1,
+          "requests": 40,
+          "oracle_tokens": 40960,
+          "api_cached_tokens": 40960,
+          "full_tokens": 40961,
+          "joint_tokens": 40960,
+          "joined_matches": 40,
+          "oracle_full_joint_equal_requests": 39,
+          "handoff_records_peak": 41,
+          "full_protected_handoff_peak": 95590,
+          "swa_protected_handoff_peak": 82330
+        }
+      ]
+    }
+  }
+}

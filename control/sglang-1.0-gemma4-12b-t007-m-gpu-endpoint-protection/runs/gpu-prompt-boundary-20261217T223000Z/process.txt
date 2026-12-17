@@ -1,0 +1,5 @@
+coordinator_pid=619190
+server_group_pid=619206
+start_utc=2026-12-17T22:26:04Z
+client_wrapper_exit=0
+end_utc=2026-12-17T22:33:51Z

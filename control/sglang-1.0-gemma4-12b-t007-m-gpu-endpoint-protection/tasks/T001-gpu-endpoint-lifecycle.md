@@ -1,6 +1,6 @@
 # T001 — GPU endpoint protection and native lifecycle
 
-Status: ACTIVE
+Status: DONE
 
 ## Work area
 
@@ -30,23 +30,31 @@ recorded.
 
 ## Result
 
-The native GPU path and budget-compliant Unified allocator are verified. The
-default-off adapter ran in production Scheduler/model forwards. An initial
-whole-prompt cold vs cached output mismatch reproduces in fixed pools and Unified,
-with and without the adapter. A minimal diagnostic at Prefill size 1,023 makes
-the cold computation use the same 1,023+1 shape as the cached request and yields
-identical greedy IDs/logprobs. The evidence points to shape-sensitive numerical
-variation, not an adapter-only failure; strict original-shape parity remains
-unverified.
+The native GPU path and budget-compliant Unified allocator were verified. The
+default-off adapter ran through real Scheduler admission, Prefill/Decode,
+checkpoint, endpoint lock handoff, release, retraction/re-admission, native
+joint-LRU victims, and cache flush. E/F each completed 80/80 requests in two
+concurrent 40-client waves. Round 1 achieved Full/joint=Oracle for E (40,960
+tokens) and F (51,160 tokens); first-wave cross-client timing left 3 E and 1 F
+shared-prefix Oracle tokens unavailable at match time. E exercised 3 retractions
+and 3 same-RID re-admissions; 90 repeated `NO_TOKEN` rejected match candidates
+were recorded for one request and are not attributed specifically to
+chunk-budget exhaustion. F had no retractions. The final run captured 210 native
+victims and stayed within the fixed byte budget.
 
-Real E/F three-round chains completed. E fixed history selected P after exact
-1,024 and 2,304 Full/joint matches. F used actual generated output history and
-selected D after 1,279 and 2,559 Full/joint matches. A separate two-client overlap
-and high-pressure run is active.
+After a reproduced retraction lifecycle exception, the prompt checkpoint hook
+was extended to resolve P at an already committed prompt boundary crossed by
+resumed Prefill using native `touch_prefix`. E's pressure test completed with
+three retractions after this fix. A reset smoke measured Full/SWA protected
+state and endpoint records at zero after flush.
 
-## Remaining
+Cold vs cached output IDs differed at the frozen 2048 Prefill shape in all three
+baseline/adapter arms; a 1023+1 diagnostic pair was exact. Exact numerical parity
+at the original shape remains unverified and is recorded as Prefill-shape-
+sensitive numerical variation.
 
-Audit the active run, capture actual joint reclaim/victims and final-round
-correctness/liveness, verify all resources and locks return, then make the final
-commit/tag and the two review files. No 40-client Poisson serving matrix or
-production GO is in scope.
+## Completion
+
+Final control and review evidence is in the final commit and annotated follow-up
+tag. No full 20-round GPU matrix, Poisson serving run, GPU performance claim, or
+production GO is included.

@@ -1,0 +1,46 @@
+T007-M final short GPU pressure evidence
+
+Identity
+- Frozen input baseline: b6b9830fd62a5d10b336759f5d83a78b63519234
+- Pressure server code commit: 6765246faa2ba29a42b58b215045eea6270d0433
+- Reset audit code commit: 72ab2f92c2 (same pressure implementation, adds reset counters and summary tooling)
+- GPU: NVIDIA RTX 3090, TP=1; Gemma4 12B Q4_0 GGUF; FP8 E5M2 KV; Triton attention.
+- Server: native RustUnifiedTreeCore, Unified Memory, joint_lru, endpoint opt-in; no Host KV/offload.
+- Runner: frozen M06 C8-L1 model/launch settings, max running 32, context 32768, chunk 2048, page 1, window 1023, full decode CUDA Graph.
+- This is controlled concurrent saturation with 40 parallel clients per wave; it is not Poisson or M06 serving performance.
+
+Budget
+- Contract ceiling: 15,917,293,568 B.
+- Runtime sized arena: 15,911,886,848 B; request table 4,325,508 B; sink 163,840 B is inside arena.
+- Arena + request table: 15,916,212,356 B, 1,081,212 B under ceiling.
+- Sizing budget reported by server: 15,916,216,320 B.
+- KV geometry: Full 8,192 B/token; WINDOW_1023 163,840 B/token.
+- Rust extension loaded from python/sglang/srt/mem_cache/rust_tree_core/mem_cache.cpython-312-x86_64-linux-gnu.so; SHA256 de1665e5a4209653d39c03517a08e75c4c8fcac7a6a09ff42f895b62dc89416e.
+
+Final E/F pressure run
+- Started 2026-12-17T22:46:53Z; client completed 2026-12-17T22:59:13Z; 12m20s including startup, E/F, and shutdown.
+- E fixed simulated history: 80/80 requests, two 40-client waves, round 0 and round 1; Oracle/hit by round: 7/4 then 40,960/40,960. First round had 36/40 request-level Full=joint=Oracle because same-wave shared prefixes were not yet published for all request arrival orders. Round 1 had 40/40 equality on first admitted match; final match after retraction had 39/40 exact Full equality with aggregate Full 40,961 and joint 40,960 (one Full-only token is not jointly usable).
+- E round 1: 3 same-RID re-admissions after Scheduler retraction; 90 rejected match candidates, all reason NO_TOKEN, belonging to one RID. NO_TOKEN is recorded as admission rejection; it is not attributed specifically to chunk-budget exhaustion.
+- F continuous history: 80/80 requests, two 40-client waves, later prompts use actual preceding GPU output IDs; Oracle/hit by round: 7/6 then 51,160/51,160. Round 1 was 40/40 request-level Full=joint=Oracle. No retraction/re-admission observed in F short run.
+- Across E/F: 164/164 request IDs joined from result JSON to admitted Scheduler matches and 164 final handoffs. 210 native joint victims: 38 FULL victim walks and 172 WINDOW_1023 strip victims; cumulative per-event reclaimed bytes 16,068,820,992 B (not a simultaneous-live byte count). First representative FULL victim at path [1536,2304) released 768 Full + 768 SWA tokens (133,267,456 B), children=0, native eligible. Native-window victims and reclaim target details are retained in summary.json and raw server log.
+- Scheduler logged active peak 32, waiting queue peak 37. Prefill batch sizes and sampled Decode batch active sizes are in summary.json. Highest observed sampled-Decode resident Full+SWA bytes: E 15,903,080,448 B; F 15,813,222,400 B. These are derived from Scheduler token counts and frozen byte geometry, not a per-microtick allocator peak or pending-reservation snapshot; both observed values are below the 15,911,886,848 B arena.
+- Handoff pre-row-release peaks: E Full protected 95,590 / SWA protected 82,330 tokens; F Full 102,353 / SWA 82,862. These include Req lock and new/old endpoint lock overlap; they are not steady-state endpoint-only totals. Handoff records peaked at 41 in E and 40 in F; E's extra record is consistent with the known conservative fallback accumulation risk and is reported, not silently normalized.
+- All six cache flushes in the pressure run succeeded. Client exit 0. The server was intentionally stopped by the bounded wrapper (server exit 143); no process, port, GPU allocation, or exclusive lock remained.
+
+Reset/cleanup GPU smoke
+- Run 2026-12-17T23:07:24Z to 23:10:16Z. Two overlapping requests and warm repeat on the same server config.
+- Reset logger: startup released_locks=0; first flush released_locks=2, remaining_records=0, Full protected=0, SWA protected=0; final flush released_locks=6, remaining_records=0, Full protected=0, SWA protected=0. Both /flush_cache calls succeeded.
+- Client exit 0; bounded server exit 143; GPU at 1 MiB/0%, port 31802 free, lock free.
+
+Correctness boundary
+- Native cold vs warm 1,023-token cache-hit pair at production chunk=2048 differed at all 256 greedy outputs identically in native Unified OFF, fixed-pool OFF, and endpoint ON arms; cold repeat was exact. First tokens were 236819 vs 236881; max output-token logprob delta 1.7496.
+- A diagnostic cold Prefill shape 1023+1 paired with warm 1023-hit+1-new yielded 256/256 identical IDs and zero logprob delta. This supports Prefill-shape-sensitive numerical variation; it does not prove exact parity at the frozen production shape. No claim of bad KV mapping or adapter-only divergence is made.
+
+Primary artifact hashes
+- pressure.json: 3c4f6a3c2c8304e744bead379d9ec21882391707f3a63659a763db8ca323960f
+- summary.json: 65509fc4667fa0efae6ab20e552ae9bf4f1fcf2b61bbe3f2c5f75f75a4567057
+- interleave.json: ed2fe76b775aaa147e234c38518acad5c136ebb3b9864c03f83d6ee0ecde852d
+- server.log (raw local evidence): f5a22a150dd92081cd1b4c90b6db8cc27e6da9eaf85f6e6865dcb32bd0642878
+- client.log: 5da873e95060fb59759c6a7c5f1b52b2d3be12fb6f65e5157db627bfdf0a00be
+- reset-smoke server.log: 5c0aed67d9fc54d0c45ca479e118aaff68ee5a77205b7cd559e61f4c7cd3c452
+- reset-smoke interleave.json/client.log: 5140d325a56187129b361bc43d8521c535734e02b4a6ac53090d5b9fce3217e4

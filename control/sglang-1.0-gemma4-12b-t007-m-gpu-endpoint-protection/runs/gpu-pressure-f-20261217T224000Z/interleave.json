@@ -1,0 +1,34 @@
+{
+  "fixture_prompt_sha256": "f0d2218a6c614642",
+  "prompt_tokens": 1024,
+  "concurrent_requests": [
+    {
+      "rid": "cfb3f5c5-9a7e-4528-94ab-faa06e3dd0a6",
+      "prompt_tokens": 1024,
+      "response_id": "cfb3f5c5-9a7e-4528-94ab-faa06e3dd0a6",
+      "cached_tokens": 0,
+      "output_sha256": "6ac8dfbd9de2bd5dacd4b63958c11941c73229e34d3a4977a81df703539bedea",
+      "latency_seconds": 6.558620580937713
+    },
+    {
+      "rid": "e6e9b5b6-570b-4242-9b73-9d015fb22165",
+      "prompt_tokens": 1024,
+      "response_id": "e6e9b5b6-570b-4242-9b73-9d015fb22165",
+      "cached_tokens": 0,
+      "output_sha256": "6ac8dfbd9de2bd5dacd4b63958c11941c73229e34d3a4977a81df703539bedea",
+      "latency_seconds": 6.558292059926316
+    }
+  ],
+  "post_overlap_repeat": {
+    "rid": "2653e8a3-c515-46de-8f8b-a1e6135bc6d9",
+    "prompt_tokens": 1024,
+    "response_id": "2653e8a3-c515-46de-8f8b-a1e6135bc6d9",
+    "cached_tokens": 1023,
+    "output_sha256": "014eda504bd4f155649914a5dbd0efc7503541dabbc71e18b31ef4ddc1ce84c9",
+    "latency_seconds": 1.036761969095096
+  },
+  "flush_result": {
+    "text": "Cache flushed.\nPlease check backend logs for more details. (When there are running or waiting requests, the operation will not be performed.)\n"
+  },
+  "wall_seconds": 7.647600230993703
+}
