@@ -1,10 +1,5 @@
 # Frontier
 
-## sglang-1.0-gemma4-12b-t007-l-concurrent-admission
-- T007-L frozen K concurrent admission/chunked prefill/decode CPU verification — ACTIVE; baseline `5d25ef3dd33b4514d24213b7e35c2c687be2bf72`. First close a native PrefillAdder lifecycle with overlapping requests, then run E/F final-round pressure if it passes.
-  - task: `control/sglang-1.0-gemma4-12b-t007-l-concurrent-admission/tasks/T001-concurrent-prefill-decode.md`
-  - evidence: `/data/tmp/T007/T007-L-20261217/`; review files `/cache/tmp/sglang-1.0/`
-
 ## sglang-1.0-gemma4-12b-t007-e-swa-window-reclamation
 - T007-E SWA effective-window retention and reclaimable capacity — COMPLETE WITH EVIDENCE LIMITS (2026-12-16): send41 SWA-LRU internal tombstones erase unlocked c02 endpoint windows; send42 retains Full but joint hit is zero. Serial CPU E/F and interval=128 sensitivity replays agree; concurrent Scheduler attribution remains outside evidence.
   - task: `control/sglang-1.0-gemma4-12b-t007-e-swa-window-reclamation/tasks/T001-swa-retention-mechanism.md`

@@ -1,6 +1,6 @@
 # T001 — Native concurrent prefill and decode pressure
 
-Status: ACTIVE
+Status: COMPLETE
 Work area: `experiments/`
 
 ## Objective
@@ -17,8 +17,10 @@ Pass a small real concurrent lifecycle closure before running E/F sends 760–79
 
 ## Result
 
-Small native closure passed on CPU: two Req lifecycles overlapped; PrefillAdder formed batch sizes 1 and 2, continued a long input through 2048-token chunks, and one new prefill ran while an existing request decoded. Both requests completed; request rows, endpoint protection, allocator accounting, and current owner mappings returned clean. Full E run is in progress.
+Small native closure passed on CPU: two Req lifecycles overlapped; PrefillAdder formed batch sizes 1 and 2, continued a long input through 2048-token chunks, and one new prefill ran while an existing request decoded. Both requests completed; request rows, endpoint protection, allocator accounting, and current owner mappings returned clean.
+
+Formal last-round results: E/F each completed 40/40 requests with every first-business match equal to the independent Oracle in Full and joint. Active peak was 6. Native Decode retractions: 3 E / 5 F, all restored fit and requeued work progressed. Final-round joint victim counts: 142 E / 180 F. Arena plus sink peak equaled the 15,911,919,616 B arena in both cells. All request rows and endpoint-protection state were returned with no allocator or mapping-owner errors. Full detailed counts and raw evidence hashes are in `/cache/tmp/sglang-1.0/review-evidence-<final-commit>.txt`.
 
 ## Remaining
 
-Complete E/F replay and final-round pressure, inspect native reclaim and liveness evidence, then write the two review files and freeze the goal.
+Complete; see the final review files and tagged commit.
