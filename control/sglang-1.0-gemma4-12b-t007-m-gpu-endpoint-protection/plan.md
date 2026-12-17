@@ -22,11 +22,18 @@ through the GPU Scheduler and real model outputs.
   table shape, sink, and native sizing budget. The current retry targets 40,926
   SWA rows to reserve the frozen request-table allowance; it remains gated on
   the emitted actual sizing values.
+- The corrected sizing run measured arena=15,911,886,848 B, request table=
+  4,325,508 B (33×32,769), and allocator budget=15,916,216,320 B, all below
+  the 15,917,293,568 B cap. The first real Prefill/Decode then exposed that
+  lock-ref inspection is not part of the production Python TreeCore adapter;
+  that server crashed at finished-checkpoint before completing the request.
+  The adapter now validates the native Full/window lock receipts instead of
+  depending on an Inspector-only method. This fix is not yet GPU-verified.
 - The last server and GPU lock were stopped/reaped; GPU is idle.
 
 ## Next
 
-1. Verify retry sizing including separately allocated request-table bytes.
+1. Verify the receipt-based handoff on a new budget-compliant GPU process.
 2. Run cold/repeat and real-output E/F short chains within the byte ceiling.
 3. Then run the bounded pressure sequence and capture joint reclaim/retraction
    evidence.

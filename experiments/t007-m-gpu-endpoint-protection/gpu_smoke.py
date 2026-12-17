@@ -15,7 +15,7 @@ BASE = Path("/data/tmp/T007/T007-J-20261217/fixtures")
 URL = "http://127.0.0.1:31802"
 OUT = Path(
     "control/sglang-1.0-gemma4-12b-t007-m-gpu-endpoint-protection/"
-    "runs/budget-smoke-attempt2-20261217T204000Z/gpu-smoke.json"
+    "runs/budget-smoke-attempt3-20261217T205000Z/gpu-smoke.json"
 )
 HTTP = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
@@ -32,7 +32,12 @@ def post(route: str, payload: dict | None = None) -> dict:
     )
     with HTTP.open(req, timeout=300) as response:
         body = response.read()
-    return json.loads(body) if body else {}
+    if not body:
+        return {}
+    try:
+        return json.loads(body)
+    except json.JSONDecodeError:
+        return {"text": body.decode(errors="replace")}
 
 
 def flush() -> dict:
@@ -152,8 +157,10 @@ def run_condition(condition: str) -> dict:
 
 def main() -> None:
     OUT.parent.mkdir(parents=True, exist_ok=True)
-    result = {condition: run_condition(condition) for condition in ("E", "F")}
-    OUT.write_text(json.dumps(result, indent=2) + "\n")
+    result = {}
+    for condition in ("E", "F"):
+        result[condition] = run_condition(condition)
+        OUT.write_text(json.dumps(result, indent=2) + "\n")
     print(json.dumps(result, indent=2))
 
 

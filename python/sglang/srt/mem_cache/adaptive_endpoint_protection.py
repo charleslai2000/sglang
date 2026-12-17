@@ -122,67 +122,23 @@ class AdaptiveEndpointProtection:
         end = len(tokens)
         node_id = endpoint["node_id"]
         self._ensure_boundary(node_id, tokens, end, extra_key, cache_salt)
-        path = self._path_info(node_id)
-        boundary = max(0, end - self.window)
-        full_refs = {
-            int(node.node_id): self.cache.tree_core.get_component_device_lock_ref(
-                node.node_id, ComponentType.FULL
-            )
-            for node in path
-        }
         full_lock = self.cache.lock(
             node_id, skip_lock_components=(self.swa_component,)
         )
-        if full_lock is None:
+        if full_lock is None or ComponentType.FULL not in (
+            full_lock.receipt.component_lock_uuids
+        ):
+            if full_lock is not None:
+                self.cache.unlock(full_lock)
             raise RuntimeError(f"failed to acquire {kind} Full endpoint lock")
         try:
-            for node in path:
-                before = full_refs[int(node.node_id)]
-                current = self.cache.tree_core.get_component_device_lock_ref(
-                    node.node_id, ComponentType.FULL
-                )
-                if current != before + 1:
-                    raise RuntimeError(
-                        f"{kind} Full endpoint lock missed node {node.node_id}"
-                    )
-            swa_targets = set()
-            swa_refs = {}
-            for node in path:
-                node_id_i = int(node.node_id)
-                swa_refs[node_id_i] = (
-                    self.cache.tree_core.get_component_device_lock_ref(
-                        node.node_id, self.swa_component
-                    )
-                )
-                value = self.cache.tree_core.get_component_device_value(
-                    node.node_id, self.swa_component
-                )
-                if (
-                    value is not None
-                    and value.numel() > 0
-                    and int(node.path_start) >= boundary
-                    and int(node.path_end) <= end
-                ):
-                    swa_targets.add(node_id_i)
             swa_lock = self.cache.lock(
                 node_id, skip_lock_components=(ComponentType.FULL,)
             )
-            if swa_lock is None:
+            if swa_lock is None or self.swa_component not in (
+                swa_lock.receipt.component_lock_uuids
+            ):
                 raise RuntimeError(f"failed to acquire {kind} SWA endpoint lock")
-            for node in path:
-                node_id_i = int(node.node_id)
-                current = self.cache.tree_core.get_component_device_lock_ref(
-                    node.node_id, self.swa_component
-                )
-                expected = swa_refs.get(node_id_i, current)
-                if node_id_i in swa_targets and current != expected + 1:
-                    raise RuntimeError(
-                        f"{kind} SWA endpoint lock missed node {node_id_i}"
-                    )
-                if node_id_i not in swa_targets and current != expected:
-                    raise RuntimeError(
-                        f"{kind} SWA endpoint lock escaped window at node {node_id_i}"
-                    )
         except BaseException:
             if "swa_lock" in locals() and swa_lock is not None:
                 self.cache.unlock(swa_lock)

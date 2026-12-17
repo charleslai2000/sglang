@@ -34,8 +34,11 @@ the byte ceiling by 77,467,648 B. A first opt-in adapter run loaded the feature
 but allocated an arena equal to the full byte ceiling before accounting for the
 separate request table, so it was stopped before requests. No over-budget request
 was sent. Startup now records the actual fixed terms and request-table shape;
-the next run is reduced accordingly. The default-off cache-local adapter is
-compiled, but no qualifying GPU request has used it yet.
+the corrected run measured total sizing below the cap. Its first real Prefill
+and Decode exposed an Inspector-only lock-ref method unavailable in the
+production adapter, causing a Scheduler exception before request completion.
+The code now checks the native lock receipts returned by TreeCore; this repair
+still needs GPU verification. No qualifying request has completed yet.
 
 ## Remaining
 

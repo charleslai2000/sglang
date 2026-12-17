@@ -6,3 +6,4 @@ Native path: Unified Memory + joint_lru + RustUnifiedTreeCore, endpoint opt-in O
 Hard budget: 15,917,293,568 B, including arena, sink and request table. Previous arena-only run was exactly at this ceiling and had no requests; stopped for sizing correction.
 Inputs: max-total-tokens=1,123,829; SWA ratio=40,926/1,123,829=0.03641657227211613. Based on frozen CPU fixed request table 5,373,952 B, target arena 15,911,919,616 B; startup adapter log will record actual sized budget, fixed terms, request table shape, arena and sink before request gate.
 Lock: /tmp/f1-r16b-gpu-exclusive.lock. Port 31802.
+Retry after first request-runner parse error; server remained budget-compliant and alive. E chain was executed once without a persisted result; this retry saves each condition immediately.
