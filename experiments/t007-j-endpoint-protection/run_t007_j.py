@@ -718,6 +718,55 @@ def _run_one(cache, allocator, item, evictions):
     )
 
 
+def compact_capacity_events(events: list[dict], item: dict) -> dict:
+    """Keep allocation pressure and real reclaim evidence per request only."""
+    if not events:
+        return {
+            "send_position": item["send_position"],
+            "client": item["client"],
+            "round": item["round"],
+            "allocation_calls": 0,
+        }
+    reclaim_events = []
+    total_full_reclaimed = 0
+    total_swa_reclaimed = 0
+    max_full_shortfall = 0
+    max_swa_shortfall = 0
+    path_counts: dict[str, int] = {}
+    for event in events:
+        path = event.get("path", "unknown")
+        path_counts[path] = path_counts.get(path, 0) + 1
+        total_full_reclaimed += int(event.get("full_evicted", 0))
+        window_reclaimed = sum(int(x) for x in event.get("window_evicted", {}).values())
+        total_swa_reclaimed += window_reclaimed
+        max_full_shortfall = max(max_full_shortfall, int(event.get("full_shortfall", 0)))
+        max_swa_shortfall = max(max_swa_shortfall, int(event.get("swa_shortfall", 0)))
+        if int(event.get("full_evicted", 0)) or window_reclaimed:
+            reclaim_events.append({
+                "path": path,
+                "full_available_before": event.get("full_available_before"),
+                "swa_available_before": event.get("swa_available_before"),
+                "full_demand": event.get("full_demand"),
+                "window_demand": event.get("window_demand"),
+                "full_shortfall": event.get("full_shortfall"),
+                "swa_shortfall": event.get("swa_shortfall"),
+                "full_reclaimed": event.get("full_evicted", 0),
+                "swa_reclaimed": event.get("window_evicted", {}),
+            })
+    return {
+        "send_position": item["send_position"],
+        "client": item["client"],
+        "round": item["round"],
+        "allocation_calls": len(events),
+        "path_counts": path_counts,
+        "total_full_reclaimed": total_full_reclaimed,
+        "total_swa_reclaimed": total_swa_reclaimed,
+        "max_full_shortfall": max_full_shortfall,
+        "max_swa_shortfall": max_swa_shortfall,
+        "reclaim_events": reclaim_events,
+    }
+
+
 def attach_joint_victim_capture(cache, state: dict, events: list[dict]) -> None:
     """Record the Rust-selected joint victim and its actual component delta."""
     core = cache.tree_core
@@ -842,7 +891,11 @@ def _mechanism_cell(condition: str, rows: list[dict], out_dir: Path) -> dict:
         accounting_context["prior_items"] = chain[:index]
         capture_state["item"] = item
         print(json.dumps({"stage": "before_request", "send_position": item["send_position"], "rss_kib": _rss_kib()}), flush=True)
+        reclaim_start = len(evictions)
         row = _run_one(cache, allocator, item, evictions)
+        capacity_summary = compact_capacity_events(evictions[reclaim_start:], item)
+        del evictions[reclaim_start:]
+        evictions.append(capacity_summary)
         print(json.dumps({"stage": "after_request", "send_position": item["send_position"], "rss_kib": _rss_kib()}), flush=True)
         if row["prefix_len_after_req_init"] != row["joint_prefix_tokens"]:
             raise AssertionError("Req prefix did not use the production joint match")
@@ -962,7 +1015,9 @@ def _shared_prefix_and_switch_case(condition: str, first_item: dict) -> dict:
     victim_events = []
     attach_joint_victim_capture(cache, capture_state, victim_events)
 
+    reclaim_start = len(evictions)
     first_row = _run_one(cache, allocator, first_item, evictions)
+    evictions[:] = [compact_capacity_events(evictions[reclaim_start:], first_item)]
     first_event = manager.after_request(first_item, first_row)
     first_record = first_event["record_id"]
     common_len = 512
@@ -976,7 +1031,12 @@ def _shared_prefix_and_switch_case(condition: str, first_item: dict) -> dict:
     accounting_context["item"] = second
     accounting_context["prior_items"] = [first_item]
     capture_state["item"] = second
+    reclaim_start = len(evictions)
     second_row = _run_one(cache, allocator, second, evictions)
+    evictions[:] = [
+        evictions[0],
+        compact_capacity_events(evictions[reclaim_start:], second),
+    ]
     if second_row["full_hit_tokens"] != common_len or second_row["joint_prefix_tokens"] != common_len:
         raise AssertionError(
             "partial mode-switch fixture did not produce the intended exact shared prefix: "
@@ -1075,6 +1135,9 @@ def _short_cell(condition: str, rows: list[dict], expected_order: list[dict], ou
             raise AssertionError(f"frozen M06 identity mismatch at send {item['send_position']}")
         capture_state["item"] = item
         row = _run_one(cache, allocator, item, evictions)
+        capacity_summary = compact_capacity_events(evictions[reclaim_start:], item)
+        del evictions[reclaim_start:]
+        evictions.append(capacity_summary)
         event = manager.after_request(item, row)
         result = {
             "send_position": item["send_position"],
@@ -1095,7 +1158,7 @@ def _short_cell(condition: str, rows: list[dict], expected_order: list[dict], ou
             "finish_node_id": row["finish_node_id"],
             "endpoint_decision": event,
             "request_peak_kv_bytes": row["request_peak_kv_bytes"],
-            "request_reclaims": evictions[reclaim_start:],
+            "request_reclaims": [capacity_summary],
             "native_joint_victims": victim_events[victim_start:],
         }
         results.append(result)
